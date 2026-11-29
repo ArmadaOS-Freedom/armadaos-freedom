@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 import uuid
@@ -23,6 +24,7 @@ for entry in (ROOT / 'system_files/usr/lib/armada', ROOT / 'tests'):
 
 import armada_os
 import test_update_boot_writer as wf
+import test_update_offline_prepare as offline_fixture
 import test_update_slot_activation as af
 import test_update_trial_store as jf
 from updates import (
@@ -34,6 +36,7 @@ from updates import (
     deployment_store,
     image_source,
     offline_boot_writer,
+    package_contract,
     physical_slots,
     runtime_health,
     system_transaction as tx_mod,
@@ -347,6 +350,42 @@ class SystemTransactionTests(unittest.TestCase):
                         self.assertEqual(record.transaction_uuid,
                                          uuid.UUID(status['transactionId']).bytes)
                         act_test._assert_all_closed(case)
+
+    def test_online_and_local_package_bind_the_same_authenticated_target(self) -> None:
+        with tempfile.TemporaryDirectory() as key_dir:
+            offline = offline_fixture.OfflinePrepareTest()
+            offline.priv_key, offline.pub_key = offline_fixture.release_fixture._generate_keypair(
+                Path(key_dir), 'shared-source')
+            document, signature, _ = offline._signed_package()
+            package = package_contract.load_package(
+                document, signature, trusted_key=offline.pub_key)
+
+            with ExitStack() as stack:
+                _, _, _, _, root, work = self._prepare(stack)
+                stack.enter_context(mock.patch.object(
+                    image_source, 'fetch_online_image', return_value={
+                        'package': package,
+                        'commit': package['ostreeCommit'],
+                        'originRef': offline_fixture.ORIGIN_REF,
+                    }))
+                online = self._run(root, work)
+                online_plan = json.loads((work / 'plan.json').read_bytes())
+                online_target = dict(deployment_store.append_verified_deployment.call_args.kwargs)
+
+            with offline._case(document=document, signature_b64=signature) as env:
+                local = env.run()
+                local_plan = json.loads((env.work / 'plan.json').read_bytes())
+                local_target = dict(env.deploy.call_args.kwargs)
+                env.assert_untouched()
+
+        self.assertEqual(online['newDeployment'], local['newDeployment'])
+        for key in ('releaseId', 'version', 'sourceRevision', 'ociDigest', 'ostreeCommit'):
+            self.assertEqual(online_plan[key], local_plan[key], key)
+        self.assertEqual(local['bootWriteState'], 'not_started')
+        online_target.pop('sysroot_path')
+        local_target.pop('sysroot_path')
+        self.assertEqual(online_target, local_target)
+        self.assertEqual(local_target['target_commit'], package['ostreeCommit'])
 
     def test_online_transaction_supplies_current_commit(self) -> None:
         with ExitStack() as stack:
