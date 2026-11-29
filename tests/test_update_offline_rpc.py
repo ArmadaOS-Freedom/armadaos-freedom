@@ -25,6 +25,7 @@ def _manager() -> mock.MagicMock:
     mgr = mock.MagicMock()
     mgr.store.info.return_value = {
         'schemaVersion': 1, 'bootPolicy': 'dual-boot-no-slot-control'}
+    mgr.info.side_effect = mgr.store.info
     mgr.store.begin.return_value = {'sessionId': SID, 'state': 'uploading'}
     mgr.store.preflight.return_value = {
         'schemaVersion': 1, 'sessionId': SID, 'state': 'uploading',
@@ -324,3 +325,29 @@ class OfflineRpcTests(unittest.TestCase):
                 self.assertEqual(offline_rpc.main(['--worker', 'prepare', SID]), 0)
             mcls.return_value.run_job.return_value = {'state': 'failed'}
             self.assertEqual(offline_rpc.main(['--worker', 'execute', SID]), 1)
+
+
+class LocalSystemUpdateClientTests(unittest.TestCase):
+    def test_info_only_advertises_available_service(self):
+        manager = _manager()
+        manager.store.info.return_value = {'capabilities': ['preflight-session-v1']}
+        for available in (False, True):
+            with self.subTest(available=available):
+                call = mock.Mock(return_value=available)
+                client = offline_rpc.LocalSystemUpdateClient(call)
+                additions = ['local-update-v1'] if available else []
+                self.assertEqual(client.info(manager)['capabilities'],
+                                 ['preflight-session-v1'] + additions)
+                call.assert_called_once_with('SupportsLocalUpdate', ())
+
+    def test_submit_preserves_session_and_acknowledgement(self):
+        call = mock.Mock(return_value={'sessionId': SID, 'state': 'execute_queued'})
+        client = offline_rpc.LocalSystemUpdateClient(call)
+        self.assertEqual(client.submit_prepare(SID), call.return_value)
+        call.assert_called_once_with('SubmitLocalUpdate', ('prepare', SID, ''))
+        call.reset_mock()
+        ack = {'transactionId': SID, 'planSha256': 'b' * 64}
+        self.assertEqual(client.submit_execute(SID, ack), call.return_value)
+        method, (operation, session, document) = call.call_args.args
+        self.assertEqual((method, operation, session), ('SubmitLocalUpdate', 'execute', SID))
+        self.assertEqual(json.loads(document), ack)

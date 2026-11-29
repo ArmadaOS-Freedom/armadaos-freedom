@@ -230,8 +230,7 @@ class OfflineExecuteTest(unittest.TestCase):
                 stack.enter_context(mock.patch.object(
                     offline_execute, "_preflight", return_value=ctx))
                 stack.enter_context(mock.patch.object(
-                    offline_execute, "boot_disk_switch",
-                    SimpleNamespace(activate=fake_activate)))
+                    system_transaction.boot_disk_switch, "activate", fake_activate))
                 raw_writer = stack.enter_context(mock.patch.object(
                     offline_execute.offline_boot_writer,
                     "write_offline_boots",
@@ -253,6 +252,7 @@ class OfflineExecuteTest(unittest.TestCase):
             self.assertEqual(pos[1], initial)
             self.assertEqual(pos[2], plan["armadaBootSwitch"])
             self.assertEqual(kw["trusted_key"], offline_execute.signature.DEFAULT_TRUSTED_KEY)
+            self.assertTrue(kw["reclaim_failed_target"])
             self.assertEqual(kw["receipt"], {
                 "transactionId": tx,
                 "planSha256": plan_sha,
@@ -400,8 +400,7 @@ class OfflineExecuteTest(unittest.TestCase):
                 stack.enter_context(mock.patch.object(
                     offline_execute, "_preflight", return_value=ctx))
                 stack.enter_context(mock.patch.object(
-                    offline_execute, "boot_disk_switch",
-                    SimpleNamespace(activate=fake_activate)))
+                    system_transaction.boot_disk_switch, "activate", fake_activate))
                 stack.enter_context(mock.patch.object(
                     offline_execute.system_transaction, "_save_json",
                     side_effect=flaky_save))

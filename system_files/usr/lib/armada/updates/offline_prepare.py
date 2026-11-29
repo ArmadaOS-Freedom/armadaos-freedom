@@ -217,7 +217,7 @@ def _prepare_offline_update(*, document, signature_b64, payload_directory=None,
             if system_transaction._snapshot_channel(snapshot) != expected_channel:
                 raise ValueError('requested channel differs from configured channel')
             current_binding = initial['deployment']
-            old = system_transaction._binding(current_binding)
+            old = deployment_store._parse_binding(current_binding)
             journal = _read_recovery(initial, old, allow_legacy=True)
 
             package = package_contract.load_package(
@@ -290,16 +290,8 @@ def _prepare_offline_update(*, document, signature_b64, payload_directory=None,
 
             status['phase'] = 'deploying'
             system_transaction._save_json(work, 'status.json', status)
-            deployed = deployment_store.append_verified_deployment(
-                sysroot_path=root, current_binding=current_binding,
-                target_commit=imported['commit'], oci_digest=package['ociDigest'],
-                source_revision=package['sourceRevision'], version=package['version'],
-                model=initial['model'], origin_ref=imported['originRef'])
-            target_deployment = deployed['deployment']
-            new = system_transaction._binding(target_deployment)
-            if (deployed['model'] != initial['model'] or new[0] != old[0] or
-                    new[1] != imported['commit'] or new == old):
-                raise ValueError('deployment does not match authenticated package')
+            target_deployment, _ = system_transaction._append_verified_target(
+                root, initial, imported)
             status['newDeployment'] = target_deployment
 
             # The expanded image and extracted repository are no longer needed

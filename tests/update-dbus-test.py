@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -21,7 +22,7 @@ sys.path.insert(0, str(ROOT / "system_files/usr/lib/armada"))
 
 from updates.client import UpdateClient
 from updates.coordinator import Coordinator
-from updates import dbus_service, legacy_cli
+from updates import dbus_service, legacy_cli, offline_rpc
 from updates.dbus_service import (
     BUS_NAME,
     IFACE,
@@ -683,6 +684,52 @@ class UpdateDBusTest(unittest.TestCase):
             [checksum, checksum, other_checksum],
         )
         self.assertEqual(self.decky_mgr.calls, ["check"])
+
+
+    def test_local_update_rpc_uses_the_system_service_and_validates_the_caller(self):
+        self.assertEqual(self.service._sender_uid(self.client_conn.get_unique_name()), os.getuid())
+        session = "c" * 32
+        ack = {"transactionId": "kept-verbatim"}
+        receipt = {"sessionId": session, "state": "queued"}
+        with (
+            mock.patch.object(Gio, "bus_get_sync", return_value=self.client_conn),
+            mock.patch.object(self.service, "_sender_uid", return_value=0),
+            mock.patch.object(self.coordinator, "submit_local_update", return_value=receipt) as submit,
+        ):
+            bridge = offline_rpc.LocalSystemUpdateClient(offline_rpc._call_local_update_service)
+            manager = mock.Mock()
+            manager.store.info.return_value = {"capabilities": ["preflight-session-v1"]}
+            self.assertEqual(bridge.info(manager)["capabilities"],
+                             ["preflight-session-v1", "local-update-v1"])
+            self.assertEqual(bridge.submit_prepare(session), receipt)
+            self.assertEqual(bridge.submit_execute(session, ack), receipt)
+            self.assertEqual(submit.call_args_list, [
+                mock.call("prepare", session, None),
+                mock.call("execute", session, ack),
+            ])
+            submit.reset_mock()
+            for args in (
+                ("prepare", "invalid", ""),
+                ("prepare", session, "{}"),
+                ("execute", session, "[]"),
+                ("execute", session, '{"a": 1, "a": 2}'),
+                ("cancel", session, ""),
+            ):
+                with self.subTest(args=args), self.assertRaises(GLib.Error) as error:
+                    offline_rpc._call_local_update_service("SubmitLocalUpdate", args)
+                self.assertEqual(Gio.DBusError.get_remote_error(error.exception),
+                                 dbus_service.INVALID_ARGS)
+            submit.assert_not_called()
+
+        with (
+            mock.patch.object(Gio, "bus_get_sync", return_value=self.client_conn),
+            mock.patch.object(self.service, "_sender_uid", return_value=1000),
+            mock.patch.object(self.coordinator, "submit_local_update") as submit,
+            self.assertRaises(GLib.Error) as error,
+        ):
+            offline_rpc._call_local_update_service("SubmitLocalUpdate", ("prepare", session, ""))
+        self.assertEqual(Gio.DBusError.get_remote_error(error.exception), dbus_service.ACCESS_DENIED)
+        submit.assert_not_called()
 
 
 class UpdateDBusActivationTest(unittest.TestCase):
