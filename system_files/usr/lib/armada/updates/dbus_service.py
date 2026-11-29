@@ -4,6 +4,7 @@ import json
 import os
 import re
 import signal
+import threading
 
 import gi
 
@@ -120,6 +121,7 @@ class UpdateDBusService:
         )
         self.closed = False
         self.auth_pending = 0
+        self._local_submission = None
         node_info = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
         self.registration_id = connection.register_object(
             PATH,
@@ -254,11 +256,42 @@ class UpdateDBusService:
         except (TypeError, ValueError) as exc:
             invocation.return_dbus_error(INVALID_ARGS, str(exc))
             return
+        if self._local_submission is not None:
+            invocation.return_dbus_error(BUSY_ERROR, "A local update submission is in progress")
+            return
+
+        # Session locks and detached-job dispatch can take a while. Keep one
+        # submission in flight without queuing work on the D-Bus main loop.
+        worker = threading.Thread(
+            target=self._run_local_submission,
+            args=(invocation, operation, session_id, acknowledgement),
+            name="armada-local-update-submit",
+        )
+        self._local_submission = worker
+        try:
+            worker.start()
+        except RuntimeError as exc:
+            self._local_submission = None
+            invocation.return_dbus_error(FAILED_ERROR, str(exc))
+
+    def _run_local_submission(self, invocation, operation, session_id, acknowledgement):
         try:
             receipt = self.coordinator.submit_local_update(operation, session_id, acknowledgement)
-            invocation.return_value(GLib.Variant("(s)", (json.dumps(receipt, allow_nan=False),)))
+            result = json.dumps(receipt, allow_nan=False)
         except Exception as exc:
-            invocation.return_dbus_error(FAILED_ERROR, str(exc))
+            GLib.idle_add(self._local_submission_finished, invocation, None, str(exc))
+        else:
+            GLib.idle_add(self._local_submission_finished, invocation, result, None)
+
+    def _local_submission_finished(self, invocation, result, error):
+        self._local_submission = None
+        if self.closed:
+            invocation.return_dbus_error(FAILED_ERROR, "Service is closing")
+        elif error is not None:
+            invocation.return_dbus_error(FAILED_ERROR, error)
+        else:
+            invocation.return_value(GLib.Variant("(s)", (result,)))
+        return GLib.SOURCE_REMOVE
 
     def _authorization_finished(
         self, invocation, component, operation, allowed, error, channel=None,
@@ -296,6 +329,9 @@ class UpdateDBusService:
             return
         self.closed = True
         self.connection.unregister_object(self.registration_id)
+        worker = self._local_submission
+        if worker is not None:
+            worker.join()
         self.coordinator.close()
 
 

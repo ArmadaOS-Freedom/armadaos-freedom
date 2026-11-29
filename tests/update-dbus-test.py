@@ -732,6 +732,59 @@ class UpdateDBusTest(unittest.TestCase):
         submit.assert_not_called()
 
 
+    def test_submit_local_update_leaves_status_responsive_and_rejects_overlap(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        session = "d" * 32
+        receipt = {"sessionId": session, "state": "queued"}
+        first_conn = self._new_connection()
+        second_conn = self._new_connection()
+        started = threading.Event()
+        release = threading.Event()
+
+        def request(connection, operation, document):
+            reply = connection.call_sync(
+                BUS_NAME, PATH, IFACE, "SubmitLocalUpdate",
+                GLib.Variant("(sss)", (operation, session, document)),
+                GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 5000, None,
+            )
+            return json.loads(reply.unpack()[0])
+
+        def blocking_submit(operation, session_id, acknowledgement):
+            started.set()
+            if not release.wait(15):
+                raise TimeoutError("Test did not release the local submission")
+            return receipt
+
+        with (
+            mock.patch.object(self.service, "_sender_uid", return_value=0),
+            mock.patch.object(self.coordinator, "submit_local_update",
+                              side_effect=blocking_submit) as submit,
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            first = executor.submit(request, first_conn, "prepare", "")
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self._get_status(conn=second_conn)["schemaVersion"], 1)
+                self.assertFalse(first.done())
+                with self.assertRaises(GLib.Error) as error:
+                    request(second_conn, "prepare", "")
+                self.assertEqual(Gio.DBusError.get_remote_error(error.exception),
+                                 dbus_service.BUSY_ERROR)
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=5), receipt)
+            submit.assert_called_once_with("prepare", session, None)
+
+            submit.side_effect = None
+            submit.return_value = receipt
+            self.assertEqual(request(second_conn, "execute", '{"confirmed": true}'), receipt)
+            self.assertEqual(submit.call_args_list, [
+                mock.call("prepare", session, None),
+                mock.call("execute", session, {"confirmed": True}),
+            ])
+
+
 class UpdateDBusActivationTest(unittest.TestCase):
     def test_activation_queues_no_synthetic_jobs(self):
         starts = []
