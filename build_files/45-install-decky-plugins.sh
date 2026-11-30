@@ -5,11 +5,20 @@ set -euxo pipefail
 # keeps the historical armada-control directory name; the source defaults to the
 # in-tree plugin and can be overridden for dependency-owned sources.
 install_plugin() {
-    local name=$1 dist=$2 src=${3:-/ctx/decky/$1} dest=/usr/share/decky-plugins/$1
+    local name=$1 dist=$2 src=${3:-/ctx/decky/$1} dest=/usr/share/decky-plugins/$1 catalog
     install -d -m 0755 "${dest}"
     cp -a "${src}/plugin.json" "${src}/package.json" "${src}/main.py" "${dest}/"
     cp -a "${src}/py_modules" "${dest}/"
-    [[ ! -f "${src}/catalog.json" ]] || cp -a "${src}/catalog.json" "${dest}/"
+    # The shared common runtime, only for the plugins explicitly scoped to it.
+    case "${name}" in
+        armada-store|armada-emulation)
+            cp -a /ctx/decky/shared/armada-apps/py_modules/armada_apps "${dest}/py_modules/"
+            ;;
+    esac
+    for catalog in "${src}"/catalog.json "${src}"/catalog-v*.json; do
+        [[ ! -f "${catalog}" ]] || cp -a "${catalog}" "${dest}/"
+    done
+    [[ ! -d "${src}/icons" ]] || cp -a "${src}/icons" "${dest}/"
     [[ ! -d "${src}/templates" ]] || cp -a "${src}/templates" "${dest}/"
     cp -a "${dist}" "${dest}/dist"
     rm -f "${dest}/dist/"*.map
@@ -17,6 +26,7 @@ install_plugin() {
 }
 install_plugin armada-control /packages/decky-dist /ctx/decky/freedom-control/decky/armada-control
 install_plugin armada-store /packages/decky-store-dist
+install_plugin armada-emulation /packages/decky-emulation-dist
 chmod 0755 /usr/lib/decky-loader/armada-decky-sync
 
 decky_tmp_dir="$(mktemp -d)"
