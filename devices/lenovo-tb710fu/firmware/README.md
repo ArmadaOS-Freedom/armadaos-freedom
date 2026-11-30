@@ -16,6 +16,10 @@ ADSP、CDSP 的四个 `.mbn` 还要进 initramfs：remoteproc（`qcom_q6v5_pas`�
 `build_files/edl-devices.json` 里 TB710FU 的 `bootRequirements.earlyFirmware` / `firmwareSha256`，
 `tests/test_edl_device_config.py` 核对它们与本目录的 `SHA256SUMS` 一致。
 
+蓝牙同理：所有机型共用的 initramfs 里有 `hci_uart`、`btqca`（四代早期启动要用），WCN7850 也会在 initramfs 阶段初始化并只请求一次
+`qca/hmtbtfw20.tlv`、`qca/hmtnv20.bin`。找不到时 hci0 先用 ROM 的占位地址起来，bluetoothd 记住的就是这个地址，BLE 键盘连上也打不了字（#233）。
+这两个文件来自镜像里的 linux-firmware（不在本目录），所以只列进 `earlyFirmware`，不固定 sha256，跟随 linux-firmware 更新。
+
 `.mbn` 是把原厂分段文件合并成的单个文件：`tools/squash-mdt.py` 做的事与 linux-msm 的 [pil-squasher](https://github.com/linux-msm/pil-squasher) 相同（`.mdt` 放在开头，每个有数据的程序段按 `p_offset` 写入对应的 `.bNN`），每个段都与原文件逐字节核对过。
 
 ```sh
