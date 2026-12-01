@@ -32,6 +32,7 @@ sed \
     -e "s|/ctx/decky/|$FAKE/ctx/decky/|g" \
     -e "s|/packages/decky-dist|$FAKE/packages/decky-dist|g" \
     -e "s|/packages/decky-store-dist|$FAKE/packages/decky-store-dist|g" \
+    -e "s|/packages/decky-emulation-dist|$FAKE/packages/decky-emulation-dist|g" \
     -e "s|/usr/share/decky-plugins|$FAKE/usr/share/decky-plugins|g" \
     -e "s|/usr/share/decky-loader|$FAKE/usr/share/decky-loader|g" \
     -e "s|/usr/lib/armada|$FAKE/usr/lib/armada|g" \
@@ -339,7 +340,7 @@ setup_case() {
     cp -a "$ROOT/system_files/usr/lib/armada/updates" "$FAKE/usr/lib/armada/updates"
 
     local plugin dist
-    for plugin in armada-control armada-store; do
+    for plugin in armada-control armada-store armada-emulation; do
         mkdir -p "$FAKE/ctx/decky/$plugin/py_modules"
         printf '{"name":"%s"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/plugin.json"
         printf '{"name":"%s","version":"1.0.0"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/package.json"
@@ -359,7 +360,15 @@ setup_case() {
     printf 'main:freedom-control\n' >"$fc/main.py"
     printf 'module:freedom-control\n' >"$fc/py_modules/__init__.py"
 
-    for dist in decky-dist decky-store-dist; do
+    local shared="$FAKE/ctx/decky/shared/armada-apps/py_modules/armada_apps"
+    mkdir -p "$shared" "$FAKE/ctx/decky/armada-store/icons" "$FAKE/ctx/decky/armada-emulation/templates"
+    printf 'shared\n' >"$shared/__init__.py"
+    printf '{}\n' >"$FAKE/ctx/decky/armada-store/catalog-v1.json"
+    printf '<svg/>\n' >"$FAKE/ctx/decky/armada-store/icons/cpu.svg"
+    printf '{}\n' >"$FAKE/ctx/decky/armada-emulation/catalog.json"
+    printf 'template\n' >"$FAKE/ctx/decky/armada-emulation/templates/example"
+
+    for dist in decky-dist decky-store-dist decky-emulation-dist; do
         mkdir -p "$FAKE/packages/$dist"
         printf 'js:%s\n' "$dist" >"$FAKE/packages/$dist/index.js"
         printf 'map:%s\n' "$dist" >"$FAKE/packages/$dist/index.js.map"
@@ -467,12 +476,21 @@ PY
         case_fail "plugin_loader.service not enabled"
 
     local plugin rel
-    for plugin in armada-control armada-store; do
+    for plugin in armada-control armada-store armada-emulation; do
         for rel in plugin.json package.json main.py py_modules/__init__.py dist/index.js; do
             assert_exists "$FAKE/usr/share/decky-plugins/$plugin/$rel"
         done
         assert_absent "$FAKE/usr/share/decky-plugins/$plugin/dist/index.js.map"
     done
+
+    for plugin in armada-store armada-emulation; do
+        assert_exists "$FAKE/usr/share/decky-plugins/$plugin/py_modules/armada_apps/__init__.py"
+    done
+    assert_absent "$FAKE/usr/share/decky-plugins/armada-control/py_modules/armada_apps"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-store/catalog-v1.json"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-store/icons/cpu.svg"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-emulation/catalog.json"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-emulation/templates/example"
 
     # The installed armada-control must be bundled from the Freedom Control
     # dependency source, not the legacy ctx/decky/armada-control tree.

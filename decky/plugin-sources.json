@@ -29,6 +29,11 @@
       "name": "Armada Store",
       "directory": "armada-store",
       "packagePath": "decky/armada-store/package.json"
+    },
+    {
+      "name": "Armada Emulation",
+      "directory": "armada-emulation",
+      "packagePath": "decky/armada-emulation/package.json"
     }
   ]
 }
