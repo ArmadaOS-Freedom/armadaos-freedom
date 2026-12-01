@@ -314,6 +314,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lore.kernel.org/r/20260729110455.641256-1-kuldeep.singh@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20260729110455.641256-1-kuldeep.singh@oss.qualcomm.com
   notes: Refreshed only its include context for Linux 7.2; runtime-PM and interconnect behavior is unchanged.
+- `patches/0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch`
+  source: https://github.com/armada-os/armada/pull/799
+  upstream: local
+  notes: Keep received state across ordinary SSR-ACK interrupts so remote sensor notifications are not interpreted as restart edges.
 - `patches/0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch`
   source: https://github.com/ROCKNIX/distribution/commit/f955f5b6137554253e4d52bbe72f9b4936fb253d
   upstream: not submitted

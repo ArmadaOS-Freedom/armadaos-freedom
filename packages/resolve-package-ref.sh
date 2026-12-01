@@ -90,6 +90,12 @@ is_definite_miss() {
 }
 
 for registry in "${registries[@]}"; do
+    # iio-sensor-proxy is packaged by Freedom. ArmadaOS ships libssc separately.
+    if [[ $package == iio-sensor-proxy &&
+          $registry == ghcr.io/armada-os/armada/pkg &&
+          $registry != "${registries[0]}" ]]; then
+        continue
+    fi
     candidate="${registry}/${package}:${hash}"
     err_file=$(mktemp "${TMPDIR:-/tmp}/resolve-package-ref.XXXXXX") || {
         printf 'error: cannot create temp file\n' >&2
