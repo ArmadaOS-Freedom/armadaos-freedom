@@ -436,6 +436,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch`
   source: armada
   upstream: local
+- `patches/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch`
+  source: https://github.com/armada-os/armada/pull/758
+  upstream: local
+  notes: Propagate firmware errors from the charge threshold setters so a failed request is visible to userspace.
 - `patches/0900-power-supply-qcom-battmgr-log-usb-adapter-type.patch`
   source: armada
   upstream: local

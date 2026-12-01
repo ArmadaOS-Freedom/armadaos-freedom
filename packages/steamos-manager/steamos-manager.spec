@@ -34,6 +34,7 @@ Patch10:        0010-Allow-CpuScaling1-to-be-served-by-a-remote-interface.patch
 Patch11:        0011-inputplumber-Only-manage-target-devices-when-configu.patch
 Patch12:        0012-wifi-Always-write-wpa_supplicant-as-the-backend.patch
 Patch13:        0013-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
+Patch14:        0014-power-Add-a-power_supply-battery-charge-limit-method.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust
