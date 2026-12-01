@@ -115,3 +115,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0048-wlserver-add-rotate-display-command.patch`
   source: armada
   notes: Adds the `rotate_display` console command (`gamescopectl rotate_display normal|left|right|upsidedown`), which rotates the internal display at runtime through the existing `gamescope_control.rotate_display` handler (orientation, mode/EDID update and touch mapping unchanged). Lets `armada-gamemode-autorotate` follow the accelerometer with the shipped gamescopectl.
+
+- `patches/0049-wayland-move-cursor-for-host-pointer-motion.patch`
+  source: https://github.com/armada-os/armada/blob/40673a1e/packages/gamescope/patches/0035-wayland-move-cursor-for-host-pointer-motion.patch
+
+- `patches/0050-wayland-forward-touchpad-scrolling.patch`
+  source: https://github.com/armada-os/armada/blob/40673a1e/packages/gamescope/patches/0036-wayland-forward-touchpad-scrolling.patch

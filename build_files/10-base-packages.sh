@@ -166,6 +166,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     plasma-nm \
     bluedevil \
     maliit-keyboard \
+    libappindicator \
     libappindicator-gtk3 \
     libdbusmenu-gtk3 \
     kdialog \
