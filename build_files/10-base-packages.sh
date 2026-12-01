@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euxo pipefail
 
-dnf5 -y install --nogpgcheck \
+dnf5 -y install --refresh --nogpgcheck \
     --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
     terra-release
 
-dnf5 -y install --setopt=install_weak_deps=False \
+dnf5 -y install --refresh --setopt=install_weak_deps=False \
     sddm \
     pipewire \
     pipewire-alsa \
@@ -21,6 +21,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     NetworkManager \
     NetworkManager-wifi \
     nftables \
+    wireguard-tools \
     wpa_supplicant \
     bluez \
     dbus-broker \

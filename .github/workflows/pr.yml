@@ -33,8 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       refs: ${{ steps.resolve.outputs.refs }}
-      native: ${{ steps.resolve.outputs.native }}
-      cross: ${{ steps.resolve.outputs.cross }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,8 +134,7 @@ jobs:
           set -euo pipefail
           # Anonymous: reading a public package needs no token, and holding none
           # is what keeps this workflow unable to write.
-          native='[]'
-          cross='[]'
+          matrix='[]'
           refs=""
           for dir in packages/*/; do
             pkg="$(basename "${dir}")"
@@ -158,18 +156,12 @@ jobs:
 
             echo "::notice::${pkg} absent from published registries for this content hash, building it (${hash})"
             refs="${refs}${var}=localhost/armada/pkg/${pkg}:${hash}"$'\n'
-            # These need an x86_64 host, so they cannot build on the arm64
-            # runner that builds the image.
             case "${pkg}" in
-              mesa-android|lepton|mesa-x86) target=cross ;;
-              *)                            target=native ;;
+              mesa-android|lepton|mesa-x86) runner=ubuntu-24.04 ;;
+              *)                            runner=ubuntu-24.04-arm ;;
             esac
-            entry="$(jq -c -n --arg p "${pkg}" --arg h "${hash}" '{package:$p, hash:$h}')"
-            if [ "${target}" = cross ]; then
-              cross="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${cross}")"
-            else
-              native="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${native}")"
-            fi
+            matrix="$(jq -c --arg p "${pkg}" --arg r "${runner}" --arg h "${hash}" \
+              '. + [{package:$p, runner:$r, hash:$h}]' <<<"${matrix}")"
           done
 
           expected=$(grep -c '^ARG [A-Z0-9_]*_REF$' Containerfile)
@@ -179,8 +171,7 @@ jobs:
             exit 1
           fi
 
-          echo "native=${native}" >> "${GITHUB_OUTPUT}"
-          echo "cross=${cross}" >> "${GITHUB_OUTPUT}"
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
           {
             echo "refs<<PKG_REFS_EOF"
             printf '%s' "${refs}"
@@ -189,19 +180,19 @@ jobs:
 
           {
             echo "### Packages"
-            echo "- built here: $(jq length <<<"${native}") native, $(jq length <<<"${cross}") cross"
-            echo "- reused from published registries: $(( got - $(jq length <<<"${native}") - $(jq length <<<"${cross}") ))"
+            echo "- built here: $(jq length <<<"${matrix}")"
+            echo "- reused from published registries: $(( got - $(jq length <<<"${matrix}") ))"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-  cross:
-    name: ${{ matrix.package }} (x86_64)
+  packages:
+    name: ${{ matrix.package }}
     needs: resolve
-    if: needs.resolve.outputs.cross != '[]'
-    runs-on: ubuntu-24.04
+    if: needs.resolve.outputs.matrix != '[]'
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.cross) }}
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,6 +220,20 @@ jobs:
           source packages/mesa-x86/BASE.env
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Locate buildah cache mounts
+        id: cachedir
+        run: echo "dir=/var/tmp/buildah-cache-$(id -u)" >> "${GITHUB_OUTPUT}"
+
+      # Restore only: PR-scoped saves (~1.7 GB each) would evict main's from the 10 GB quota.
+      - name: ccache
+        if: matrix.package == 'kernel' || matrix.package == 'mesa'
+        uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: ${{ steps.cachedir.outputs.dir }}
+          key: ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}
+          restore-keys: |
+            ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-
 
       - name: Build package
         env:
@@ -271,11 +276,11 @@ jobs:
 
   image:
     name: Container image
-    needs: [resolve, cross]
+    needs: [resolve, packages]
     if: >-
       !cancelled() &&
       needs.resolve.result == 'success' &&
-      (needs.cross.result == 'success' || needs.cross.result == 'skipped')
+      (needs.packages.result == 'success' || needs.packages.result == 'skipped')
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -343,10 +348,11 @@ jobs:
           buildah info --storage-opt=overlay.mount_program= |
             jq -e '.store.GraphStatus["Native Overlay Diff"] == "true"'
 
-      - name: Load cross-built packages
-        if: needs.cross.result == 'success'
+      - name: Load PR-built packages
+        if: needs.packages.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_MATRIX: ${{ needs.resolve.outputs.matrix }}
         run: |
           set -euxo pipefail
           # gh instead of download-artifact: this repo pins every action, and
@@ -360,28 +366,8 @@ jobs:
             [ -n "${tar}" ] || { echo "::error::${pkg}.tar missing from artifacts"; exit 1; }
             id="$(buildah pull "oci-archive:${tar}")"
             buildah tag "${id}" "localhost/armada/pkg/${pkg}:${hash}"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.cross }}')
-
-      - name: Build the remaining packages
-        if: needs.resolve.outputs.native != '[]'
-        run: |
-          set -euxo pipefail
-          source packages/toolchain.env
-          source packages/mesa-x86/BASE.env
-          while read -r pkg hash; do
-            echo "::group::${pkg}"
-            buildah build \
-              -f packages/Containerfile \
-              --target "out-${pkg}" \
-              --layers \
-              --cache-from "${FREEDOM_CACHE}/${pkg}" \
-              --cache-from "${UPSTREAM_CACHE}/${pkg}" \
-              --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
-              --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
-              -t "localhost/armada/pkg/${pkg}:${hash}" \
-              packages/
-            echo "::endgroup::"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.native }}')
+          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<"${PACKAGE_MATRIX}")
+          rm -rf "${dir}"
 
       - name: Write package refs
         run: |
@@ -553,6 +539,7 @@ jobs:
       - name: Load the image for the disk build
         run: |
           set -euxo pipefail
+          rm -f "${RUNNER_TEMP}/armada-${DISK_TAG}.tar"
           # bootc-image-builder runs under sudo, so the image has to live in
           # root's storage, and a localhost ref stops the Justfile pulling it.
           sudo skopeo copy "oci:${RUNNER_TEMP}/chunked" \

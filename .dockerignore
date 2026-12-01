@@ -1,4 +1,5 @@
 **/node_modules
+**/__pycache__
 decky/freedom-control/decky/armada-control/dist
 decky/armada-store/dist
 decky/armada-emulation/dist
