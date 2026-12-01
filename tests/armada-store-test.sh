@@ -611,6 +611,26 @@ with tempfile.NamedTemporaryFile() as custom:
 assert prepared["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS, prepared
 assert "compatTool" not in prepared, prepared
 
+# APKs run through Lepton (Armada); a renamed non-APK is treated as a plain file.
+with tempfile.TemporaryDirectory() as tmp:
+    apk = pathlib.Path(tmp, "com.example.game.apk")
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", b"")
+    fake = pathlib.Path(tmp, "notes.apk")
+    fake.write_text("not a zip")
+    shortcuts.ANDROID_COMPAT_TOOL_DIR = tmp
+    prepared = shortcuts.prepare_shortcut(str(apk))
+    assert prepared["compatTool"] == "lepton_armada", prepared
+    assert prepared["name"] == "com example game", prepared
+    assert prepared["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS, prepared
+    assert not os.access(apk, os.X_OK), "an APK must not be made executable"
+    assert "compatTool" not in shortcuts.prepare_shortcut(str(fake))
+    shortcuts.ANDROID_COMPAT_TOOL_DIR = str(pathlib.Path(tmp, "missing"))
+    try:
+        shortcuts.prepare_shortcut(str(apk))
+        raise AssertionError("APK accepted without Lepton (Armada)")
+    except ValueError:
+        pass
 
 repackaged = {"id": "app", "conflicts": [{"type": "flatpak", "ref": "org.example.Old"}]}
 assert catalog.present_conflicts(repackaged, set()) == [], "conflict reported while absent"
