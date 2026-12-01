@@ -62,6 +62,10 @@ going through the layer cache:
 It wraps `build.sh` in the same `podman run` the stages replaced, with the same
 `/work` and `/src`, and leaves output in `gamescope/out/`.
 
+Packages with `RELEASE.env` produce Store components outside the image build.
+Use `packages/build-local.sh armada-proton` to build the Armada Proton
+compatibility tool locally.
+
 ## CI
 
 `.github/workflows/packages.yml` resolves each package's content hash first and

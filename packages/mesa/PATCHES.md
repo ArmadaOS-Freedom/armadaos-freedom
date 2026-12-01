@@ -9,14 +9,28 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   notes: temporary diagnostic workaround for A740 GPU translation-fault storms;
   disables the graphics/sparse-queue cross-sync introduced by Mesa commit
   `0cc0e786e096dca8cfd88d7088ab7e1a0147d045`
-- `patches/0002-add-a830-chip-id.patch`
-  source: https://github.com/ROCKNIX/distribution/blob/e485495a942daba186d4a8543e18a1ad09c9a5d5/projects/ROCKNIX/packages/graphics/mesa/patches/SM8750/0001-add-a830-chip-id.patch
-  notes: modified — ported from ROCKNIX, chip-id additions verbatim
 - `patches/0003-ir3-disable-bindless-ubo-const-lowering.patch`
   source: https://github.com/ROCKNIX/distribution/blob/0adbe00f1745512609b289ef9435df897c28b780/projects/ROCKNIX/packages/graphics/mesa/patches/SM8550/0001-freedreno-ir3-vulkan-disable-bindless-ubo-const-lowering.patch
   notes: offsets updated for Mesa 26.2.0
 - `patches/0015-ir3-array-to-ssa-resolve-trivial-phi-chains.patch`
   source: https://github.com/armada-os/armada/blob/a0659ce363d2360e4cc7a46cd799ea171df087ee/packages/mesa/patches/0015-ir3-array-to-ssa-resolve-trivial-phi-chains.patch
+- `patches/0016-freedreno-a8xx-wait-for-zpass-sample-counts.patch`
+  source: armada
+  affects: A8xx (freedreno GL only)
+- `patches/0017-freedreno-a8xx-rb-done-ts-after-each-draw.patch`
+  source: armada
+  affects: A8xx (freedreno GL only)
+- `patches/0018-dri3-gamescope-limiter-swap-interval-override.patch`
+  source: https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/jupiter-main/mesa-26.1.2.221562.radeonsi_26.1.2-5.src.tar.gz (steamos-mesa commit `18b3910ac08ebf58e7f43ff1bcf864bee4a077ab`)
+  affects: OpenGL over X11 (GLX/EGL DRI3), all GPUs
+  notes: line offsets refreshed for 26.3.0. While gamescope's frame limiter is on
+  (`GAMESCOPE_LIMITER_FILE` reads 1), GL windows swap with interval 1, so the
+  limiter can pace games that turned vsync off.
+- `patches/0019-tu-ir3-assume-speculatable-loads.patch`
+  source: armada
+  affects: all GPUs (Turnip only)
+  notes: undoes the performance cost of https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/42159
+  without reverting it; `TU_DEBUG=strictspec` restores upstream behavior
 
 ## Variants
 
