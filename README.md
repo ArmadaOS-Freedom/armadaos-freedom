@@ -94,6 +94,7 @@ A **TF card game library** stores games for the running system; it is separate f
 | [Freedom Control](https://github.com/ArmadaOS-Freedom/freedom-control) | Global and per-game compatibility and performance settings, tablet controls, and TF card game-library setup. |
 | [Smart TF Card Allocator](https://github.com/ArmadaOS-Freedom/smart-tf-allocator) | An Android app for allocating microSD space between Android app storage and a Linux game library, and moving supported apps. Linux game-library setup is handled by Freedom Controller. |
 | [UU Accelerator Plugin](https://github.com/ArmadaOS-Freedom/decky-uu-accelerator) | A third-party Decky plugin for official core installation, phone pairing via QR code, and acceleration status monitoring. |
+| [Direct Power](https://github.com/jkmosion/decky-direct-power) | Battery care for the stock charge window (bypass power, 55/70/80 %, live wattage) plus a 180° screen flip switch, in one panel. |
 
 For a TF game library, first allocate the card's space on Android with Smart TF Card Allocator, then configure the reserved Linux partition through Freedom Controller's TF card game-library page. Initial allocation repartitions and erases the selected card; back it up first. App migration depends on Android, device firmware and app support. These tools configure storage and do not install Linux onto the card.
 

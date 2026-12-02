@@ -463,6 +463,11 @@ class PluginSourceTests(unittest.TestCase):
             "v0.4",
             {"uu-accelerator-v0.4.zip": _plugin_zip("uu-accelerator", "0.4")},
         )
+        self.github.publish(
+            "jkmosion/decky-direct-power",
+            "direct-power-v1.0.0",
+            {"direct-power-v1.0.0.zip": _plugin_zip("direct-power", "1.0.0")},
+        )
         self._seed_legacy_lock()
         self.github.offline.add(LSFG_REPOSITORY)
         self._resolve()
@@ -474,7 +479,7 @@ class PluginSourceTests(unittest.TestCase):
         lock = self._lock()
         self.assertEqual(
             [entry["name"] for entry in lock],
-            ["DeckyClash", "UU加速器"],
+            ["DeckyClash", "UU加速器", "Direct Power"],
             "lock must list only public bundled release plugins after the LSFG release is removed",
         )
         for entry in lock:
@@ -484,7 +489,14 @@ class PluginSourceTests(unittest.TestCase):
         )
         self.assertEqual(
             [entry["name"] for entry in report["plugins"]],
-            ["DeckyClash", "UU加速器", "Freedom Control", "Armada Store", "Armada Emulation"],
+            [
+                "DeckyClash",
+                "UU加速器",
+                "Direct Power",
+                "Freedom Control",
+                "Armada Store",
+                "Armada Emulation",
+            ],
         )
         self._validate()
 

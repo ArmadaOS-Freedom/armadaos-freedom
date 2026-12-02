@@ -12,6 +12,12 @@
       "directory": "uu-accelerator",
       "repository": "ArmadaOS-Freedom/decky-uu-accelerator",
       "assetPattern": "uu-accelerator-v*.zip"
+    },
+    {
+      "name": "Direct Power",
+      "directory": "direct-power",
+      "repository": "jkmosion/decky-direct-power",
+      "assetPattern": "direct-power-v*.zip"
     }
   ],
   "git": [

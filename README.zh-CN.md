@@ -93,6 +93,7 @@
 | [Freedom Control](https://github.com/ArmadaOS-Freedom/freedom-control) | 管理全局与逐游戏的兼容性、性能设置、平板控制和 TF 卡游戏库。 |
 | [智能 TF 卡分配器](https://github.com/ArmadaOS-Freedom/smart-tf-allocator) | Android 端 TF 卡分配工具，划分 Android 应用存储与 Linux 游戏库空间，可以迁移受支持的应用；Linux 游戏库配置由 Freedom Controller 完成。 |
 | [UU 加速器插件](https://github.com/ArmadaOS-Freedom/decky-uu-accelerator) | 第三方 Decky 插件，提供官方核心安装、手机扫码绑定和加速状态查看。 |
+| [Direct Power](https://github.com/jkmosion/decky-direct-power) | 一块面板管两件事：旁路供电（55/70/80% 充电窗口、实时功率）与 180° 屏幕翻转。 |
 
 使用 TF 游戏库时，先在 Android 端通过智能 TF 卡分配器划分空间，再到 Freedom Controller 的 TF 卡游戏库页面配置预留的 Linux 分区。首次分配会重新分区并清空所选整张卡，请先备份。应用迁移范围取决于 Android、设备固件及应用本身。这套工具用于配置存储，不会把 Linux 系统安装到 TF 卡。
 
