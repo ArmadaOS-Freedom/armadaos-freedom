@@ -93,7 +93,33 @@ def _validate_release(release: DeckyRelease) -> DeckyRelease:
     )
 
 
-def _fetch_release_page(page: int, timeout: float, remaining_bytes: int) -> tuple[list, bool, int]:
+def _remaining_metadata_time(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DeckyReleaseError("Timed out while reading releases metadata")
+    return remaining
+
+
+def _read_metadata(resp: http.client.HTTPResponse, deadline: float, byte_limit: int) -> bytearray:
+    raw = bytearray()
+    while resp.fp is not None:
+        # urllib's HTTPResponse wraps the connection socket in a buffered file.
+        resp.fp.raw._sock.settimeout(_remaining_metadata_time(deadline))
+        chunk = resp.read1(min(CHUNK_SIZE, byte_limit + 1 - len(raw)))
+        _remaining_metadata_time(deadline)
+        if not chunk:
+            break
+        raw.extend(chunk)
+        if len(raw) > byte_limit:
+            raise DeckyReleaseError("Releases metadata exceeds 16 MiB limit")
+    if resp.length:
+        raise DeckyReleaseError("Incomplete releases metadata")
+    return raw
+
+
+def _fetch_release_page(
+    page: int, timeout: float, deadline: float, remaining_bytes: int,
+) -> tuple[list, bool, int]:
     url = RELEASES_API_URL if page == 1 else f"{RELEASES_API_URL}&page={page}"
     req = urllib.request.Request(
         url,
@@ -105,15 +131,12 @@ def _fetch_release_page(page: int, timeout: float, remaining_bytes: int) -> tupl
     )
     try:
         with _open_https(req, timeout) as resp:
-            raw = resp.read(remaining_bytes + 1)
+            raw = _read_metadata(resp, deadline, remaining_bytes)
             has_next = bool(NEXT_PAGE.search(resp.headers.get("Link", "")))
     except DeckyReleaseError:
         raise
     except (http.client.HTTPException, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise DeckyReleaseError(f"Metadata read failed: {exc}") from exc
-
-    if len(raw) > remaining_bytes:
-        raise DeckyReleaseError("Releases metadata exceeds 16 MiB limit")
 
     try:
         payload = _io.strict_loads(raw.decode("utf-8"))
@@ -132,14 +155,12 @@ def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
     releases = []
     page = 1
     while True:
-        payload, has_next, size = _fetch_release_page(page, remaining_time, remaining_bytes)
+        payload, has_next, size = _fetch_release_page(page, remaining_time, deadline, remaining_bytes)
         releases.extend(payload)
         if not has_next:
             return select_release(releases, track=track, require_arm64=True)
         remaining_bytes -= size
-        remaining_time = deadline - time.monotonic()
-        if remaining_time <= 0:
-            raise DeckyReleaseError("Timed out while reading releases metadata")
+        remaining_time = _remaining_metadata_time(deadline)
         page += 1
 
 

@@ -2,6 +2,7 @@ import dataclasses
 import http.client
 import io
 import json
+import socket
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,8 @@ class FakeResponse(io.BytesIO):
         super().__init__(data)
         self.status = status
         self.headers = {} if headers is None else headers
+        self.fp = Mock()
+        self.length = None
 
     def getcode(self):
         return self.status
@@ -83,6 +86,34 @@ class TestDeckySource(unittest.TestCase):
         self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 7.0)
         self.assertEqual((release.release_id, release.asset_id, release.url), (1, 10, URL))
+
+    def test_metadata_reads_a_real_http_response(self):
+        payload = json.dumps([release_document("v3.3.1", 1)]).encode()
+        headers = f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n"
+        client, server = socket.socketpair()
+        with client, server:
+            server.sendall(headers.encode("ascii") + payload)
+            response = http.client.HTTPResponse(client)
+            response.begin()
+            with patch.object(decky_source, "_open_https", return_value=response):
+                release = decky_source.fetch_release("stable")
+        self.assertEqual(release.tag, "v3.3.1")
+
+    def test_metadata_deadline_stops_slow_page_before_selection(self):
+        response = FakeResponse(b"")
+        response.read1 = Mock(side_effect=[b"[", b"]"])
+        with (
+            patch.object(decky_source.urllib.request, "build_opener", return_value=mock_opener(response)),
+            patch.object(decky_source.time, "monotonic", side_effect=[10, 10.1, 10.7, 10.8, 11.1]),
+            patch.object(decky_source, "select_release") as select_release,
+        ):
+            with self.assertRaisesRegex(DeckyReleaseError, "Timed out"):
+                decky_source.fetch_release("stable", timeout=1)
+        select_release.assert_not_called()
+        self.assertEqual(response.read1.call_count, 2)
+        socket = response.fp.raw._sock
+        self.assertAlmostEqual(socket.settimeout.call_args_list[0].args[0], 0.9)
+        self.assertAlmostEqual(socket.settimeout.call_args_list[1].args[0], 0.2)
 
     def test_fetch_release_keeps_stable_promotions_out_of_preview(self):
         stable_url = (
@@ -180,7 +211,7 @@ class TestDeckySource(unittest.TestCase):
         for name, response, open_error, read_error in cases:
             with self.subTest(name=name):
                 if read_error is not None:
-                    response.read = Mock(side_effect=read_error)
+                    response.read1 = Mock(side_effect=read_error)
                 opener = mock_opener(response, open_error)
                 with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
                     with self.assertRaises(DeckyReleaseError):

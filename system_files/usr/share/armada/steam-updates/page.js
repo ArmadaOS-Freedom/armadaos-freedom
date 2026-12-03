@@ -930,14 +930,6 @@
     }
 
     function setComponentState(comp, compData, result) {
-      if (comp === 'system') {
-        var channel = deckyReleaseChannel(result.channel);
-        if (channel && channel !== selectedDeckyChannel) {
-          selectedDeckyChannel = channel;
-          readOnlyRefreshed.decky = false;
-          if (pendingConfirm && pendingConfirm.component === 'decky') pendingConfirm = null;
-        }
-      }
       state[comp] = {
         component: comp,
         busy: compData.busy === true,
@@ -948,7 +940,7 @@
         currentVersion: result.currentVersion,
         targetVersion: result.targetVersion,
         requiresReboot: result.requiresReboot,
-        channel: result.channel,
+        channel: comp === 'system' ? compData.result.channel : result.channel,
         error: result.error,
         progressPercent: result.progressPercent,
         localError: false
@@ -961,6 +953,14 @@
       } catch (err) {
         markPollError(comp, err);
         return;
+      }
+      if (comp === 'system') {
+        var channel = deckyReleaseChannel(compData.result.channel);
+        if (channel && channel !== selectedDeckyChannel) {
+          selectedDeckyChannel = channel;
+          readOnlyRefreshed.decky = false;
+          if (pendingConfirm && pendingConfirm.component === 'decky') pendingConfirm = null;
+        }
       }
       var expected = pendingJob[comp];
       if (!expected) {

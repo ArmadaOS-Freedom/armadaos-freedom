@@ -969,18 +969,36 @@ test('13: superseded expected job consumes its completed entry while the newer j
   }, null, { timeout: 5000 });
   const secondStartedId = await second.page.evaluate(() => window.fixture.state.status.components.system.jobId);
 
-  await second.page.evaluate((jobId) => {
+  const deckyView = await second.page.evaluate(async (jobId) => {
+    window.fixture.state.holdMethods.RefreshStatus = true;
     window.fixture.setBackendComponent('system', {
       busy: false,
       jobId: 'job_newer',
       operation: null,
       completed: {
-        [jobId]: { component: 'system', state: 'completed', phase: 'update', requiresReboot: false }
+        [jobId]: {
+          component: 'system', state: 'completed', phase: 'update', requiresReboot: false, channel: 'stable'
+        }
       },
-      result: { state: 'update_available', targetVersion: '3.5.2', requiresReboot: false }
+      result: { state: 'update_available', targetVersion: '3.5.2', requiresReboot: false, channel: 'testing' }
     });
-    return window.ArmadaUpdatesPage.refresh();
+    window.fixture.setBackendComponent('decky', {
+      result: { state: 'update_available', targetVersion: '2.1.0-rc.1', channel: 'preview' }
+    });
+    await window.ArmadaUpdatesPage.refresh();
+
+    // Read both rows from this poll before the timer can replace A's outcome.
+    const decky = document.querySelector('.armada-row[data-comp="decky"]');
+    const action = decky.querySelector('.armada-btn-primary');
+    return {
+      priorOutcomeVisible: document.querySelector('.armada-row[data-comp="system"] .armada-status-pill')
+        .textContent === 'Operation completed',
+      previewAvailable: decky.textContent.includes('2.1.0-rc.1') &&
+        action.style.display !== 'none' && !action.disabled && action.textContent === 'Update Decky Loader'
+    };
   }, secondStartedId);
+  assert.deepEqual(deckyView, { priorOutcomeVisible: true, previewAvailable: true },
+    'The current Decky update must be visible during the historical system completion');
 
   await second.page.waitForFunction(() => {
     const current = document.querySelector('.armada-row[data-comp="system"]');
