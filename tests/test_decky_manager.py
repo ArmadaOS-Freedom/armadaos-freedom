@@ -251,6 +251,71 @@ class TestDeckyManager(unittest.TestCase):
         self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
         self.assertNotIn(("stop", None), service.calls)
 
+    def test_preview_noop_repair_requires_an_active_service(self) -> None:
+        self._seed_installed("v3.3.1", self.old_bytes)
+        service = FakeDeckyService(active=False)
+        mgr = self._make_manager(service)
+        release = make_release(
+            self.v2_bytes, tag="v3.3.1-pre1", url=URL_V2.replace("v2.0.0", "v3.3.1-pre1"),
+        )
+        for expected_active, query_error, error_text in (
+            (False, None, "service is inactive"),
+            (None, RuntimeError("systemctl query failed"), "Failed to query Decky service state"),
+        ):
+            with (
+                self.subTest(serviceActive=expected_active),
+                mock.patch.object(decky_channel, "current_track", return_value="preview"),
+                mock.patch.object(decky_manager, "fetch_release", return_value=release),
+                mock.patch.object(service, "is_active", return_value=False, side_effect=query_error),
+                mock.patch.object(decky_manager, "download_payload") as download,
+            ):
+                result = mgr.repair()
+
+                self.assertEqual(result["state"], "failed")
+                self.assertEqual(result["phase"], "prepare")
+                self.assertEqual(result["currentVersion"], "v3.3.1")
+                self.assertIsNone(result["targetVersion"])
+                self.assertIs(result["serviceActive"], expected_active)
+                self.assertIn(error_text, result["error"])
+                download.assert_not_called()
+
+        self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
+        self.assertNotIn(("stop", None), service.calls)
+        self.assertNotIn(("start", None), service.calls)
+
+    def test_preview_noop_requires_an_active_service_after_concurrent_promotion(self) -> None:
+        self._seed_installed("v3.3.0-pre1", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        release = make_release(
+            self.v2_bytes, tag="v3.3.1-pre1", url=URL_V2.replace("v2.0.0", "v3.3.1-pre1"),
+        )
+        promoted = make_elf(b"loader-v3-3-1-stable")
+
+        def upgrade_during_download(candidate, path):
+            self.assertEqual(candidate, release)
+            path.write_bytes(self.v2_bytes)
+            self._seed_installed("v3.3.1", promoted)
+            service.active = False
+            return path
+
+        with (
+            mock.patch.object(decky_channel, "current_track", return_value="preview"),
+            mock.patch.object(decky_manager, "fetch_release", return_value=release),
+            mock.patch.object(decky_manager, "download_payload", side_effect=upgrade_during_download),
+        ):
+            result = mgr.apply()
+
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["phase"], "prepare")
+        self.assertEqual(result["currentVersion"], "v3.3.1")
+        self.assertIsNone(result["targetVersion"])
+        self.assertIs(result["serviceActive"], False)
+        self.assertIn("service is inactive", result["error"])
+        self.assertEqual(mgr.binary_path.read_bytes(), promoted)
+        self.assertNotIn(("stop", None), service.calls)
+        self.assertNotIn(("start", None), service.calls)
+
     def test_preview_offers_genuinely_newer_prerelease(self) -> None:
         self._seed_installed("v3.9.1", self.old_bytes)
         mgr = self._make_manager(FakeDeckyService(active=True))

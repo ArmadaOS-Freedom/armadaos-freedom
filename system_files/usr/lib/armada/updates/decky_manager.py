@@ -399,6 +399,26 @@ class DeckyManager:
             recovery=recovery,
         )
 
+    def _preserved_preview_result(self, track: str, current_version: str | None) -> dict[str, Any]:
+        service_active = None
+        error = None
+        try:
+            service_active = bool(self.service.is_active())
+        except Exception as exc:
+            error = f"Failed to query Decky service state: {exc}"
+        else:
+            if not service_active:
+                error = "Decky service is inactive. The newer installed Loader was preserved."
+
+        return self._base_result(
+            state="up_to_date" if service_active else "failed",
+            phase="prepare",
+            channel=track,
+            current_version=current_version,
+            error=error,
+            serviceActive=service_active,
+        )
+
     def apply(self) -> dict[str, Any]:
         self._require_root()
         track = None
@@ -438,12 +458,7 @@ class DeckyManager:
             release = fetch_release(track)
             _, executable, existing_bytes = self._inspect_binary()
             if track == "preview" and executable and loader_version_is_newer(current_version, release.tag):
-                return self._base_result(
-                    state="up_to_date",
-                    phase="prepare",
-                    channel=track,
-                    current_version=current_version,
-                )
+                return self._preserved_preview_result(track, current_version)
             self._check_disk_space(release, existing_bytes)
         except Exception as exc:
             return self._base_result(
@@ -526,12 +541,7 @@ class DeckyManager:
             tx_error = tx_result.get("error") or tx_result.get("rollback_error")
 
         if tx_state == "up_to_date":
-            return self._base_result(
-                state="up_to_date",
-                phase="prepare",
-                channel=track,
-                current_version=current_version,
-            )
+            return self._preserved_preview_result(track, current_version)
 
         if tx_state == "completed" and not tx_error:
             return self._base_result(
