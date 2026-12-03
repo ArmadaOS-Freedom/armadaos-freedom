@@ -18,9 +18,10 @@ from test_decky_payload import URL, make_elf, make_rel
 
 
 class FakeResponse(io.BytesIO):
-    def __init__(self, data=b"", status=200):
+    def __init__(self, data=b"", status=200, headers=None):
         super().__init__(data)
         self.status = status
+        self.headers = {} if headers is None else headers
 
     def getcode(self):
         return self.status
@@ -39,6 +40,23 @@ def mock_opener(response=None, error=None):
     else:
         opener.open.return_value = response
     return opener
+
+
+def release_document(tag, release_id, *, prerelease=False):
+    return {
+        "id": release_id,
+        "tag_name": tag,
+        "published_at": "2024-01-01T00:00:00Z",
+        "draft": False,
+        "prerelease": prerelease,
+        "assets": [{
+            "name": "PluginLoader-arm64",
+            "id": release_id * 10,
+            "size": 80,
+            "browser_download_url": URL.replace("/v1/", f"/{tag}/"),
+            "digest": "sha256:" + "a" * 64,
+        }],
+    }
 
 
 class TestDeckySource(unittest.TestCase):
@@ -118,6 +136,37 @@ class TestDeckySource(unittest.TestCase):
         self.assertEqual(release.url, stable_url)
         self.assertEqual(release.size, 300)
         self.assertEqual(release.sha256, "c" * 64)
+
+    def test_stable_release_can_be_selected_from_second_page(self):
+        first_url = "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100"
+        second_url = first_url + "&page=2"
+        previews = [release_document(f"v2-pre{i}", i + 1, prerelease=True) for i in range(100)]
+        first = FakeResponse(json.dumps(previews).encode(), headers={"Link": f'<{second_url}>; rel="next"'})
+        second = FakeResponse(json.dumps([release_document("v1", 101)]).encode())
+        opener = Mock()
+        opener.open.side_effect = [first, second]
+
+        with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
+            release = decky_source.fetch_release("stable")
+
+        self.assertEqual((release.tag, release.asset_id), ("v1", 1010))
+        self.assertEqual([call.args[0].full_url for call in opener.open.call_args_list],
+                         [first_url, second_url])
+
+    def test_later_page_failure_does_not_select_partial_metadata(self):
+        url = "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100&page=2"
+        first = FakeResponse(
+            json.dumps([release_document("v1", 1)]).encode(),
+            headers={"Link": f'<{url}>; rel="next"'},
+        )
+        opener = Mock()
+        opener.open.side_effect = [first, FakeResponse(status=503)]
+
+        with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(DeckyReleaseError, "Unexpected HTTP status: 503"):
+                decky_source.fetch_release("stable")
+
+        self.assertEqual(opener.open.call_count, 2)
 
     def test_metadata_failures_and_nonfinite_timeouts(self):
         cases = [

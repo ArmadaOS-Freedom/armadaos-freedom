@@ -4,7 +4,9 @@ import http.client
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
+import time
 import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
@@ -22,6 +24,7 @@ RELEASES_API_URL = "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/
 MAX_METADATA_BYTES = 16 * 1024 * 1024
 USER_AGENT = "armada-decky-updater/1.0"
 CHUNK_SIZE = 65536
+NEXT_PAGE = re.compile(r'<[^>]+>\s*;\s*rel="next"(?=\s*(?:,|$))')
 
 
 class _HTTPSOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -90,10 +93,10 @@ def _validate_release(release: DeckyRelease) -> DeckyRelease:
     )
 
 
-def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
-    valid_timeout = _validate_timeout(timeout)
+def _fetch_release_page(page: int, timeout: float, remaining_bytes: int) -> tuple[list, bool, int]:
+    url = RELEASES_API_URL if page == 1 else f"{RELEASES_API_URL}&page={page}"
     req = urllib.request.Request(
-        RELEASES_API_URL,
+        url,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": USER_AGENT,
@@ -101,14 +104,15 @@ def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
         method="GET",
     )
     try:
-        with _open_https(req, valid_timeout) as resp:
-            raw = resp.read(MAX_METADATA_BYTES + 1)
+        with _open_https(req, timeout) as resp:
+            raw = resp.read(remaining_bytes + 1)
+            has_next = bool(NEXT_PAGE.search(resp.headers.get("Link", "")))
     except DeckyReleaseError:
         raise
     except (http.client.HTTPException, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise DeckyReleaseError(f"Metadata read failed: {exc}") from exc
 
-    if len(raw) > MAX_METADATA_BYTES:
+    if len(raw) > remaining_bytes:
         raise DeckyReleaseError("Releases metadata exceeds 16 MiB limit")
 
     try:
@@ -116,7 +120,27 @@ def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
     except (UnicodeDecodeError, ValueError) as exc:
         raise DeckyReleaseError(f"Invalid releases JSON: {exc}") from exc
 
-    return select_release(payload, track=track, require_arm64=True)
+    if not isinstance(payload, list) or (has_next and not payload):
+        raise DeckyReleaseError("Invalid releases page")
+    return payload, has_next, len(raw)
+
+
+def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
+    remaining_time = _validate_timeout(timeout)
+    deadline = time.monotonic() + remaining_time
+    remaining_bytes = MAX_METADATA_BYTES
+    releases = []
+    page = 1
+    while True:
+        payload, has_next, size = _fetch_release_page(page, remaining_time, remaining_bytes)
+        releases.extend(payload)
+        if not has_next:
+            return select_release(releases, track=track, require_arm64=True)
+        remaining_bytes -= size
+        remaining_time = deadline - time.monotonic()
+        if remaining_time <= 0:
+            raise DeckyReleaseError("Timed out while reading releases metadata")
+        page += 1
 
 
 def download_payload(

@@ -239,7 +239,7 @@ class TestDeckyManager(unittest.TestCase):
         service = FakeDeckyService(active=True)
         mgr = self._make_manager(service)
         with (
-            mock.patch.object(decky_channel, "current_track", side_effect=["preview", "stable", "stable"]),
+            mock.patch.object(decky_channel, "current_track", side_effect=["preview", "stable"]),
             mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch,
             mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
         ):
@@ -250,6 +250,53 @@ class TestDeckyManager(unittest.TestCase):
         self.assertIn("channel changed", result["error"])
         self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
         self.assertNotIn(("stop", None), service.calls)
+
+    def test_failed_channel_lookup_blocks_check_and_apply_before_fetch(self) -> None:
+        self._seed_installed("v3.0.0-pre1", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        with (
+            mock.patch.object(decky_channel, "current_track", side_effect=decky_channel.ChannelLookupError("no channel")),
+            mock.patch.object(decky_manager, "fetch_release") as fetch,
+        ):
+            check = mgr.check()
+            apply = mgr.apply()
+
+        fetch.assert_not_called()
+        self.assertEqual(check["state"], "check_failed")
+        self.assertEqual(check["currentVersion"], "v3.0.0-pre1")
+        self.assertTrue(check["serviceActive"])
+        self.assertEqual((apply["state"], apply["phase"]), ("failed", "prepare"))
+        for result in (check, apply):
+            self.assertIsNone(result["channel"])
+            self.assertIsNone(result["targetVersion"])
+            self.assertEqual(result["error"], "no channel")
+        self.assertFalse(self.state_dir.exists())
+        self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
+        self.assertNotIn(("stop", None), service.calls)
+
+    def test_failed_locked_channel_recheck_preserves_installed_loader(self) -> None:
+        self._seed_installed("v3.0.0-pre1", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        with (
+            mock.patch.object(
+                decky_channel, "current_track",
+                side_effect=["preview", decky_channel.ChannelLookupError("no channel")],
+            ),
+            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch,
+            mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
+        ):
+            result = mgr.apply()
+
+        fetch.assert_called_once_with("preview")
+        self.assertEqual((result["state"], result["phase"]), ("failed", "prepare"))
+        self.assertIsNone(result["channel"])
+        self.assertIsNone(result["targetVersion"])
+        self.assertEqual(result["error"], "no channel")
+        self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
+        self.assertNotIn(("stop", None), service.calls)
+        self.assertFalse((self.state_dir / "pending.json").exists())
 
     def test_fetch_failure_preserves_installed_facts_and_status_never_fetches(self) -> None:
         self._seed_installed("v1.9.0", self.old_bytes)

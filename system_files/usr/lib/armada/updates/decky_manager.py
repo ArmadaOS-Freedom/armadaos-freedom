@@ -186,7 +186,14 @@ class DeckyManager:
         except Exception as exc:
             service_error = f"Failed to query Decky service state: {exc}"
 
-        error = local_error or service_error
+        channel = None
+        channel_error = None
+        try:
+            channel = decky_channel.current_track()
+        except decky_channel.ChannelLookupError as exc:
+            channel_error = str(exc)
+
+        error = local_error or service_error or channel_error
         if error is not None:
             state = "failed"
         elif not binary_present or not binary_executable or current_version is None:
@@ -199,7 +206,7 @@ class DeckyManager:
         return self._base_result(
             state=state,
             phase="status",
-            channel=decky_channel.current_track(),
+            channel=channel,
             current_version=current_version,
             target_version=None,
             error=error,
@@ -211,6 +218,9 @@ class DeckyManager:
     def check(self) -> dict[str, Any]:
         local = self.status()
         track = local["channel"]
+        if track is None:
+            return {**local, "state": "check_failed", "phase": "check"}
+
         current_version = local["currentVersion"]
         binary_present = bool(local.get("binaryPresent"))
         binary_executable = bool(local.get("binaryExecutable"))
@@ -370,7 +380,7 @@ class DeckyManager:
 
     def apply(self) -> dict[str, Any]:
         self._require_root()
-        track = decky_channel.current_track()
+        track = None
         current_version: str | None = None
         try:
             current_version = self._read_installed_version()
@@ -378,6 +388,7 @@ class DeckyManager:
             current_version = None
 
         try:
+            track = decky_channel.current_track()
             self._validate_or_create_state_dir(create=True)
         except Exception as exc:
             return self._base_result(
@@ -440,11 +451,11 @@ class DeckyManager:
                 )
                 try:
                     tx_result = tx.install(release, candidate_path, expected_track=track)
-                except decky_channel.ChannelChangedError as exc:
+                except (decky_channel.ChannelChangedError, decky_channel.ChannelLookupError) as exc:
                     return self._base_result(
                         state="failed",
                         phase="prepare",
-                        channel=decky_channel.current_track(),
+                        channel=exc.track if isinstance(exc, decky_channel.ChannelChangedError) else None,
                         current_version=current_version,
                         error=str(exc),
                     )

@@ -144,8 +144,32 @@ printf 'v3.3.1\n' > "$version_file"
 printf 'native promoted v3.3.1\n' > "$binary"
 ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
 assert_content "$binary" 'bundled v3.3.1-pre1'
-printf '{"branch":1,"language":"zh-CN","plugins":{"demo":true}}\n' > "$settings"
-ARMADA_TEST_CHANNEL=unavailable PATH="$WORK/bin:$PATH" "$WORK/sync"
+preview_settings='{"branch":1,"language":"zh-CN","plugins":{"demo":true}}'
+printf '%s\n' "$preview_settings" > "$settings"
+write_plugin "$WORK/plugins/channel-test" channel-test 0.1.0
+for unknown in unavailable invalid; do
+    ARMADA_TEST_CHANNEL="$unknown" PATH="$WORK/bin:$PATH" "$WORK/sync"
+    assert_content "$version_file" v3.3.1-pre1
+    assert_content "$binary" 'bundled v3.3.1-pre1'
+    assert_content "$settings" "$preview_settings"
+done
+assert_exists "$WORK/homebrew/plugins/channel-test/plugin.json"
+
+# Cold boot waits for an authoritative channel before seeding the loader.
+rm -f "$binary" "$version_file" "$settings"
+if ARMADA_TEST_CHANNEL=unavailable PATH="$WORK/bin:$PATH" "$WORK/sync"; then
+    fail "fresh setup did not request retry when the channel was unavailable"
+else
+    [[ $? == 75 ]] || fail "fresh setup returned an unexpected failure"
+fi
+[[ ! -e "$binary" && ! -e "$version_file" && ! -e "$settings" ]] ||
+    fail "fresh setup chose an unverified track"
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$binary" 'bundled v3.3.1-pre1'
+assert_branch 1
+
+printf '%s\n' "$preview_settings" > "$settings"
+ARMADA_TEST_CHANNEL=stable PATH="$WORK/bin:$PATH" "$WORK/sync"
 assert_content "$version_file" v3.2.8
 assert_content "$binary" 'bundled v3.2.8'
 assert_branch 0

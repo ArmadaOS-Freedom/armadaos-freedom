@@ -15,11 +15,25 @@ if ! flock -w 30 9; then
     exit 75
 fi
 
-decky_channel=$(PYTHONPATH=/usr/lib/armada python3 -m updates.decky_channel) || decky_channel=stable
-case "${decky_channel}" in
-    preview) branch=1 ;;
-    *) decky_channel=stable; branch=0 ;;
-esac
+decky_channel=""
+read_track() {
+    local selected
+    selected=$(PYTHONPATH=/usr/lib/armada python3 -m updates.decky_channel) || return 1
+    case "${selected}" in
+        stable) decky_channel=stable; branch=0 ;;
+        preview) decky_channel=preview; branch=1 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Give the first boot another chance to read the channel before Decky starts.
+if ! read_track && [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
+    sleep 1
+    read_track || true
+fi
+if [[ -z "${decky_channel}" ]]; then
+    printf 'armada-decky-sync: system channel unavailable, deferring loader setup\n' >&2
+fi
 
 loader_update_pending() {
     [[ -e "${update_state}/pending.json" || -L "${update_state}/pending.json" ]]
@@ -162,7 +176,9 @@ install -d -m 0755 "${homebrew}/settings"
 
 # Seed or upgrade unmanaged loaders from the OS image; leave externally managed or pending state untouched.
 if ! loader_managed; then
-    seed_loader
+    if [[ -n "${decky_channel}" ]]; then
+        seed_loader
+    fi
 
     if [[ -x "${homebrew}/services/PluginLoader" ]]; then
         chcon -t bin_t "${homebrew}/services/PluginLoader" >/dev/null 2>&1 || true
@@ -181,6 +197,11 @@ fi
 chown -R "${user_name}:${user_name}" "${homebrew}/plugins"
 [[ ! -d "${homebrew}/settings" ]] || chown -R "${user_name}:${user_name}" "${homebrew}/settings"
 
-if ! loader_update_pending; then
-    sync_loader_settings
+if [[ -n "${decky_channel}" ]]; then
+    if ! loader_update_pending; then
+        sync_loader_settings
+    fi
+elif [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
+    # The boot service retries on failure when no loader can start yet.
+    exit 75
 fi

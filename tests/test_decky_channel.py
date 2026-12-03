@@ -15,9 +15,16 @@ class TestDeckyChannel(unittest.TestCase):
             ("beta", "preview"),
             ("testing", "preview"),
             ("preview", "preview"),
-            ("", "stable"),
         ):
             with self.subTest(channel=channel), mock.patch.object(
                 decky_channel.armada_os, "update_target", return_value=("freedom", channel),
             ):
                 self.assertEqual(decky_channel.current_track(), track)
+
+    def test_unavailable_or_invalid_update_target_has_no_track(self):
+        for target in (("", ""), ("freedom", ""), ("freedom", "unknown"), ("", "stable")):
+            with self.subTest(target=target), mock.patch.object(
+                decky_channel.armada_os, "update_target", return_value=target,
+            ):
+                with self.assertRaises(decky_channel.ChannelLookupError):
+                    decky_channel.current_track()
