@@ -14,7 +14,7 @@ from .decky_release import (
     ASSET_NAME,
     DeckyRelease,
     DeckyReleaseError,
-    select_preview,
+    select_release,
     verify_payload,
 )
 
@@ -67,7 +67,7 @@ def _validate_release(release: DeckyRelease) -> DeckyRelease:
         raise DeckyReleaseError("Invalid release metadata")
     if not isinstance(release.sha256, str) or release.sha256 != release.sha256.lower():
         raise DeckyReleaseError("Invalid release sha256")
-    return select_preview(
+    return select_release(
         [
             {
                 "id": release.release_id,
@@ -85,11 +85,12 @@ def _validate_release(release: DeckyRelease) -> DeckyRelease:
                     }
                 ],
             }
-        ]
+        ],
+        track="preview",
     )
 
 
-def fetch_preview(*, timeout: int | float = 20) -> DeckyRelease:
+def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
     valid_timeout = _validate_timeout(timeout)
     req = urllib.request.Request(
         RELEASES_API_URL,
@@ -115,7 +116,7 @@ def fetch_preview(*, timeout: int | float = 20) -> DeckyRelease:
     except (UnicodeDecodeError, ValueError) as exc:
         raise DeckyReleaseError(f"Invalid releases JSON: {exc}") from exc
 
-    return select_preview(payload)
+    return select_release(payload, track=track, require_arm64=True)
 
 
 def download_payload(

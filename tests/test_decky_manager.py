@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "system_files" / "usr" / "lib" / "armada"))
 
-from updates import decky_manager, decky_source
+from updates import decky_channel, decky_manager, decky_source
 from updates.decky_manager import DeckyManager
 from updates.decky_release import DeckyRelease
 from updates.decky_transaction import DeckyTransaction
@@ -92,6 +92,9 @@ class TestDeckyManager(unittest.TestCase):
             lock_path=self.lock_path,
             service=service,
         )
+        track = mock.patch.object(decky_channel, "current_track", return_value="stable")
+        track.start()
+        self.addCleanup(track.stop)
         # Only this fixture manager bypasses the root gate; ownership checks
         # elsewhere still rely on the real effective uid.
         root_guard = mock.patch.object(mgr, "_require_root", return_value=None)
@@ -129,7 +132,7 @@ class TestDeckyManager(unittest.TestCase):
         os.rmdir(self.homebrew / "services") if self.services_dir.exists() else None
 
         with (
-            mock.patch.object(decky_manager, "fetch_preview", return_value=self.v2_rel) as fetch_mock,
+            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch_mock,
             mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
         ):
             res = mgr.apply()
@@ -197,7 +200,7 @@ class TestDeckyManager(unittest.TestCase):
         self.assertEqual(res["state"], "installed")
 
     def test_check_matrix_restores_clean_state_between_cases(self) -> None:
-        with mock.patch.object(decky_manager, "fetch_preview", return_value=self.v2_rel):
+        with mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel):
             self._seed_installed("v2.0.0", self.v2_bytes)
             svc_ok = FakeDeckyService(active=True, new_healthy=True)
             self.assertEqual(self._make_manager(svc_ok).check()["state"], "up_to_date")
@@ -221,11 +224,38 @@ class TestDeckyManager(unittest.TestCase):
             self.assertEqual(res_old["currentVersion"], "v1.5.0")
             self.assertEqual(res_old["targetVersion"], "v2.0.0")
 
+    def test_stable_switch_offers_replacement_of_installed_prerelease(self) -> None:
+        self._seed_installed("v3.0.0-pre1", self.old_bytes)
+        mgr = self._make_manager(FakeDeckyService(active=True))
+        with mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch:
+            result = mgr.check()
+        fetch.assert_called_once_with("stable")
+        self.assertEqual(result["state"], "update_available")
+        self.assertEqual(result["channel"], "stable")
+        self.assertEqual(result["targetVersion"], "v2.0.0")
+
+    def test_apply_stops_before_mutation_if_channel_changes_while_downloading(self) -> None:
+        self._seed_installed("v1.0.0", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        with (
+            mock.patch.object(decky_channel, "current_track", side_effect=["preview", "stable", "stable"]),
+            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch,
+            mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
+        ):
+            result = mgr.apply()
+        fetch.assert_called_once_with("preview")
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["channel"], "stable")
+        self.assertIn("channel changed", result["error"])
+        self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
+        self.assertNotIn(("stop", None), service.calls)
+
     def test_fetch_failure_preserves_installed_facts_and_status_never_fetches(self) -> None:
         self._seed_installed("v1.9.0", self.old_bytes)
         svc = FakeDeckyService(active=True)
         mgr = self._make_manager(svc)
-        with mock.patch.object(decky_manager, "fetch_preview", side_effect=RuntimeError("network boom")) as fetch_mock:
+        with mock.patch.object(decky_manager, "fetch_release", side_effect=RuntimeError("network boom")) as fetch_mock:
             st = mgr.status()
             self.assertEqual(st["state"], "installed")
             self.assertEqual(fetch_mock.call_count, 0)
@@ -247,7 +277,7 @@ class TestDeckyManager(unittest.TestCase):
         for tampered in (self.v2_bytes[:-3], make_elf(b"wrong-hash-same-len")):
             with self.subTest(len_tampered=len(tampered)):
                 with (
-                    mock.patch.object(decky_manager, "fetch_preview", return_value=self.v2_rel),
+                    mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel),
                     mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(tampered)),
                 ):
                     res = mgr.apply()
@@ -270,7 +300,7 @@ class TestDeckyManager(unittest.TestCase):
         mgr = self._make_manager(svc)
 
         with (
-            mock.patch.object(decky_manager, "fetch_preview", return_value=self.v2_rel),
+            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel),
             mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
         ):
             res = mgr.apply()
@@ -295,7 +325,7 @@ class TestDeckyManager(unittest.TestCase):
         mgr = self._make_manager(svc)
 
         with (
-            mock.patch.object(decky_manager, "fetch_preview") as fetch_mock,
+            mock.patch.object(decky_manager, "fetch_release") as fetch_mock,
             mock.patch.object(decky_source, "_open_https") as http_mock,
         ):
             res = mgr.apply()
@@ -312,7 +342,7 @@ class TestDeckyManager(unittest.TestCase):
         mgr = self._make_manager(svc)
         zero_vfs = os.statvfs_result((4096, 4096, 100, 0, 0, 100, 0, 0, 0, 255))
         with (
-            mock.patch.object(decky_manager, "fetch_preview", return_value=self.v2_rel),
+            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel),
             mock.patch("os.statvfs", return_value=zero_vfs),
             mock.patch.object(decky_source, "_open_https") as http_mock,
         ):
@@ -327,7 +357,7 @@ class TestDeckyManager(unittest.TestCase):
         mgr2 = DeckyManager(self.services_dir, nonroot_state, self.lock_path, service=svc2)
         with (
             mock.patch("os.geteuid", return_value=1000),
-            mock.patch.object(decky_manager, "fetch_preview") as fetch_mock,
+            mock.patch.object(decky_manager, "fetch_release") as fetch_mock,
         ):
             with self.assertRaises(PermissionError):
                 mgr2.apply()

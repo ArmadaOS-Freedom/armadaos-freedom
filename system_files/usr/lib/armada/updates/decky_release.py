@@ -85,13 +85,16 @@ def _validate_url(url: Any, tag: str) -> str:
     return url
 
 
-def select_preview(
+def select_release(
     releases: Any,
     *,
-    prerelease_only: bool = False,
+    track: str,
     pinned_tag: str | None = None,
     require_arm64: bool = False,
 ) -> DeckyRelease:
+    if track not in ("stable", "preview"):
+        raise DeckyReleaseError(f"Unsupported Decky release track: {track}")
+    prerelease = track == "preview"
     if not isinstance(releases, list):
         raise DeckyReleaseError("Releases payload must be a list")
 
@@ -101,14 +104,12 @@ def select_preview(
             raise DeckyReleaseError("Release entry must be an object")
         draft = _require_bool(item.get("draft"), "draft")
         is_prerelease = _require_bool(item.get("prerelease"), "prerelease")
-        # Official loader branch 1 (preview) accepts v* tags from both
-        # branches, so a stable promotion is included alongside prereleases.
         tag_name = item.get("tag_name")
         if draft or not isinstance(tag_name, str) or not tag_name.startswith("v"):
             continue
         if pinned_tag is not None and tag_name != pinned_tag:
             continue
-        if prerelease_only and not is_prerelease:
+        if is_prerelease != prerelease:
             continue
         if require_arm64:
             assets = item.get("assets")
@@ -123,7 +124,7 @@ def select_preview(
     if not candidates:
         if pinned_tag is not None:
             raise DeckyReleaseError(f"No pinned release found for tag {pinned_tag}")
-        raise DeckyReleaseError("No preview releases found")
+        raise DeckyReleaseError(f"No {track} releases found")
 
     _, rel_id, latest = max(candidates, key=lambda c: (c[0], c[1]))
 

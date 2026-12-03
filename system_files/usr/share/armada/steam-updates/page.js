@@ -33,7 +33,13 @@
       stable: '稳定版',
       beta: '测试版',
       testing: '预览版',
-      deckyChannel: '官方预览版',
+      updateSystem: '更新系统',
+      updateDecky: '更新 Decky 插件平台',
+      availableSystem: '发现系统更新',
+      availableDecky: '发现 Decky 插件平台更新',
+      applyingSystem: '正在更新系统...',
+      applyingDecky: '正在更新 Decky 插件平台...',
+      repairingDecky: '正在修复 Decky 插件平台...',
       notChecked: '未检查',
       upToDate: '已是最新版本',
       available: '发现新版本',
@@ -70,7 +76,13 @@
       stable: 'Stable',
       beta: 'Beta',
       testing: 'Preview',
-      deckyChannel: 'Official prerelease',
+      updateSystem: 'Update system',
+      updateDecky: 'Update Decky Loader',
+      availableSystem: 'System update available',
+      availableDecky: 'Decky Loader update available',
+      applyingSystem: 'Updating system...',
+      applyingDecky: 'Updating Decky Loader...',
+      repairingDecky: 'Repairing Decky Loader...',
       notChecked: 'Not checked',
       upToDate: 'Up to date',
       available: 'Update available',
@@ -112,6 +124,7 @@
     var requestPrefix = 'armada_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2) + '_';
     var pendingRequests = Object.create(null);
     var readOnlyRefreshed = { system: false, decky: false };
+    var selectedDeckyChannel = null;
     var nativeRefreshed = false;
     var pendingConfirm = null; // { component, action }
     var pendingAction = { client: null, system: null, decky: null };
@@ -296,7 +309,7 @@
         dLbl.textContent = t.channel + ':';
         chStatic = doc.createElement('span');
         chStatic.className = 'armada-meta-val';
-        chStatic.textContent = t.deckyChannel;
+        chStatic.textContent = '—';
         chWrap.appendChild(dLbl);
         chWrap.appendChild(chStatic);
       }
@@ -354,6 +367,7 @@
         tgtVal: tgtVal,
         tgtWrap: tgtWrap,
         chSelect: chSelect,
+        chStatic: chStatic,
         statusPill: statusPill,
         opBtn: opBtn,
         cancelBtn: cancelBtn,
@@ -623,7 +637,7 @@
         state[comp].localError = false;
         state[comp].error = null;
       }
-      pendingAction[comp] = { method: method };
+      pendingAction[comp] = { method: method, argument: arg };
       if (pendingConfirm && pendingConfirm.component === comp) pendingConfirm = null;
       render();
       return sendRequest(method, arg).then(function(res) {
@@ -657,6 +671,17 @@
       executeAction(comp, action);
     }
 
+    function deckyReleaseChannel(channel) {
+      if (channel === 'stable') return 'stable';
+      if (channel === 'preview' || channel === 'beta' || channel === 'testing' || channel === 'prerelease') return 'preview';
+      return null;
+    }
+
+    function isDeckyChannelStale(s) {
+      var channel = s && deckyReleaseChannel(s.channel);
+      return !!(channel && selectedDeckyChannel && channel !== selectedDeckyChannel);
+    }
+
     function determineAction(comp, s) {
       if (!s || s.localError) return null;
       if (comp === 'client') {
@@ -671,6 +696,7 @@
         if (s.state === 'update_available') return 'update_system';
         if (s.state === 'awaiting_reboot' && s.requiresReboot === true) return 'restart_device';
       } else if (comp === 'decky') {
+        if (isDeckyChannelStale(s)) return null;
         if (s.state === 'update_available') return 'update_decky';
         if (s.state === 'repair_required' || s.state === 'inactive') return 'repair_decky';
       }
@@ -904,6 +930,14 @@
     }
 
     function setComponentState(comp, compData, result) {
+      if (comp === 'system') {
+        var channel = deckyReleaseChannel(result.channel);
+        if (channel && channel !== selectedDeckyChannel) {
+          selectedDeckyChannel = channel;
+          readOnlyRefreshed.decky = false;
+          if (pendingConfirm && pendingConfirm.component === 'decky') pendingConfirm = null;
+        }
+      }
       state[comp] = {
         component: comp,
         busy: compData.busy === true,
@@ -960,22 +994,37 @@
       ['system', 'decky'].forEach(function(comp) {
         if (readOnlyRefreshed[comp]) return;
         if (isBusy(comp) || pendingJob[comp]) return;
-        if (!(state[comp] && (state[comp].state === 'not_checked' || state[comp].state === undefined))) return;
+        var s = state[comp];
+        var needsChannelRefresh = comp === 'decky' && isDeckyChannelStale(s);
+        if (needsChannelRefresh && isBusy('system')) return;
+        if (!s || (s.state !== 'not_checked' && s.state !== undefined && !needsChannelRefresh)) return;
         var launched = startJob(comp, 'RefreshStatus', comp);
         if (launched) readOnlyRefreshed[comp] = true;
       });
     }
 
-    function formatStateText(s) {
+    function applyingUpdateText(comp) {
+      if (comp === 'system') return t.applyingSystem;
+      if (comp === 'decky') return t.applyingDecky;
+      return t.applying;
+    }
+
+    function formatStateText(comp, s) {
       if (!s) return t.notChecked;
       if (s.state === 'failed' || s.localError) return t.failed;
       var work = s.phase || s.operation;
       if (s.busy === true || s.state === 'checking' || s.state === 'applying') {
         if (work === 'check' || work === 'status' || s.state === 'checking') return t.checking;
-        if (work === 'update' || work === 'repair' || s.state === 'applying') return t.applying;
+        if (comp === 'decky' && work === 'repair') return t.repairingDecky;
+        if (work === 'update' || s.state === 'applying') return applyingUpdateText(comp);
         return t.applying;
       }
-      if (s.state === 'available' || s.state === 'update_available') return t.available;
+      if (comp === 'decky' && isDeckyChannelStale(s)) return t.notChecked;
+      if (s.state === 'available' || s.state === 'update_available') {
+        if (comp === 'system') return t.availableSystem;
+        if (comp === 'decky') return t.availableDecky;
+        return t.available;
+      }
       if (s.state === 'up_to_date') return t.upToDate;
       if (s.state === 'completed') return t.completed;
       if (s.state === 'installed') return t.installed;
@@ -1010,14 +1059,18 @@
         if (!row) return;
 
         var curV = (s && s.currentVersion) ? String(s.currentVersion) : '—';
-        var tgtV = (s && s.targetVersion) ? String(s.targetVersion) : '—';
+        var staleDeckyChannel = comp === 'decky' && isDeckyChannelStale(s);
+        var tgtV = (s && s.targetVersion && !staleDeckyChannel) ? String(s.targetVersion) : '—';
         if (row.curVal.textContent !== curV) row.curVal.textContent = curV;
         if (row.tgtVal.textContent !== tgtV) row.tgtVal.textContent = tgtV;
 
-        var statusStr = formatStateText(s);
+        var statusStr = formatStateText(comp, s);
         if (pendingAction[comp] && !(s && (s.localError || s.state === 'failed'))) {
           var m = pendingAction[comp].method;
-          statusStr = (m === 'check' || m === 'StartCheck' || m === 'RefreshStatus') ? t.checking : t.applying;
+          if (m === 'check' || m === 'StartCheck' || m === 'RefreshStatus') statusStr = t.checking;
+          else if (m === 'StartDeckyAction' && pendingAction[comp].argument === 'repair') statusStr = t.repairingDecky;
+          else if (m === 'StartSystemUpdate' || m === 'StartDeckyAction') statusStr = applyingUpdateText(comp);
+          else statusStr = t.applying;
         }
         if (row.statusPill.textContent !== statusStr) row.statusPill.textContent = statusStr;
 
@@ -1025,6 +1078,11 @@
           var actualCh = (s && s.channel) || '';
           if (row.chSelect.value !== actualCh) row.chSelect.value = actualCh;
           row.chSelect.disabled = isActionLocked('system');
+        }
+        if (row.chStatic) {
+          var deckyChannel = (!staleDeckyChannel && s && deckyReleaseChannel(s.channel)) || selectedDeckyChannel;
+          var channelLabel = deckyChannel === 'stable' ? t.stable : deckyChannel === 'preview' ? t.testing : '—';
+          if (row.chStatic.textContent !== channelLabel) row.chStatic.textContent = channelLabel;
         }
 
         var prog = (s && typeof s.progressPercent === 'number' && s.progressPercent >= 0) ? s.progressPercent : null;
@@ -1053,7 +1111,9 @@
         if (action) {
           row.opBtn.style.display = 'inline-block';
           var baseLabel = t.update;
-          if (action === 'restart_steam') baseLabel = t.restartSteam;
+          if (action === 'update_system') baseLabel = t.updateSystem;
+          else if (action === 'update_decky') baseLabel = t.updateDecky;
+          else if (action === 'restart_steam') baseLabel = t.restartSteam;
           else if (action === 'restart_device') baseLabel = t.restartDevice;
           else if (action === 'repair_decky') baseLabel = t.repair;
 
@@ -1071,6 +1131,7 @@
           }
         } else {
           row.opBtn.style.display = 'none';
+          row.opBtn.disabled = true;
           row.cancelBtn.style.display = 'none';
         }
       });

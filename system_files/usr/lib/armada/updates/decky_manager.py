@@ -12,9 +12,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import decky_channel
 from .decky_release import DeckyRelease, verify_payload
 from .decky_service import DeckyService
-from .decky_source import download_payload, fetch_preview
+from .decky_source import download_payload, fetch_release
 from .decky_transaction import DeckyTransaction
 
 COMPONENT_NAME = "decky"
@@ -198,6 +199,7 @@ class DeckyManager:
         return self._base_result(
             state=state,
             phase="status",
+            channel=decky_channel.current_track(),
             current_version=current_version,
             target_version=None,
             error=error,
@@ -208,17 +210,19 @@ class DeckyManager:
 
     def check(self) -> dict[str, Any]:
         local = self.status()
+        track = local["channel"]
         current_version = local["currentVersion"]
         binary_present = bool(local.get("binaryPresent"))
         binary_executable = bool(local.get("binaryExecutable"))
         service_active = local.get("serviceActive")
 
         try:
-            release = fetch_preview()
+            release = fetch_release(track)
         except Exception as exc:
             return self._base_result(
                 state="check_failed",
                 phase="check",
+                channel=track,
                 current_version=current_version,
                 target_version=None,
                 error=f"Failed to fetch official Decky release metadata: {exc}",
@@ -239,6 +243,7 @@ class DeckyManager:
             return self._base_result(
                 state="failed",
                 phase="check",
+                channel=track,
                 current_version=current_version,
                 target_version=release.tag,
                 error=local.get("error"),
@@ -252,6 +257,7 @@ class DeckyManager:
             return self._base_result(
                 state="repair_required",
                 phase="check",
+                channel=track,
                 current_version=current_version,
                 target_version=release.tag,
                 binaryPresent=binary_present,
@@ -264,6 +270,7 @@ class DeckyManager:
             return self._base_result(
                 state="update_available",
                 phase="check",
+                channel=track,
                 current_version=current_version,
                 target_version=release.tag,
                 binaryPresent=binary_present,
@@ -282,6 +289,7 @@ class DeckyManager:
         return self._base_result(
             state=state,
             phase="check",
+            channel=track,
             current_version=current_version,
             target_version=release.tag,
             binaryPresent=binary_present,
@@ -362,6 +370,7 @@ class DeckyManager:
 
     def apply(self) -> dict[str, Any]:
         self._require_root()
+        track = decky_channel.current_track()
         current_version: str | None = None
         try:
             current_version = self._read_installed_version()
@@ -374,6 +383,7 @@ class DeckyManager:
             return self._base_result(
                 state="failed",
                 phase="prepare",
+                channel=track,
                 current_version=current_version,
                 target_version=None,
                 error=str(exc),
@@ -384,6 +394,7 @@ class DeckyManager:
             return self._base_result(
                 state="failed",
                 phase="recover",
+                channel=track,
                 current_version=recovery_result.get("currentVersion", current_version),
                 target_version=None,
                 error=recovery_result.get("error") or "Recovery of previous Decky transaction failed",
@@ -392,13 +403,14 @@ class DeckyManager:
         current_version = recovery_result.get("currentVersion", current_version)
 
         try:
-            release = fetch_preview()
+            release = fetch_release(track)
             _, _, existing_bytes = self._inspect_binary()
             self._check_disk_space(release, existing_bytes)
         except Exception as exc:
             return self._base_result(
                 state="failed",
                 phase="prepare",
+                channel=track,
                 current_version=current_version,
                 target_version=None,
                 error=str(exc),
@@ -414,6 +426,7 @@ class DeckyManager:
                     return self._base_result(
                         state="failed",
                         phase="download",
+                        channel=track,
                         current_version=current_version,
                         target_version=release.tag,
                         error=str(exc),
@@ -426,7 +439,15 @@ class DeckyManager:
                     service=self.service,
                 )
                 try:
-                    tx_result = tx.install(release, candidate_path)
+                    tx_result = tx.install(release, candidate_path, expected_track=track)
+                except decky_channel.ChannelChangedError as exc:
+                    return self._base_result(
+                        state="failed",
+                        phase="prepare",
+                        channel=decky_channel.current_track(),
+                        current_version=current_version,
+                        error=str(exc),
+                    )
                 except Exception as exc:
                     try:
                         current_version = self._read_installed_version()
@@ -435,6 +456,7 @@ class DeckyManager:
                     return self._base_result(
                         state="failed",
                         phase="failed",
+                        channel=track,
                         current_version=current_version,
                         target_version=release.tag,
                         error=str(exc),
@@ -443,6 +465,7 @@ class DeckyManager:
             return self._base_result(
                 state="failed",
                 phase="prepare",
+                channel=track,
                 current_version=current_version,
                 target_version=release.tag,
                 error=str(exc),
@@ -462,6 +485,7 @@ class DeckyManager:
             return self._base_result(
                 state="completed",
                 phase="completed",
+                channel=track,
                 current_version=current_version,
                 target_version=release.tag,
                 transaction=tx_result,
@@ -470,6 +494,7 @@ class DeckyManager:
         return self._base_result(
             state="failed",
             phase="failed",
+            channel=track,
             current_version=current_version,
             target_version=release.tag,
             error=tx_error or "Decky installation transaction failed",

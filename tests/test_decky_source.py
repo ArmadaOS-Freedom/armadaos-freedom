@@ -59,17 +59,14 @@ class TestDeckySource(unittest.TestCase):
         }]).encode()
         opener = mock_opener(FakeResponse(raw))
         with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
-            release = decky_source.fetch_preview(timeout=7)
+            release = decky_source.fetch_release("preview", timeout=7)
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100")
         self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 7.0)
         self.assertEqual((release.release_id, release.asset_id, release.url), (1, 10, URL))
 
-    def test_fetch_preview_sees_stable_promotion(self):
-        # Mirrors the reproduced bug: loader.json branch=1 (official preview),
-        # installed v3.3.1-pre1. Native Decky sees stable v3.3.1 as an update, so
-        # runtime fetch_preview must also select the stable promotion.
+    def test_fetch_release_keeps_stable_promotions_out_of_preview(self):
         stable_url = (
             "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/"
             "v3.3.1/PluginLoader-arm64"
@@ -108,9 +105,13 @@ class TestDeckySource(unittest.TestCase):
                 }],
             },
         ]).encode()
-        opener = mock_opener(FakeResponse(raw))
-        with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
-            release = decky_source.fetch_preview()
+        with patch.object(decky_source.urllib.request, "build_opener",
+                          return_value=mock_opener(FakeResponse(raw))):
+            preview = decky_source.fetch_release("preview")
+        self.assertEqual((preview.tag, preview.asset_id), ("v3.3.1-pre1", 900))
+        with patch.object(decky_source.urllib.request, "build_opener",
+                          return_value=mock_opener(FakeResponse(raw))):
+            release = decky_source.fetch_release("stable")
         self.assertEqual(release.tag, "v3.3.1")
         self.assertEqual(release.release_id, 200)
         self.assertEqual(release.asset_id, 1000)
@@ -134,15 +135,15 @@ class TestDeckySource(unittest.TestCase):
                 opener = mock_opener(response, open_error)
                 with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
                     with self.assertRaises(DeckyReleaseError):
-                        decky_source.fetch_preview()
+                        decky_source.fetch_release("preview")
         opener = mock_opener(FakeResponse(b"123456789"))
         with patch.object(decky_source, "MAX_METADATA_BYTES", 8):
             with patch.object(decky_source.urllib.request, "build_opener", return_value=opener):
                 with self.assertRaises(DeckyReleaseError):
-                    decky_source.fetch_preview()
+                    decky_source.fetch_release("preview")
         for timeout in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(timeout=timeout), self.assertRaises(DeckyReleaseError):
-                decky_source.fetch_preview(timeout=timeout)
+                decky_source.fetch_release("preview", timeout=timeout)
 
     def test_good_download_replaces_only_destination(self):
         data = make_elf()

@@ -12,7 +12,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import _io
+from . import _io, decky_channel
 from .decky_release import verify_payload
 from .decky_source import _validate_release
 
@@ -261,8 +261,10 @@ class DeckyTransaction:
             result["cleanup_pending"] = True
         return result
 
-    def install(self, release, payload: Path) -> dict:
+    def install(self, release, payload: Path, *, expected_track: str | None = None) -> dict:
         with self._locked():
+            if expected_track is not None and decky_channel.current_track() != expected_track:
+                raise decky_channel.ChannelChangedError("Update channel changed. Check for Decky Loader updates again.")
             self._setup()
             if os.path.lexists(self.pending):
                 raise RuntimeError("Recovery required before another install")
