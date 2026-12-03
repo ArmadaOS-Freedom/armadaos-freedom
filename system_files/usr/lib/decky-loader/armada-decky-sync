@@ -79,17 +79,18 @@ loader_needs_seed() {
     bundled=$(<"${loader_version_src}")
     current=$(<"${homebrew}/services/.loader.version")
 
-    if [[ "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-        local current_channel=stable
-        [[ "${current}" != *-* ]] || current_channel=preview
-        [[ "${current_channel}" == "${bundle_channel}" ]] || return 0
+    [[ "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] || return 0
+    # Selecting stable explicitly replaces a prerelease. Selecting preview still
+    # compares versions to preserve a newer stable promotion.
+    if [[ "${bundle_channel}" == stable && "${current}" == *-* ]]; then
+        return 0
     fi
 
     # ~ fixes prerelease ordering and must come through a variable; Bash expands it to $HOME inline.
     prerelease_marker='~'
     bundled_sort=${bundled/-/${prerelease_marker}}
     current_sort=${current/-/${prerelease_marker}}
-    newest=$(printf '%s\n%s\n' "${current_sort}" "${bundled_sort}" | sort -V | tail -n1)
+    newest=$(printf '%s\n%s\n' "${current_sort}" "${bundled_sort}" | LC_ALL=C sort -V | tail -n1)
     if [[ "${bundled}" == "${current}" ]] && loader_needs_arch_migration "${loader_src}"; then
         return 0
     fi

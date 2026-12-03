@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import decky_channel
-from .decky_release import DeckyRelease, verify_payload
+from .decky_release import DeckyRelease, loader_version_is_newer, verify_payload
 from .decky_service import DeckyService
 from .decky_source import download_payload, fetch_release
 from .decky_transaction import DeckyTransaction
@@ -126,6 +126,16 @@ class DeckyManager:
             return False, False, 0
         executable = os.access(path, os.X_OK)
         return True, executable, int(st.st_size)
+
+    def _executable_loader_version(self) -> str | None:
+        _, executable, _ = self._inspect_binary()
+        if not executable:
+            return None
+        try:
+            return self._read_installed_version()
+        except RuntimeError:
+            # An unreadable version marker must not prevent repairing the loader.
+            return None
 
     def _require_root(self) -> None:
         if os.geteuid() != 0:
@@ -276,6 +286,17 @@ class DeckyManager:
                 release=release_meta,
             )
 
+        if track == "preview" and loader_version_is_newer(current_version, release.tag):
+            return self._base_result(
+                state="up_to_date" if service_active else local["state"],
+                phase="check",
+                channel=track,
+                current_version=current_version,
+                binaryPresent=binary_present,
+                binaryExecutable=binary_executable,
+                serviceActive=service_active,
+            )
+
         if current_version != release.tag:
             return self._base_result(
                 state="update_available",
@@ -415,7 +436,14 @@ class DeckyManager:
 
         try:
             release = fetch_release(track)
-            _, _, existing_bytes = self._inspect_binary()
+            _, executable, existing_bytes = self._inspect_binary()
+            if track == "preview" and executable and loader_version_is_newer(current_version, release.tag):
+                return self._base_result(
+                    state="up_to_date",
+                    phase="prepare",
+                    channel=track,
+                    current_version=current_version,
+                )
             self._check_disk_space(release, existing_bytes)
         except Exception as exc:
             return self._base_result(
@@ -450,7 +478,12 @@ class DeckyManager:
                     service=self.service,
                 )
                 try:
-                    tx_result = tx.install(release, candidate_path, expected_track=track)
+                    tx_result = tx.install(
+                        release,
+                        candidate_path,
+                        expected_track=track,
+                        read_executable_version=self._executable_loader_version,
+                    )
                 except (decky_channel.ChannelChangedError, decky_channel.ChannelLookupError) as exc:
                     return self._base_result(
                         state="failed",
@@ -491,6 +524,14 @@ class DeckyManager:
         tx_error = None
         if isinstance(tx_result, dict):
             tx_error = tx_result.get("error") or tx_result.get("rollback_error")
+
+        if tx_state == "up_to_date":
+            return self._base_result(
+                state="up_to_date",
+                phase="prepare",
+                channel=track,
+                current_version=current_version,
+            )
 
         if tx_state == "completed" and not tx_error:
             return self._base_result(

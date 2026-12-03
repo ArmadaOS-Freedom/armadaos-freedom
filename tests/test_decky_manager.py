@@ -224,6 +224,96 @@ class TestDeckyManager(unittest.TestCase):
             self.assertEqual(res_old["currentVersion"], "v1.5.0")
             self.assertEqual(res_old["targetVersion"], "v2.0.0")
 
+    def test_preview_preserves_newer_installed_loader_before_downloading(self) -> None:
+        self._seed_installed("v3.3.1", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        release = make_release(
+            self.v2_bytes, tag="v3.3.1-pre1", url=URL_V2.replace("v2.0.0", "v3.3.1-pre1"),
+        )
+        with (
+            mock.patch.object(decky_channel, "current_track", return_value="preview"),
+            mock.patch.object(decky_manager, "fetch_release", return_value=release),
+            mock.patch.object(decky_manager, "download_payload") as download,
+        ):
+            check = mgr.check()
+            service.active = False
+            inactive = mgr.check()
+            service.active = True
+            apply = mgr.apply()
+
+        self.assertEqual(inactive["state"], "inactive")
+        self.assertIsNone(inactive["targetVersion"])
+        original = {"state": "up_to_date", "currentVersion": "v3.3.1", "targetVersion": None}
+        for result in (check, apply):
+            self.assertEqual({key: result[key] for key in original}, original)
+        download.assert_not_called()
+        self.assertEqual(mgr.binary_path.read_bytes(), self.old_bytes)
+        self.assertNotIn(("stop", None), service.calls)
+
+    def test_preview_offers_genuinely_newer_prerelease(self) -> None:
+        self._seed_installed("v3.9.1", self.old_bytes)
+        mgr = self._make_manager(FakeDeckyService(active=True))
+        release = make_release(
+            self.v2_bytes, tag="v3.10.0-pre1", url=URL_V2.replace("v2.0.0", "v3.10.0-pre1"),
+        )
+        with (
+            mock.patch.object(decky_channel, "current_track", return_value="preview"),
+            mock.patch.object(decky_manager, "fetch_release", return_value=release),
+        ):
+            check = mgr.check()
+        self.assertEqual(check["state"], "update_available")
+        self.assertEqual(check["targetVersion"], "v3.10.0-pre1")
+
+    def test_preview_repairs_nonexecutable_loader_from_older_prerelease(self) -> None:
+        self._seed_installed("v3.3.1", self.old_bytes, mode=0o644)
+        mgr = self._make_manager(FakeDeckyService(active=True))
+        release = make_release(
+            self.v2_bytes, tag="v3.3.1-pre1", url=URL_V2.replace("v2.0.0", "v3.3.1-pre1"),
+        )
+        with (
+            mock.patch.object(decky_channel, "current_track", return_value="preview"),
+            mock.patch.object(decky_manager, "fetch_release", return_value=release),
+            mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
+        ):
+            check = mgr.check()
+            apply = mgr.repair()
+
+        self.assertEqual(check["state"], "repair_required")
+        self.assertEqual(check["targetVersion"], release.tag)
+        self.assertEqual(apply["state"], "completed")
+        self.assertEqual(apply["currentVersion"], release.tag)
+        self.assertEqual(mgr.binary_path.read_bytes(), self.v2_bytes)
+        self.assertTrue(os.access(mgr.binary_path, os.X_OK))
+
+    def test_preview_rechecks_installed_version_before_committing(self) -> None:
+        self._seed_installed("v3.3.0-pre1", self.old_bytes)
+        service = FakeDeckyService(active=True)
+        mgr = self._make_manager(service)
+        release = make_release(
+            self.v2_bytes, tag="v3.3.1-pre1", url=URL_V2.replace("v2.0.0", "v3.3.1-pre1"),
+        )
+        promoted = make_elf(b"loader-v3-3-1-stable")
+
+        def upgrade_during_download(candidate, path):
+            self.assertEqual(candidate, release)
+            path.write_bytes(self.v2_bytes)
+            self._seed_installed("v3.3.1", promoted)
+            return path
+
+        with (
+            mock.patch.object(decky_channel, "current_track", return_value="preview"),
+            mock.patch.object(decky_manager, "fetch_release", return_value=release),
+            mock.patch.object(decky_manager, "download_payload", side_effect=upgrade_during_download),
+        ):
+            result = mgr.apply()
+
+        self.assertEqual(result["state"], "up_to_date")
+        self.assertEqual(result["currentVersion"], "v3.3.1")
+        self.assertIsNone(result["targetVersion"])
+        self.assertEqual(mgr.binary_path.read_bytes(), promoted)
+        self.assertNotIn(("stop", None), service.calls)
+
     def test_stable_switch_offers_replacement_of_installed_prerelease(self) -> None:
         self._seed_installed("v3.0.0-pre1", self.old_bytes)
         mgr = self._make_manager(FakeDeckyService(active=True))
@@ -279,12 +369,15 @@ class TestDeckyManager(unittest.TestCase):
         self._seed_installed("v3.0.0-pre1", self.old_bytes)
         service = FakeDeckyService(active=True)
         mgr = self._make_manager(service)
+        release = make_release(
+            self.v2_bytes, tag="v3.0.0-pre2", url=URL_V2.replace("v2.0.0", "v3.0.0-pre2"),
+        )
         with (
             mock.patch.object(
                 decky_channel, "current_track",
                 side_effect=["preview", decky_channel.ChannelLookupError("no channel")],
             ),
-            mock.patch.object(decky_manager, "fetch_release", return_value=self.v2_rel) as fetch,
+            mock.patch.object(decky_manager, "fetch_release", return_value=release) as fetch,
             mock.patch.object(decky_source, "_open_https", side_effect=self._open_https_bytes(self.v2_bytes)),
         ):
             result = mgr.apply()

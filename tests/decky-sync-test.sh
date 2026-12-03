@@ -70,7 +70,9 @@ write_bundle() {
 }
 
 run_case stable-replaces-newer-preview stable v3.9.0-pre1 v3.2.8 v3.2.8
-run_case preview-replaces-newer-stable preview v3.9.0 v3.2.8-pre1 v3.2.8-pre1
+run_case preview-preserves-newer-stable preview v3.9.0 v3.2.8-pre1 v3.9.0
+run_case newer-preview-replaces-stable preview v3.9.0 v3.10.0-pre1 v3.10.0-pre1
+run_case preview-repairs-invalid-marker preview invalid v3.2.8-pre1 v3.2.8-pre1
 run_case older-release-preserves-newer stable v3.2.9 v3.2.8 v3.2.9
 run_case newer-release-replaces-older stable v3.2.8 v3.2.9 v3.2.9
 run_case older-preview-preserves-newer preview v3.2.8-pre2 v3.2.8-pre1 v3.2.8-pre2
@@ -138,19 +140,20 @@ assert_content "$version_file" v3.3.1-pre1
 assert_content "$binary" 'bundled v3.3.1-pre1'
 assert_branch 1
 
-# A native update can install a stable release on preview. The OS still selects
-# its prerelease bundle while preview is selected, even at the same base version.
+# An older bundled preview must not replace its promoted stable release.
 printf 'v3.3.1\n' > "$version_file"
 printf 'native promoted v3.3.1\n' > "$binary"
 ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
-assert_content "$binary" 'bundled v3.3.1-pre1'
+assert_content "$version_file" v3.3.1
+assert_content "$binary" 'native promoted v3.3.1'
+assert_branch 1
 preview_settings='{"branch":1,"language":"zh-CN","plugins":{"demo":true}}'
 printf '%s\n' "$preview_settings" > "$settings"
 write_plugin "$WORK/plugins/channel-test" channel-test 0.1.0
 for unknown in unavailable invalid; do
     ARMADA_TEST_CHANNEL="$unknown" PATH="$WORK/bin:$PATH" "$WORK/sync"
-    assert_content "$version_file" v3.3.1-pre1
-    assert_content "$binary" 'bundled v3.3.1-pre1'
+    assert_content "$version_file" v3.3.1
+    assert_content "$binary" 'native promoted v3.3.1'
     assert_content "$settings" "$preview_settings"
 done
 assert_exists "$WORK/homebrew/plugins/channel-test/plugin.json"

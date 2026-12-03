@@ -8,11 +8,13 @@ from pathlib import Path
 import re
 import stat
 import struct
+import subprocess
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 ASSET_NAME = "PluginLoader-arm64"
 _TAG_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+_LOADER_VERSION_RE = re.compile(r"v[0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
 _DIGEST_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
 
 
@@ -29,6 +31,27 @@ class DeckyRelease:
     url: str
     size: int
     sha256: str
+
+
+def loader_version_is_newer(installed: str | None, candidate: str) -> bool:
+    """Compare official versions using the version order of the boot seeder."""
+    if not installed or installed == candidate:
+        return False
+    if not _LOADER_VERSION_RE.fullmatch(installed) or not _LOADER_VERSION_RE.fullmatch(candidate):
+        return False
+
+    # GNU version sort puts a tilde suffix before the corresponding stable release.
+    installed_order = installed.replace("-", "~", 1)
+    candidate_order = candidate.replace("-", "~", 1)
+    versions = subprocess.run(
+        ["/usr/bin/sort", "-V"],
+        input=f"{installed_order}\n{candidate_order}\n",
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "LC_ALL": "C"},
+    ).stdout.splitlines()
+    return versions[-1] == installed_order
 
 
 def _require_pos_int(val: Any, name: str) -> int:
