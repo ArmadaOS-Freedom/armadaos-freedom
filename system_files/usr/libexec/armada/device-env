@@ -96,7 +96,8 @@ fi
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.
-# BIG includes the prime cores; PRIME is the strict subset. Empty
+# BIG includes the prime cores; PRIME is the strict subset.
+# An optional MIDDLE group is exposed as the legacy big preset. Empty
 # ARMADA_IRQ_CORES means no IRQ restriction.
 case "${ARMADA_SOC_CLASS:-}" in
     SM8250)
@@ -155,6 +156,7 @@ vars=(
     ARMADA_USB_NETWORK
     ARMADA_LITTLE_CORES
     ARMADA_BIG_CORES
+    ARMADA_MIDDLE_CORES
     ARMADA_PRIME_CORES
     ARMADA_IRQ_CORES
 )
