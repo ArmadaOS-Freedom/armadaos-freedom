@@ -304,14 +304,25 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
 
-      # Resolve before the image build so the OCI layers bundle the latest
-      # plugin sources instead of a cached earlier resolution.
-      - name: Resolve latest bundled plugins
+      - name: Resolve bundled plugins for the PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_plugin_sources.py
+          control_path=decky/freedom-control
+          git fetch --no-tags --depth=1 origin "${PR_BASE}"
+          base_control=$(git rev-parse "${PR_BASE}:${control_path}")
+          pr_control=$(git rev-parse "HEAD:${control_path}")
+          if [[ "${base_control}" != "${pr_control}" ]]; then
+            # Test the PR's Control revision when its gitlink changes.
+            catalogue=$(mktemp)
+            jq --arg path "${control_path}" --arg ref "${pr_control}" \
+              '(.git[] | select(.path == $path) | .branch) = $ref' \
+              decky/plugin-sources.json > "${catalogue}"
+            mv "${catalogue}" decky/plugin-sources.json
+          fi
           python3 build_files/resolve-plugin-sources.py
 
       # The resolver checked out the shipped commit; test that, not the gitlink.
