@@ -67,6 +67,16 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts b/arch/arm64/boot/
  		};
  	};
  
+@@ -1420,3 +1399,3 @@
+ 	haptics_left: haptic-controller@5a {
+-		compatible = "awinic,aw86937";
++		compatible = "awinic,aw86937", "awinic,aw86927";
+ 		firmware-name = "awinic/y700-gen4-haptic.bin";
+@@ -1434,3 +1413,3 @@
+ 	haptics_right: haptic-controller@5b {
+-		compatible = "awinic,aw86937";
++		compatible = "awinic,aw86937", "awinic,aw86927";
+ 		firmware-name = "awinic/y700-gen4-haptic.bin";
 @@ -1692,12 +1671,11 @@
 -/* VPU v3.5 hardware video decode/encode. The node ships disabled upstream
 - * because the IRIS firmware is vendor-signed; the Y700 has the signed
