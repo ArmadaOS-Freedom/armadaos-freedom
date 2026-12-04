@@ -467,6 +467,9 @@ jobs:
           python3 build_files/prepare-boot-tool-source.py --output "${source_dir}"
           echo "ARMADA_BOOT_TOOL_SOURCE=${source_dir}" >> "${GITHUB_ENV}"
 
+      - name: Prepare PR kernel test artifacts
+        run: mkdir -m 0755 "${RUNNER_TEMP}/pr-kernel-test"
+
       - name: Build container image
         uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
         with:
@@ -490,6 +493,15 @@ jobs:
             --security-opt=label=disable
             --storage-opt=overlay.mount_program=
           oci: false
+
+      - name: Upload validated PR initramfs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: initramfs-pr${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/pr-kernel-test/verified/
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Validate Chunkah output
         run: |
