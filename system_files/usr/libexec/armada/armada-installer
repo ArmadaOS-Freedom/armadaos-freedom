@@ -781,6 +781,11 @@ class Installation:
         run("ostree", "checkout", f"--repo={repo}", "--subpath=/var", source.checksum, seed)
         run("cp", "-a", f"{seed}/.", f"{target}/var/")
         shutil.rmtree(seed)
+        # A fresh installation starts on stable even if the signed source is a preview.
+        channel = target / "var/lib/armada/update-channel"
+        channel.parent.mkdir(parents=True, exist_ok=True)
+        channel.write_text("stable\n", encoding="ascii")
+        channel.chmod(0o644)
         return configure_deployment(target, source, uuids, kargs, boot_method=boot_method)
 
     def recovery(self):

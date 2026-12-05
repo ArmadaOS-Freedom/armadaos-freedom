@@ -701,6 +701,29 @@ class SourceTests(unittest.TestCase):
             self.assertNotIn(command[0], ("sfdisk", "dd", "mkfs.btrfs", "mkfs.ext4", "systemd-inhibit"), command)
             self.assertNotEqual(command[0], str(module["BOOTIMG"]))
 
+    def test_fresh_deploy_tree_defaults_to_stable_for_each_source_channel(self):
+        digest = seed_manifest_digest(self.work / "v1")
+        for channel in ("stable", "beta", "testing"):
+            with self.subTest(source_channel=channel):
+                origin = f"ostree-image-signed:docker://{FREEDOM}:{channel}"
+                source = SourceImage.from_seed(self.repo, self.commit, origin, digest)
+                target = self.work / f"channel-target-{channel}"
+                target.mkdir()
+                run("ostree", "admin", "init-fs", "--modern", target)
+                (target / "var/home").mkdir(parents=True, exist_ok=True)
+                job = module["Installation"](None)
+                job.work = self.work / f"channel-work-{channel}"
+                job.work.mkdir()
+                job.deploy_tree(target, source, {"boot": "boot-uuid", "root": "root-uuid"},
+                                ["quiet"], boot_method="kshimc")
+                origin_file, = (target / "ostree/deploy/default/deploy").glob("*.origin")
+                self.assertIn(f"container-image-reference={origin}", origin_file.read_text().splitlines())
+                channel_file = target / "var/lib/armada/update-channel"
+                self.assertEqual(channel_file.read_text(), "stable\n")
+                info = channel_file.stat()
+                self.assertEqual(info.st_mode & 0o777, 0o644)
+                self.assertEqual((info.st_uid, info.st_gid), (0, 0))
+
     def test_configure_kshimc_rejects_escaping_or_missing_boot_assets(self):
         self.prepare()
         self.target()
