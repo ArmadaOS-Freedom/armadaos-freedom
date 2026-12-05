@@ -3764,6 +3764,134 @@ def resolve_q6apm_c(path: Path, label: str) -> Path:
     return candidate.resolve()
 
 
+def check_pcm_period_work(dai_source: str, cc: str, work: Path) -> None:
+    """Exercise the RX-to-PCM handoff with an independently serviced STOP reply."""
+    functions = []
+    for signature in (
+        "static void q6apm_dai_period_work(",
+        "static void q6apm_dai_disable_period_work(",
+        "static void event_handler(",
+    ):
+        body, _ = extract_function(dai_source, signature)
+        functions.append(body)
+
+    for signature, first, second in (
+        ("static int q6apm_dai_open(", "INIT_WORK(", "q6apm_graph_open("),
+        ("static int q6apm_dai_open(", "disable_work(", "q6apm_graph_open("),
+        ("static int q6apm_dai_prepare(", "q6apm_dai_disable_period_work(", "q6apm_free_fragments("),
+        ("static int q6apm_dai_prepare(", "q6apm_graph_start(", "enable_work("),
+        ("static int q6apm_dai_hw_free(", "q6apm_dai_disable_period_work(", "q6apm_dai_stop_capture("),
+        ("static void q6apm_dai_release_graph(", "q6apm_dai_disable_period_work(", "q6apm_graph_close("),
+    ):
+        body, _ = extract_function(dai_source, signature)
+        if first not in body or second not in body or body.index(first) >= body.index(second):
+            raise ValueError(f"{signature} must execute {first} before {second}")
+
+    source = work / "period_work_regression.c"
+    binary = work / "period_work_regression"
+    source.write_text(
+        r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define READ_ONCE(val) (val)
+#define WRITE_ONCE(val, x) ((val) = (x))
+enum {
+    APM_CLIENT_EVENT_WATERMARK_EVENT,
+    APM_CLIENT_EVENT_CMD_EOS_DONE,
+    APM_CLIENT_EVENT_DATA_WRITE_DONE,
+    APM_CLIENT_EVENT_DATA_READ_DONE,
+};
+enum { Q6APM_STREAM_STOPPED, Q6APM_STREAM_RUNNING };
+#define system_highpri_wq 1
+
+struct work_struct { bool pending, disabled; };
+struct snd_pcm_substream { bool expect_stop_reply; };
+struct q6apm_dai_rtd {
+    struct work_struct period_work;
+    bool period_work_enabled;
+    struct snd_pcm_substream *substream;
+    int state, capture_lock;
+    void *graph;
+};
+static bool receiving;
+static unsigned periods, requeues, disables;
+static void queue_work(int queue, struct work_struct *work)
+{
+    assert(queue == system_highpri_wq && receiving);
+    if (!work->disabled)
+        work->pending = true;
+}
+static void disable_work_sync(struct work_struct *work)
+{
+    assert(!receiving && !work->disabled);
+    work->pending = false;
+    work->disabled = true;
+    disables++;
+}
+static void snd_pcm_period_elapsed(struct snd_pcm_substream *substream)
+{
+    /* Model a synchronous STOP that requires the receive worker to be free. */
+    assert(substream->expect_stop_reply);
+    assert(!receiving);
+    periods++;
+}
+static void mutex_lock(int *lock) { assert(!(*lock)++); }
+static void mutex_unlock(int *lock) { assert((*lock)-- == 1); }
+static void q6apm_read(void *graph) { assert(receiving && graph); requeues++; }
+"""
+        + "\n".join(functions)
+        + r"""
+int main(void)
+{
+    struct snd_pcm_substream stream = { true };
+    struct q6apm_dai_rtd rtd = {
+        .substream = &stream,
+        .graph = &stream,
+        .state = Q6APM_STREAM_RUNNING,
+        .period_work_enabled = true,
+    };
+    const uint32_t events[] = { APM_CLIENT_EVENT_WATERMARK_EVENT,
+                                APM_CLIENT_EVENT_DATA_WRITE_DONE,
+                                APM_CLIENT_EVENT_DATA_READ_DONE };
+    for (unsigned i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+        receiving = true;
+        event_handler(events[i], 0, NULL, &rtd);
+        assert(rtd.period_work.pending && periods == i);
+        receiving = false;
+        rtd.period_work.pending = false;
+        q6apm_dai_period_work(&rtd.period_work);
+        assert(periods == i + 1);
+    }
+    assert(requeues == 1 && !rtd.capture_lock);
+    receiving = true;
+    event_handler(APM_CLIENT_EVENT_DATA_READ_DONE, 0, NULL, &rtd);
+    event_handler(APM_CLIENT_EVENT_CMD_EOS_DONE, 0, NULL, &rtd);
+    receiving = false;
+    assert(rtd.period_work.pending && rtd.state == Q6APM_STREAM_STOPPED);
+    q6apm_dai_disable_period_work(&rtd);
+    q6apm_dai_disable_period_work(&rtd);
+    assert(disables == 1 && !rtd.period_work.pending && !rtd.period_work_enabled);
+    receiving = true;
+    event_handler(APM_CLIENT_EVENT_DATA_READ_DONE, 0, NULL, &rtd);
+    receiving = false;
+    assert(!rtd.period_work.pending && periods == 3 && requeues == 2);
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+         str(source), "-o", str(binary)], check=True
+    )
+    subprocess.run([str(binary)], check=True, timeout=5)
+    print("AudioReach period-work RX and teardown regression passed")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -3856,6 +3984,7 @@ def main() -> int:
 
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
+    check_pcm_period_work(dai_text, args.cc, work)
     source = work / "source_regression.c"
     binary = (work / "source_regression").resolve()
     source.write_text(harness, encoding="utf-8")
