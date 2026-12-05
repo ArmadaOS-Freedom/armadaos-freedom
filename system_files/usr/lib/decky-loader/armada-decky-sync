@@ -3,8 +3,7 @@ set -euo pipefail
 
 user_name=armada
 homebrew="/var/home/${user_name}/homebrew"
-loader_src=/usr/share/decky-loader/PluginLoader
-loader_version_src=/usr/share/decky-loader/.loader.version
+loader_root=/usr/share/decky-loader
 src=/usr/share/decky-plugins
 plugin_seed=/usr/lib/decky-loader/armada-plugin-seed.py
 update_lock=/run/lock/armada-update.lock
@@ -16,8 +15,32 @@ if ! flock -w 30 9; then
     exit 75
 fi
 
+decky_channel=""
+read_track() {
+    local selected
+    selected=$(PYTHONPATH=/usr/lib/armada python3 -m updates.decky_channel) || return 1
+    case "${selected}" in
+        stable) decky_channel=stable; branch=0 ;;
+        preview) decky_channel=preview; branch=1 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Give the first boot another chance to read the channel before Decky starts.
+if ! read_track && [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
+    sleep 1
+    read_track || true
+fi
+if [[ -z "${decky_channel}" ]]; then
+    printf 'armada-decky-sync: system channel unavailable, deferring loader setup\n' >&2
+fi
+
+loader_update_pending() {
+    [[ -e "${update_state}/pending.json" || -L "${update_state}/pending.json" ]]
+}
+
 loader_managed() {
-    [[ -e "${update_state}/managed.json" || -L "${update_state}/managed.json" || -e "${update_state}/pending.json" || -L "${update_state}/pending.json" ]]
+    [[ -e "${update_state}/managed.json" || -L "${update_state}/managed.json" ]] || loader_update_pending
 }
 
 elf_machine() {
@@ -42,29 +65,110 @@ PY
 }
 
 loader_needs_arch_migration() {
-    [[ -x "${loader_src}" ]] || return 1
     [[ -f "${homebrew}/services/PluginLoader" ]] || return 1
-    [[ "$(elf_machine "${loader_src}")" == 183 ]] || return 1
+    [[ "$(elf_machine "$1")" == 183 ]] || return 1
     [[ "$(elf_machine "${homebrew}/services/PluginLoader")" == 62 ]]
 }
 
 loader_needs_seed() {
+    local loader_src=$1 loader_version_src=$2 bundle_channel=$3
     [[ ! -x "${homebrew}/services/PluginLoader" ]] && return 0
-    [[ -f "${loader_version_src}" ]] || return 1
     [[ -f "${homebrew}/services/.loader.version" ]] || return 0
 
     local bundled current newest prerelease_marker bundled_sort current_sort
     bundled=$(<"${loader_version_src}")
     current=$(<"${homebrew}/services/.loader.version")
+
+    [[ "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] || return 0
+    # Selecting stable explicitly replaces a prerelease. Selecting preview still
+    # compares versions to preserve a newer stable promotion.
+    if [[ "${bundle_channel}" == stable && "${current}" == *-* ]]; then
+        return 0
+    fi
+
     # ~ fixes prerelease ordering and must come through a variable; Bash expands it to $HOME inline.
     prerelease_marker='~'
     bundled_sort=${bundled/-/${prerelease_marker}}
     current_sort=${current/-/${prerelease_marker}}
-    newest=$(printf '%s\n%s\n' "${current_sort}" "${bundled_sort}" | sort -V | tail -n1)
-    if [[ "${bundled}" == "${current}" ]] && loader_needs_arch_migration; then
+    newest=$(printf '%s\n%s\n' "${current_sort}" "${bundled_sort}" | LC_ALL=C sort -V | tail -n1)
+    if [[ "${bundled}" == "${current}" ]] && loader_needs_arch_migration "${loader_src}"; then
         return 0
     fi
     [[ "${newest}" == "${bundled_sort}" && "${bundled}" != "${current}" ]]
+}
+
+loader_bundle_available() {
+    [[ -f "$1/PluginLoader" && -x "$1/PluginLoader" && -f "$1/.loader.version" && -s "$1/.loader.version" ]]
+}
+
+seed_loader() {
+    local bundle_channel=${decky_channel}
+    local bundle_dir=${loader_root}
+    if [[ "${bundle_channel}" == preview ]]; then
+        bundle_dir="${loader_root}/preview"
+    fi
+    if ! loader_bundle_available "${bundle_dir}"; then
+        [[ "${bundle_channel}" == preview && ! -x "${homebrew}/services/PluginLoader" ]] || return 0
+        loader_bundle_available "${loader_root}" || return 0
+        bundle_channel=stable
+        bundle_dir=${loader_root}
+    fi
+
+    local loader_src="${bundle_dir}/PluginLoader"
+    local loader_version_src="${bundle_dir}/.loader.version"
+    if loader_needs_seed "${loader_src}" "${loader_version_src}" "${bundle_channel}"; then
+        install -Dpm 0755 "${loader_src}" "${homebrew}/services/PluginLoader"
+        install -Dpm 0644 "${loader_version_src}" "${homebrew}/services/.loader.version"
+    fi
+}
+
+sync_loader_settings() {
+    local python=(python3)
+    if (( EUID == 0 )); then
+        python=(runuser -u "${user_name}" -- python3)
+    fi
+
+    "${python[@]}" - "${homebrew}/settings/loader.json" "${branch}" <<'PY'
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+path, branch = Path(sys.argv[1]), int(sys.argv[2])
+try:
+    mode = path.lstat().st_mode
+except FileNotFoundError:
+    mode = 0o600
+    settings = {}
+else:
+    if not stat.S_ISREG(mode):
+        print(f"armada-decky-sync: cannot update Decky branch in {path}", file=sys.stderr)
+        sys.exit(0)
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        settings = None
+    if not isinstance(settings, dict):
+        print(f"armada-decky-sync: cannot update Decky branch in {path}", file=sys.stderr)
+        sys.exit(0)
+
+if type(settings.get("branch")) is int and settings["branch"] == branch:
+    sys.exit(0)
+
+settings["branch"] = branch
+with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+    temporary = Path(stream.name)
+    try:
+        os.fchmod(stream.fileno(), stat.S_IMODE(mode))
+        json.dump(settings, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+        stream.close()
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+PY
 }
 
 install -d -m 0755 "${homebrew}/services"
@@ -73,19 +177,13 @@ install -d -m 0755 "${homebrew}/settings"
 
 # Seed or upgrade unmanaged loaders from the OS image; leave externally managed or pending state untouched.
 if ! loader_managed; then
-    if loader_needs_seed && [[ -x "${loader_src}" ]]; then
-        install -Dpm 0755 "${loader_src}" "${homebrew}/services/PluginLoader"
-        [[ ! -f "${loader_version_src}" ]] || install -Dpm 0644 "${loader_version_src}" "${homebrew}/services/.loader.version"
+    if [[ -n "${decky_channel}" ]]; then
+        seed_loader
     fi
 
     if [[ -x "${homebrew}/services/PluginLoader" ]]; then
         chcon -t bin_t "${homebrew}/services/PluginLoader" >/dev/null 2>&1 || true
     fi
-fi
-
-if [[ ! -f "${homebrew}/settings/loader.json" ]]; then
-    # Default new installs to Decky's prerelease channel for current Steam-on-ARM fixes.
-    printf '{\n  "branch": 1\n}\n' >"${homebrew}/settings/loader.json"
 fi
 
 if [[ -d "$src" ]]; then
@@ -99,3 +197,12 @@ if ! loader_managed; then
 fi
 chown -R "${user_name}:${user_name}" "${homebrew}/plugins"
 [[ ! -d "${homebrew}/settings" ]] || chown -R "${user_name}:${user_name}" "${homebrew}/settings"
+
+if [[ -n "${decky_channel}" ]]; then
+    if ! loader_update_pending; then
+        sync_loader_settings
+    fi
+elif [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
+    # The boot service retries on failure when no loader can start yet.
+    exit 75
+fi
