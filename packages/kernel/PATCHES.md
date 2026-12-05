@@ -872,6 +872,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8750-lenovo-elden.dts.patch`
   source: armada
   notes: Runtime RAM and simplefb template; disables the unverified fixed reservations and enables the runtime SMMU preserved-mapping handoff from `0146`. The panel node also reports rotation 270 for the fixed landscape-right startup profile. Iris additionally selects the signed firmware from the same device's Android vendor_a (ZUXOS_1.5.10.259_260611_PRC), SHA-256 9f6352d526f39bc3f25b6d670ba9f4a18ebd9dea57e043683b70a301e22ee6c7.
+- `dts/sm8750-lenovo-elden.haptics.patch`
+  source: armada
+  upstream: local
+  notes: Adds the AW86927 fallback compatible to both AW86937 haptic controllers on Elden so the driver can probe them.
 - `patches/0147-power-sequencing-qcom-wcn-add-wcn7861-pmu.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323e99a4623dae73d/drivers/power/sequencing/pwrseq-qcom-wcn.c
   upstream: unknown
