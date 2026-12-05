@@ -7,6 +7,11 @@ backend before the frontend's close callback stops its graph. Stop the
 capture frontend during component hw_free and serialize the transition
 with read requeue. Keep fragment ownership in close and reprepare.
 
+Deliver PCM period notifications outside the GPR receive worker. ALSA may
+trigger a synchronous DSP STOP during XRUN or drain completion, and the
+GPR worker must remain free to dispatch its reply. Disable and drain
+period work before reconfiguration or graph release.
+
 Serialize shared graph START and STOP and keep the last reference on
 failure. Report the final graph STOP error from the LPASS DAI trigger and
 clear its started state only after success. Abort PCM playback and LPASS
@@ -37,33 +42,79 @@ rejects start triggers that would otherwise reuse its retained reference.
 Signed-off-by: 181981772 <181981772@qq.com>
 ---
 diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
-index 82a5f78..19c134e 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
-@@ -81,6 +81,9 @@ struct q6apm_dai_rtd {
+@@ -4,6 +4,7 @@
+ #include <linux/init.h>
+ #include <linux/err.h>
+ #include <linux/module.h>
++#include <linux/workqueue.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+@@ -81,6 +82,11 @@
  	struct q6apm_graph *graph;
  	spinlock_t lock;
  	bool notify_on_drain;
 +	bool graph_stopped;
 +	bool prepare_failed;
 +	struct mutex capture_lock;	/* serializes capture read and STOP */
++	struct work_struct period_work;
++	bool period_work_enabled;	/* serialized by PCM lifecycle */
  };
  
  struct q6apm_dai_data {
-@@ -137,7 +140,7 @@ static void event_handler(uint32_t opcode, uint32_t token, void *payload, void *
- 		snd_pcm_period_elapsed(substream);
- 		break;
+@@ -127,26 +133,48 @@
+ 	.fifo_size =            0,
+ };
+ 
++static void q6apm_dai_period_work(struct work_struct *work)
++{
++	struct q6apm_dai_rtd *prtd = container_of(work, struct q6apm_dai_rtd,
++						 period_work);
++
++	/*
++	 * A period notification can cause XRUN/DRAIN STOP. Its DSP reply
++	 * must be delivered by the GPR receive worker, so notify ALSA from
++	 * a different worker. ALSA samples the current hardware pointer
++	 * and allows one notification for multiple elapsed periods.
++	 */
++	snd_pcm_period_elapsed(prtd->substream);
++}
++
++static void q6apm_dai_disable_period_work(struct q6apm_dai_rtd *prtd)
++{
++	if (!prtd->period_work_enabled)
++		return;
++
++	/* Gate new RX notifications before waiting for an in-flight worker. */
++	disable_work_sync(&prtd->period_work);
++	prtd->period_work_enabled = false;
++}
++
+ static void event_handler(uint32_t opcode, uint32_t token, void *payload, void *priv)
+ {
+ 	struct q6apm_dai_rtd *prtd = priv;
+-	struct snd_pcm_substream *substream = prtd->substream;
+ 
+ 	switch (opcode) {
+-	case APM_CLIENT_EVENT_WATERMARK_EVENT:
+-		snd_pcm_period_elapsed(substream);
+-		break;
  	case APM_CLIENT_EVENT_CMD_EOS_DONE:
 -		prtd->state = Q6APM_STREAM_STOPPED;
 +		WRITE_ONCE(prtd->state, Q6APM_STREAM_STOPPED);
  		break;
++	case APM_CLIENT_EVENT_WATERMARK_EVENT:
  	case APM_CLIENT_EVENT_DATA_WRITE_DONE:
- 		snd_pcm_period_elapsed(substream);
-@@ -145,8 +148,10 @@ static void event_handler(uint32_t opcode, uint32_t token, void *payload, void *
+-		snd_pcm_period_elapsed(substream);
+-
++		queue_work(system_highpri_wq, &prtd->period_work);
  		break;
  	case APM_CLIENT_EVENT_DATA_READ_DONE:
- 		snd_pcm_period_elapsed(substream);
+-		snd_pcm_period_elapsed(substream);
 -		if (prtd->state == Q6APM_STREAM_RUNNING)
++		queue_work(system_highpri_wq, &prtd->period_work);
 +		mutex_lock(&prtd->capture_lock);
 +		if (READ_ONCE(prtd->state) == Q6APM_STREAM_RUNNING)
  			q6apm_read(prtd->graph);
@@ -71,7 +122,7 @@ index 82a5f78..19c134e 100644
  
  		break;
  	default:
-@@ -211,19 +216,80 @@ static void event_handler_compr(uint32_t opcode, uint32_t token,
+@@ -211,19 +239,85 @@
  	}
  }
  
@@ -104,6 +155,7 @@ index 82a5f78..19c134e 100644
 -	if (prtd->state)
 +	int ret;
 +
++	q6apm_dai_disable_period_work(prtd);
 +	if (stream == SNDRV_PCM_STREAM_CAPTURE) {
 +		ret = q6apm_dai_stop_capture(prtd);
 +		if (ret)
@@ -135,11 +187,15 @@ index 82a5f78..19c134e 100644
 +	 * while ASoC hw_free is still ahead of BE shutdown.  Keep the fragments
 +	 * until close or the next prepare, matching their existing lifetime.
 +	 */
-+	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE || !runtime)
++	if (!runtime)
 +		return 0;
 +
 +	prtd = runtime->private_data;
-+	if (!prtd || !prtd->graph)
++	if (!prtd)
++		return 0;
++
++	q6apm_dai_disable_period_work(prtd);
++	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE || !prtd->graph)
 +		return 0;
 +
 +	ret = q6apm_dai_stop_capture(prtd);
@@ -154,18 +210,20 @@ index 82a5f78..19c134e 100644
  static int q6apm_dai_prepare(struct snd_soc_component *component,
  			     struct snd_pcm_substream *substream)
  {
-@@ -234,6 +300,10 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -234,6 +328,12 @@
  	struct q6apm_dai_data *pdata;
  	int ret;
  
 +	/* ALSA can leave a previously prepared PCM in PREPARED on error. */
-+	if (prtd)
++	if (prtd) {
++		q6apm_dai_disable_period_work(prtd);
 +		WRITE_ONCE(prtd->prepare_failed, true);
++	}
 +
  	pdata = snd_soc_component_get_drvdata(component);
  	if (!pdata)
  		return -EINVAL;
-@@ -249,11 +319,25 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -249,11 +349,25 @@
  	cfg.bit_width = prtd->bits_per_sample;
  	cfg.fmt = SND_AUDIOCODEC_PCM;
  	audioreach_set_default_channel_mapping(cfg.channel_map, runtime->channels);
@@ -195,7 +253,7 @@ index 82a5f78..19c134e 100644
  	}
  
  	prtd->queue_ptr = 0;
-@@ -311,6 +395,7 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -311,6 +425,7 @@
  		dev_err(dev, "Failed to Start Graph %d\n", ret);
  		return ret;
  	}
@@ -203,17 +261,19 @@ index 82a5f78..19c134e 100644
  	if (!q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
  		if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
  			int i;
-@@ -321,7 +406,8 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -321,7 +436,10 @@
  	}
  
  	/* Now that graph as been prepared and started update the internal state accordingly */
 -	prtd->state = Q6APM_STREAM_RUNNING;
 +	WRITE_ONCE(prtd->state, Q6APM_STREAM_RUNNING);
 +	WRITE_ONCE(prtd->prepare_failed, false);
++	enable_work(&prtd->period_work);
++	prtd->period_work_enabled = true;
  
  	return 0;
  }
-@@ -332,8 +418,9 @@ static int q6apm_dai_ack(struct snd_soc_component *component, struct snd_pcm_sub
+@@ -332,8 +450,9 @@
  	struct q6apm_dai_rtd *prtd = runtime->private_data;
  	int i, ret = 0, avail_periods;
  
@@ -225,7 +285,7 @@ index 82a5f78..19c134e 100644
  		return 0;
  
  	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
-@@ -365,10 +452,12 @@ static int q6apm_dai_trigger(struct snd_soc_component *component,
+@@ -365,10 +484,12 @@
  	case SNDRV_PCM_TRIGGER_START:
  	case SNDRV_PCM_TRIGGER_RESUME:
  	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
@@ -239,15 +299,18 @@ index 82a5f78..19c134e 100644
  		prtd->queue_ptr = 0;
  		prtd->last_pos_index = 0;
  		break;
-@@ -407,6 +496,7 @@ static int q6apm_dai_open(struct snd_soc_component *component,
+@@ -407,6 +528,10 @@
  		return -ENOMEM;
  
  	spin_lock_init(&prtd->lock);
 +	mutex_init(&prtd->capture_lock);
++	INIT_WORK(&prtd->period_work, q6apm_dai_period_work);
++	/* Do not accept period notifications until prepare succeeds. */
++	disable_work(&prtd->period_work);
  	prtd->substream = substream;
  	prtd->graph = q6apm_graph_open(dev, event_handler, prtd, graph_id, substream->stream);
  	if (IS_ERR(prtd->graph)) {
-@@ -1091,6 +1181,7 @@ static const struct snd_soc_component_driver q6apm_fe_dai_component = {
+@@ -1091,6 +1216,7 @@
  	.pcm_new	= q6apm_dai_pcm_new,
  	.pcm_free	= q6apm_dai_pcm_free,
  	.hw_params	= q6apm_dai_hw_params,
