@@ -44,9 +44,9 @@ def _load_launch():
 
 launch = _load_launch()
 
-THUNK_MODULES = ["Vulkan", "GL", "drm", "asound", "WaylandClient"]
 SUPPORTED_THUNKS = {"Vulkan": 1, "GL": 1, "drm": 1}
 UNSUPPORTED_THUNKS = ("asound", "WaylandClient")
+BASE_THUNK_DEFAULTS = {**SUPPORTED_THUNKS, **dict.fromkeys(UNSUPPORTED_THUNKS, 1)}
 DISABLED_UNSUPPORTED_THUNKS = {name: 0 for name in UNSUPPORTED_THUNKS}
 # What every generated config must end up with: the supported modules at their
 # selected state plus an explicit off for the two unsupported ones.
@@ -61,7 +61,7 @@ BASE_FEX_CONFIG = {
         "SMCChecks": "mtrack",
         "X87ReducedPrecision": "0",
     },
-    "ThunksDB": {name: 1 for name in THUNK_MODULES},
+    "ThunksDB": BASE_THUNK_DEFAULTS,
 }
 
 # The app-layer PluginLoader.json overrides the global config, so it must name
@@ -86,16 +86,16 @@ class ThunkSettingsTests(unittest.TestCase):
     def test_unsupported_thunks_are_explicitly_off_even_when_legacy_settings_enable_them(self):
         settings = {"thunks": {name: True for name in UNSUPPORTED_THUNKS}}
 
-        self.assertEqual(launch.thunk_settings(settings, THUNK_MODULES), EXPECTED_THUNKS)
+        self.assertEqual(launch.thunk_settings(settings, BASE_THUNK_DEFAULTS), EXPECTED_THUNKS)
 
     def test_supported_thunks_default_on(self):
-        self.assertEqual(launch.thunk_settings({}, THUNK_MODULES), EXPECTED_THUNKS)
+        self.assertEqual(launch.thunk_settings({}, BASE_THUNK_DEFAULTS), EXPECTED_THUNKS)
 
     def test_supported_thunks_keep_an_explicit_false(self):
         settings = {"thunks": {"GL": False, "drm": False}}
 
         self.assertEqual(
-            launch.thunk_settings(settings, THUNK_MODULES),
+            launch.thunk_settings(settings, BASE_THUNK_DEFAULTS),
             {"Vulkan": 1, "GL": 0, "drm": 0, **DISABLED_UNSUPPORTED_THUNKS},
         )
 
@@ -108,10 +108,10 @@ class ThunkSettingsTests(unittest.TestCase):
         )
 
     def test_other_module_keys_are_preserved(self):
-        modules = [*THUNK_MODULES, "X11"]
+        defaults = {**BASE_THUNK_DEFAULTS, "X11": 1}
 
         self.assertEqual(
-            launch.thunk_settings({"thunks": {"X11": False}}, modules),
+            launch.thunk_settings({"thunks": {"X11": False}}, defaults),
             {**EXPECTED_THUNKS, "X11": 0},
         )
 

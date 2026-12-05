@@ -309,8 +309,11 @@ class BootMaterialsIntegrationTests(unittest.TestCase):
         self.assertFalse((out / "materials.json").exists())
         self._assert_sources_unchanged(before)
 
-    def test_unmarked_tb710fu_runtime_is_not_gated(self):
+    def test_unmarked_tb710fu_runtime_is_not_gated_by_the_mirror_marker(self):
+        # TB710FU updates only through ARMADA_BOOT, outside the raw mirrored policy, so its runtime does not need
+        # the ARMADA_LINUX_MIRROR_V1 marker.
         model = "TB710FU"
+        self.assertNotIn(model, boot_payload.MIRROR_POLICY_MODELS)
         if model not in self.f.payload.cfg["profiles"]:
             self.skipTest("TB710FU profile is not configured")
         bad_commit = self._commit_with_unmarked_runtime(model)
@@ -320,6 +323,25 @@ class BootMaterialsIntegrationTests(unittest.TestCase):
         before = self._source_snapshot()
         out = self.f.root.parent / "materials-unmarked-tb710fu"
         report = self._prepare(model, out)
+        self.assertEqual(report["phase"], "materials_prepared")
+        runtime = Path(report["artifacts"]["runtime"]["path"]).read_bytes()
+        self.assertNotIn(boot_payload.MIRROR_RUNTIME_MARKER, runtime)
+        self._assert_sources_unchanged(before)
+
+    def test_unmarked_runtime_of_a_model_without_mirror_policy_is_not_gated(self):
+        # The gate follows MIRROR_POLICY_MODELS per model: a profile whose mirrored policy is off (an install-only
+        # profile) still prepares materials from an unmarked runtime. The fixture's default model has the policy
+        # on, so it is taken out of the policy set for this case.
+        model = self.f.model
+        bad_commit = self._commit_with_unmarked_runtime(model)
+        bad = self.f._call(1, target_commit=bad_commit)
+        self.target_binding = bad["deployment"]
+        self.target_path = Path(bad["path"])
+        before = self._source_snapshot()
+        out = self.f.root.parent / "materials-unmarked-install-only"
+        policy = frozenset(boot_payload.MIRROR_POLICY_MODELS - {model})
+        with mock.patch.object(boot_payload, "MIRROR_POLICY_MODELS", policy):
+            report = self._prepare(model, out)
         self.assertEqual(report["phase"], "materials_prepared")
         runtime = Path(report["artifacts"]["runtime"]["path"]).read_bytes()
         self.assertNotIn(boot_payload.MIRROR_RUNTIME_MARKER, runtime)

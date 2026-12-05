@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 import uuid
@@ -23,6 +24,7 @@ for entry in (ROOT / 'system_files/usr/lib/armada', ROOT / 'tests'):
 
 import armada_os
 import test_update_boot_writer as wf
+import test_update_offline_prepare as offline_fixture
 import test_update_slot_activation as af
 import test_update_trial_store as jf
 from updates import (
@@ -34,6 +36,7 @@ from updates import (
     deployment_store,
     image_source,
     offline_boot_writer,
+    package_contract,
     physical_slots,
     runtime_health,
     system_transaction as tx_mod,
@@ -179,6 +182,116 @@ class SystemTransactionTests(unittest.TestCase):
         return case.env.images[part['lun']].read_bytes()[
             part['firstLba'] * bs:(part['firstLba'] + part['blockCount']) * bs]
 
+    def test_armada_boot_path_skips_mirroring_and_journal(self) -> None:
+        import updates.boot_disk_switch as boot_disk_switch
+        with ExitStack() as stack:
+            act_test, case, trust, _, sysroot, work = self._prepare(stack)
+
+            # Snapshot physical slot images and recovery journal bytes.
+            part_a = case.trust['sources']['partitions']['boot_a']
+            part_b = case.trust['sources']['partitions']['boot_b']
+            before_a = case.env.images[part_a['lun']].read_bytes()
+            before_b = case.env.images[part_b['lun']].read_bytes()
+            journal_before = os.pread(case.journal.fd, 64 * 1024, jf.REGION_OFFSET)
+
+            initial = dict(trust['physical'])
+            initial['bootSource'] = 'armada_boot'
+            initial['actualSlot'] = None
+            initial['inactiveSlot'] = None
+            stack.enter_context(mock.patch.object(
+                tx_mod.physical_slots, 'inspect_physical_slots',
+                return_value=copy.deepcopy(initial)))
+            stack.enter_context(mock.patch.object(
+                tx_mod.physical_slots, 'same_physical_identity',
+                return_value=True))
+
+            ensure_ready = stack.enter_context(mock.patch.object(
+                boot_disk_switch, 'ensure_ready'))
+
+            expected_plan = {
+                'expected': 'seed', 'target': 'gen-' + '1' * 32,
+                'model': initial['model'], 'currentDeployment': initial['deployment'],
+                'newDeployment': wf.TARGET_DEP,
+            }
+            prepare = stack.enter_context(mock.patch.object(
+                boot_disk_switch, 'prepare', return_value=expected_plan))
+            activate = stack.enter_context(mock.patch.object(
+                boot_disk_switch, 'activate'))
+
+            capture = stack.enter_context(mock.patch.object(
+                boot_trust, 'capture_boot_trust',
+                side_effect=AssertionError('capture_boot_trust must not run')))
+            write_offline = stack.enter_context(mock.patch.object(
+                offline_boot_writer, 'write_offline_boots',
+                side_effect=AssertionError('write_offline_boots must not run')))
+
+            package = copy.deepcopy(PACKAGE)
+            package['armadaBootCapsules'] = {initial['model']: {'stub': True}}
+            stack.enter_context(mock.patch.object(
+                image_source, 'fetch_online_image',
+                return_value={'package': package, 'commit': 'b' * 64,
+                              'originRef': 'armada/stable'}))
+
+            status = self._run(sysroot, work)
+
+            self.assertEqual(status['state'], 'awaiting_reboot')
+            self.assertEqual(status['phase'], 'awaiting_reboot')
+            self.assertTrue(status['requiresReboot'])
+            self.assertEqual(status['bootSource'], 'armada_boot')
+            self.assertEqual(status['bootWriteState'], 'not_started')
+            self.assertIsNone(status['fromSlot'])
+            self.assertIsNone(status['targetSlot'])
+
+            ensure_ready.assert_called_once()
+            prepare.assert_called_once()
+            activate.assert_called_once()
+            capture.assert_not_called()
+            write_offline.assert_not_called()
+
+            plan = json.loads((work / 'plan.json').read_bytes())
+            self.assertEqual(plan, expected_plan)
+            self.assertEqual(status['newDeployment'], wf.TARGET_DEP)
+
+            # Both real fake-device slot images must be byte-identical.
+            self.assertEqual(case.env.images[part_a['lun']].read_bytes(), before_a)
+            self.assertEqual(case.env.images[part_b['lun']].read_bytes(), before_b)
+            # No 2GiB recovery journal record written.
+            journal_after = os.pread(case.journal.fd, 64 * 1024, jf.REGION_OFFSET)
+            self.assertEqual(journal_after, journal_before)
+            act_test._assert_all_closed(case)
+
+    def test_armada_boot_only_model_rejects_a_raw_boot_source(self) -> None:
+        # TB710FU updates only through ARMADA_BOOT: a report without
+        # bootSource=armada_boot stops before any fetch, capture or write.
+        with ExitStack() as stack:
+            act_test, case, trust, _, sysroot, work = self._prepare(stack)
+            part_a = case.trust['sources']['partitions']['boot_a']
+            part_b = case.trust['sources']['partitions']['boot_b']
+            before_a = case.env.images[part_a['lun']].read_bytes()
+            before_b = case.env.images[part_b['lun']].read_bytes()
+
+            initial = dict(trust['physical'])
+            initial['model'] = 'TB710FU'
+            initial.pop('bootSource', None)
+            stack.enter_context(mock.patch.object(
+                tx_mod.physical_slots, 'inspect_physical_slots',
+                return_value=copy.deepcopy(initial)))
+            fetch = stack.enter_context(mock.patch.object(
+                image_source, 'fetch_online_image',
+                side_effect=AssertionError('fetch_online_image must not run')))
+            capture = stack.enter_context(mock.patch.object(
+                boot_trust, 'capture_boot_trust',
+                side_effect=AssertionError('capture_boot_trust must not run')))
+
+            with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
+                self._run(sysroot, work)
+            self.assertIn('running boot path', str(ctx.exception))
+            fetch.assert_not_called()
+            capture.assert_not_called()
+            self.assertEqual(case.env.images[part_a['lun']].read_bytes(), before_a)
+            self.assertEqual(case.env.images[part_b['lun']].read_bytes(), before_b)
+            act_test._assert_all_closed(case)
+
     def test_online_transaction_mirrors_both_slots(self) -> None:
         for board in (1, 2):
             for current in (0, 1):
@@ -237,6 +350,42 @@ class SystemTransactionTests(unittest.TestCase):
                         self.assertEqual(record.transaction_uuid,
                                          uuid.UUID(status['transactionId']).bytes)
                         act_test._assert_all_closed(case)
+
+    def test_online_and_local_package_bind_the_same_authenticated_target(self) -> None:
+        with tempfile.TemporaryDirectory() as key_dir:
+            offline = offline_fixture.OfflinePrepareTest()
+            offline.priv_key, offline.pub_key = offline_fixture.release_fixture._generate_keypair(
+                Path(key_dir), 'shared-source')
+            document, signature, _ = offline._signed_package()
+            package = package_contract.load_package(
+                document, signature, trusted_key=offline.pub_key)
+
+            with ExitStack() as stack:
+                _, _, _, _, root, work = self._prepare(stack)
+                stack.enter_context(mock.patch.object(
+                    image_source, 'fetch_online_image', return_value={
+                        'package': package,
+                        'commit': package['ostreeCommit'],
+                        'originRef': offline_fixture.ORIGIN_REF,
+                    }))
+                online = self._run(root, work)
+                online_plan = json.loads((work / 'plan.json').read_bytes())
+                online_target = dict(deployment_store.append_verified_deployment.call_args.kwargs)
+
+            with offline._case(document=document, signature_b64=signature) as env:
+                local = env.run()
+                local_plan = json.loads((env.work / 'plan.json').read_bytes())
+                local_target = dict(env.deploy.call_args.kwargs)
+                env.assert_untouched()
+
+        self.assertEqual(online['newDeployment'], local['newDeployment'])
+        for key in ('releaseId', 'version', 'sourceRevision', 'ociDigest', 'ostreeCommit'):
+            self.assertEqual(online_plan[key], local_plan[key], key)
+        self.assertEqual(local['bootWriteState'], 'not_started')
+        online_target.pop('sysroot_path')
+        local_target.pop('sysroot_path')
+        self.assertEqual(online_target, local_target)
+        self.assertEqual(local_target['target_commit'], package['ostreeCommit'])
 
     def test_online_transaction_supplies_current_commit(self) -> None:
         with ExitStack() as stack:
@@ -614,8 +763,57 @@ class SystemTransactionTests(unittest.TestCase):
             self.assertIsNone(store.load(
                 case.journal.fd, case.journal.part, case.board).record)
 
+    def test_journal_descriptor_barrier_failure_fails_closed(self) -> None:
+        # The barrier flushes the descriptor before the first journal byte is
+        # written.  If it fails nothing may be written, so the transaction is
+        # safely restorable rather than ambiguous.
+        with ExitStack() as stack:
+            act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
+            running = 'ab'[case.current]
+            inactive = 'ab'[1 - case.current]
+            running_before = self._boot_bytes(case, running, 512)
+            inactive_before = self._boot_bytes(case, inactive, 512)
+            real_fsync = os.fsync
+            journal_ino = os.fstat(case.journal.fd).st_ino
+            calls = {'n': 0}
+
+            def fail_first_journal_fsync(fd):
+                if os.fstat(fd).st_ino == journal_ino:
+                    calls['n'] += 1
+                    if calls['n'] == 1:
+                        raise OSError(
+                            errno.EIO, 'simulated descriptor barrier failure')
+                return real_fsync(fd)
+
+            stack.enter_context(mock.patch.object(
+                store.os, 'fsync', side_effect=fail_first_journal_fsync))
+            with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
+                self._run(sysroot, work)
+            res = ctx.exception.result
+            self.assertEqual(calls['n'], 1)
+            self.assertEqual(res['state'], 'failed')
+            self.assertFalse(res['requiresReboot'])
+            self.assertEqual(res['bootWriteState'], 'restored')
+            self.assertEqual(res['bootRestoreState'], 'restored')
+            self.assertEqual(res['slotResults'][inactive]['status'], 'restored')
+            self.assertEqual(self._boot_bytes(case, inactive, 512), inactive_before)
+            self.assertEqual(self._boot_bytes(case, running, 512), running_before)
+            self.assertIsNone(store.load(
+                case.journal.fd, case.journal.part, case.board).record)
+            self.assertEqual(
+                os.pread(case.journal.fd, rec.RECORD_BYTES,
+                         store.REGION_OFFSET + rec.TAIL_OFFSET_A),
+                bytes(rec.RECORD_BYTES),
+            )
+            self.assertEqual(
+                os.pread(case.journal.fd, rec.RECORD_BYTES,
+                         store.REGION_OFFSET + rec.TAIL_OFFSET_B),
+                bytes(rec.RECORD_BYTES),
+            )
+
     def test_journal_marker_fsync_failure_is_ambiguous(self) -> None:
-        # The very first journal fsync flushes the logical-empty marker before
+        # The descriptor durability barrier is the first journal fsync and
+        # succeeds.  The second one flushes the logical-empty marker before
         # copy A is touched, so no record can be durable yet.
         with ExitStack() as stack:
             act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
@@ -624,10 +822,14 @@ class SystemTransactionTests(unittest.TestCase):
             running_before = self._boot_bytes(case, running, 512)
             real_fsync = os.fsync
             journal_ino = os.fstat(case.journal.fd).st_ino
+            calls = {'n': 0}
 
             def fail_journal_fsync(fd):
                 if os.fstat(fd).st_ino == journal_ino:
-                    raise OSError(errno.EIO, 'simulated journal fsync failure')
+                    calls['n'] += 1
+                    if calls['n'] == 2:
+                        raise OSError(
+                            errno.EIO, 'simulated journal fsync failure')
                 return real_fsync(fd)
 
             stack.enter_context(mock.patch.object(
@@ -635,6 +837,7 @@ class SystemTransactionTests(unittest.TestCase):
             with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
                 self._run(sysroot, work)
             res = ctx.exception.result
+            self.assertEqual(calls['n'], 2)
             self.assertEqual(res['state'], 'recovery_required')
             self.assertFalse(res['requiresReboot'])
             self.assertEqual(res['bootWriteState'], 'uncertain')
@@ -660,9 +863,10 @@ class SystemTransactionTests(unittest.TestCase):
             )
 
     def test_journal_record_fsync_failure_after_marker_is_ambiguous(self) -> None:
-        # The marker fsync succeeds and only the record fsync fails, so the
-        # PREPARED bytes are visible in copy A while their durability is
-        # unproven.  That is ambiguous, never a committed or restorable state.
+        # The descriptor barrier and marker fsyncs succeed and only the third
+        # journal fsync (the record) fails, so the PREPARED bytes are visible
+        # in copy A while their durability is unproven.  That is ambiguous,
+        # never a committed or restorable state.
         with ExitStack() as stack:
             act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
             running = 'ab'[case.current]
@@ -672,19 +876,19 @@ class SystemTransactionTests(unittest.TestCase):
             journal_ino = os.fstat(case.journal.fd).st_ino
             calls = {'n': 0}
 
-            def fail_second_journal_fsync(fd):
+            def fail_third_journal_fsync(fd):
                 if os.fstat(fd).st_ino == journal_ino:
                     calls['n'] += 1
-                    if calls['n'] == 2:
+                    if calls['n'] == 3:
                         raise OSError(errno.EIO, 'simulated record fsync failure')
                 return real_fsync(fd)
 
             stack.enter_context(mock.patch.object(
-                store.os, 'fsync', side_effect=fail_second_journal_fsync))
+                store.os, 'fsync', side_effect=fail_third_journal_fsync))
             with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
                 self._run(sysroot, work)
             res = ctx.exception.result
-            self.assertEqual(calls['n'], 2)
+            self.assertEqual(calls['n'], 3)
             self.assertEqual(res['state'], 'recovery_required')
             self.assertFalse(res['requiresReboot'])
             self.assertEqual(res['bootWriteState'], 'uncertain')

@@ -6,6 +6,12 @@
       "directory": "DeckyClash",
       "repository": "chenx-dust/DeckyClash",
       "assetPattern": "DeckyClash-full-linux-arm64.zip"
+    },
+    {
+      "name": "UU加速器",
+      "directory": "uu-accelerator",
+      "repository": "ArmadaOS-Freedom/decky-uu-accelerator",
+      "assetPattern": "uu-accelerator-v*.zip"
     }
   ],
   "git": [
@@ -23,6 +29,11 @@
       "name": "Armada Store",
       "directory": "armada-store",
       "packagePath": "decky/armada-store/package.json"
+    },
+    {
+      "name": "Armada Emulation",
+      "directory": "armada-emulation",
+      "packagePath": "decky/armada-emulation/package.json"
     }
   ]
 }

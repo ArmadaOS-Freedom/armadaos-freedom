@@ -31,7 +31,8 @@ teardown is unchanged.
 
 If the final shared graph STOP reply is lost, reject new shared START
 references until a STOP retry confirms the graph is stopped. This avoids
-reporting START success when hardware may already be stopped.
+reporting START success when hardware may already be stopped. LPASS also
+rejects start triggers that would otherwise reuse its retained reference.
 
 Signed-off-by: 181981772 <181981772@qq.com>
 ---
@@ -258,7 +259,29 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6ap
 index 11da559..717c8d4 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
-@@ -189,6 +189,23 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -21,5 +21,6 @@ struct q6apm_lpass_dai_data {
+ 	struct q6apm_graph *graph[APM_PORT_MAX];
+ 	bool is_port_started[APM_PORT_MAX];
++	bool stop_failed[APM_PORT_MAX];
+ 	bool is_prepared[APM_PORT_MAX];
+ 	bool is_restored[APM_PORT_MAX];
+ 	struct audioreach_module_config module_config[APM_PORT_MAX];
+@@ -163,5 +164,6 @@ static void q6apm_lpass_dai_shutdown(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+ 		dai_data->graph[dai->id] = NULL;
+ 	}
++	dai_data->stop_failed[dai->id] = false;
+ 	dai_data->is_prepared[dai->id] = false;
+ 	dai_data->is_restored[dai->id] = false;
+ }
+@@ -178,4 +180,7 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		if (dai_data->stop_failed[dai->id])
++			return -EIO;
++
+ 		dai_data->is_restored[dai->id] = false;
+ 		if (!dai_data->graph[dai->id]) {
+ 			dev_err(dai->dev, "No graph for APM port %d\n", dai->id);
+@@ -189,6 +194,24 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
  				dai_data->is_port_started[dai->id] = true;
  		}
  		break;
@@ -272,6 +295,7 @@ index 11da559..717c8d4 100644
 +		}
 +
 +		ret = q6apm_graph_stop(dai_data->graph[dai->id]);
++		dai_data->stop_failed[dai->id] = ret < 0;
 +		if (ret < 0) {
 +			dev_err(dai->dev, "Failed to stop APM port %d\n", dai->id);
 +			break;
@@ -282,18 +306,26 @@ index 11da559..717c8d4 100644
  	default:
  		break;
  	}
-@@ -252,9 +269,10 @@ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct s
+@@ -252,9 +275,11 @@ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct s
  	}
  
  	if (dai_data->is_port_started[dai->id]) {
 -		q6apm_graph_stop(dai_data->graph[dai->id]);
 +		rc = q6apm_graph_stop(dai_data->graph[dai->id]);
++		dai_data->stop_failed[dai->id] = rc < 0;
 +		if (rc)
 +			return rc;
  		dai_data->is_port_started[dai->id] = false;
 -
  	}
  	dai_data->is_prepared[dai->id] = false;
+ 
+@@ -420,5 +445,6 @@ static int q6apm_lpass_dai_suspend(struct snd_soc_component *component)
+ 		q6apm_graph_close(dai_data->graph[i]);
+ 		dai_data->graph[i] = NULL;
++		dai_data->stop_failed[i] = false;
+ 		dai_data->is_restored[i] = false;
+ 	}
  
 diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
 index 8af5514..c3f0376 100644

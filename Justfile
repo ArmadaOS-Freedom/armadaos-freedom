@@ -1,6 +1,6 @@
 export image_name := env("IMAGE_NAME", "armada")
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder:latest")
+export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder@sha256:2b52843ea2bfda73b0a08d97e76b734393b1d3a804681b9fabb26723bd3a2f0b")
 
 import? 'Justfile.local'
 
@@ -153,6 +153,7 @@ package name:
     source packages/toolchain.env
     source packages/mesa-x86/BASE.env
     [ -d "packages/{{ name }}" ] || { echo "unknown package: {{ name }}" >&2; exit 1; }
+    [ ! -f "packages/{{ name }}/RELEASE.env" ] || { echo "{{ name }} is a Store release, not an image package: run packages/build-local.sh {{ name }}" >&2; exit 1; }
     hash="$(packages/package-hash.sh {{ name }})"
     buildah build \
         -f packages/Containerfile \
@@ -172,6 +173,7 @@ packages:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         echo "==> ${pkg}"
         just package "${pkg}"
     done
@@ -185,6 +187,7 @@ packages-status:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         if podman image exists "localhost/armada/pkg/${pkg}:${hash}" 2>/dev/null; then
             printf '  %-24s %s  local\n' "${pkg}" "${hash}"
@@ -229,6 +232,7 @@ build $target_image=image_name $tag=default_tag:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         var="$(echo "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
         local_ref="localhost/armada/pkg/${pkg}:${hash}"
@@ -409,7 +413,7 @@ build-armada-image $target_image=("localhost/" + image_name) $tag=default_tag: (
 # layout directory. Output: ./output/edl/<version>/
 # The single package installs every profile registered in the devices config;
 # its descriptor also declares offline upgrade for the selected models with
-# the dual-slot backend (the Lenovo Legion Y700 models).
+# the dual-slot backend (every shipped model: TB322FC, TB323FU and TB710FU).
 [group('Armada')]
 build-edl-package $image $digest $revision $version $origin="":
     #!/usr/bin/env bash

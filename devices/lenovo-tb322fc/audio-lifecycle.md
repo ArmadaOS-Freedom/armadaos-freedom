@@ -7,10 +7,9 @@ PR #159 contains patches
 `0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch`, the AudioReach
 lifecycle host regression and its kernel-build integration. The Elden
 SoundWire/LPASS system-sleep candidate `0751` was removed from this PR after
-review identified it as a separate change. The `0751` candidate and its
-review correction are retained outside the repository at
-`D:\AIWORK\y700-elden-audio-sleep-candidate-20261121.patch` (SHA-256
-`64c110808ac5784f16218ba6dc964e301ecf2cb2dd69b8fd379c130043b81af6`). It is
+review identified it as a separate change. The separate corrected candidate
+has SHA-256
+`64c110808ac5784f16218ba6dc964e301ecf2cb2dd69b8fd379c130043b81af6`. It is
 not applied by the kernel patch series.
 
 CodeRabbit reviewed head `494f90ea` on 2026-11-20. Its scope check requires the
@@ -109,9 +108,10 @@ graph after FE cleanup succeeds, or after close disconnects the FE graph.
 Failures in either the old-path or new-path update retain the pending marker so
 a later retry repeats the old/new-path update. Each DPCM link carries a
 `route_stop_done` marker, so a retry completes the exact old-link teardown
-without decrementing a shared BE reference twice. The retry path first forces
-all retained old links through the normal shutdown path, then rebuilds the
-current DAPM graph. `dpcm_add_paths()` records whether each operation created a
+without decrementing a shared BE reference twice. Recovery first retries the
+interrupted links, even if their FE went idle, then reconciles the current DAPM
+graph. A prepare on the affected FE also retries pending recovery before
+preparing the stream. `dpcm_add_paths()` records whether each operation created a
 new link or reused a retained link; if a later connection fails, only links
 created by that operation are removed and reused links are restored to their
 previous state. A retained BE is restarted during reconnection only when its

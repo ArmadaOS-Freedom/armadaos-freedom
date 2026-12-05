@@ -5,11 +5,20 @@ set -euxo pipefail
 # keeps the historical armada-control directory name; the source defaults to the
 # in-tree plugin and can be overridden for dependency-owned sources.
 install_plugin() {
-    local name=$1 dist=$2 src=${3:-/ctx/decky/$1} dest=/usr/share/decky-plugins/$1
+    local name=$1 dist=$2 src=${3:-/ctx/decky/$1} dest=/usr/share/decky-plugins/$1 catalog
     install -d -m 0755 "${dest}"
     cp -a "${src}/plugin.json" "${src}/package.json" "${src}/main.py" "${dest}/"
     cp -a "${src}/py_modules" "${dest}/"
-    [[ ! -f "${src}/catalog.json" ]] || cp -a "${src}/catalog.json" "${dest}/"
+    # The shared common runtime, only for the plugins explicitly scoped to it.
+    case "${name}" in
+        armada-store|armada-emulation)
+            cp -a /ctx/decky/shared/armada-apps/py_modules/armada_apps "${dest}/py_modules/"
+            ;;
+    esac
+    for catalog in "${src}"/catalog.json "${src}"/catalog-v*.json; do
+        [[ ! -f "${catalog}" ]] || cp -a "${catalog}" "${dest}/"
+    done
+    [[ ! -d "${src}/icons" ]] || cp -a "${src}/icons" "${dest}/"
     [[ ! -d "${src}/templates" ]] || cp -a "${src}/templates" "${dest}/"
     cp -a "${dist}" "${dest}/dist"
     rm -f "${dest}/dist/"*.map
@@ -17,6 +26,7 @@ install_plugin() {
 }
 install_plugin armada-control /packages/decky-dist /ctx/decky/freedom-control/decky/armada-control
 install_plugin armada-store /packages/decky-store-dist
+install_plugin armada-emulation /packages/decky-emulation-dist
 chmod 0755 /usr/lib/decky-loader/armada-decky-sync
 
 decky_tmp_dir="$(mktemp -d)"
@@ -30,15 +40,23 @@ decky_release_json="${decky_tmp_dir}/release.json"
 decky_loader_tmp="${decky_tmp_dir}/PluginLoader-arm64"
 decky_service_tmp="${decky_tmp_dir}/plugin_loader.service"
 
+decky_pinned_tag="$(tr -d '\r\n' < /ctx/build_files/decky-preview-version)"
+if [[ ! "${decky_pinned_tag}" =~ ^v[A-Za-z0-9._+-]+$ ]]; then
+    echo "Invalid pinned Decky tag: ${decky_pinned_tag}" >&2
+    exit 1
+fi
+
 if [[ -e /run/secrets/decky_releases ]]; then
     cp /run/secrets/decky_releases "${decky_releases_json}"
 else
     curl --retry 12 --retry-delay 10 --proto '=https' --proto-redir '=https' -fsSL \
         -o "${decky_releases_json}" \
-        'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100'
+        "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/${decky_pinned_tag}"
+    jq '[(.)]' "${decky_releases_json}" >"${decky_releases_json}.wrapped"
+    mv "${decky_releases_json}.wrapped" "${decky_releases_json}"
 fi
 
-PYTHONPATH=/usr/lib/armada python3 - "${decky_releases_json}" "${decky_release_json}" <<'PY'
+PYTHONPATH=/usr/lib/armada python3 - "${decky_releases_json}" "${decky_release_json}" "${decky_pinned_tag}" <<'PY'
 from dataclasses import asdict
 import json
 import sys
@@ -46,7 +64,9 @@ import sys
 from updates.decky_release import select_preview
 
 with open(sys.argv[1], encoding="utf-8") as handle:
-    release = select_preview(json.load(handle))
+    release = select_preview(
+        json.load(handle), prerelease_only=True, pinned_tag=sys.argv[3]
+    )
 with open(sys.argv[2], "w", encoding="utf-8") as handle:
     json.dump(asdict(release), handle)
     handle.write("\n")

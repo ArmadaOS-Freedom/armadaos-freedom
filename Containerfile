@@ -31,6 +31,8 @@ ARG ARMADA_RGB_REF
 ARG UMTP_RESPONDER_REF
 ARG KSHIM_TOOLS_REF
 ARG BTOP_CN_REF
+ARG HEXAGONRPC_REF
+ARG IIO_SENSOR_PROXY_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 
@@ -84,17 +86,27 @@ FROM ${KSHIM_TOOLS_REF} AS kshim-tools
 
 FROM ${BTOP_CN_REF} AS btop-cn
 
+FROM ${HEXAGONRPC_REF} AS hexagonrpc
+
+FROM ${IIO_SENSOR_PROXY_REF} AS iio-sensor-proxy
+
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/freedom-control
 COPY decky/freedom-control/decky/armada-control/package.json decky/freedom-control/decky/armada-control/package-lock.json ./
 RUN npm ci
 COPY decky/freedom-control/decky/armada-control/ ./
 RUN npm test && npm run build
+COPY decky/shared/ /build/shared/
 WORKDIR /build/armada-store
 COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
-RUN npm run build
+RUN npm test && npm run build
+WORKDIR /build/armada-emulation
+COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
+RUN npm ci
+COPY decky/armada-emulation/ ./
+RUN npm test && npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.401 AS boot-tool-builder
 
@@ -149,6 +161,7 @@ RUN python3 -m venv /opt/kconfig \
 ENV PATH="/opt/kconfig/bin:${PATH}"
 
 COPY build_files/build-edl-runtime.sh build_files/edl_device_config.py build_files/edl-devices.json /runtime-source/build_files/
+COPY system_files/etc/pki/containers/armadaos-freedom.pub /runtime-source/system_files/etc/pki/containers/armadaos-freedom.pub
 COPY build_files/update_ab_inspect.c build_files/update_ufs_boot.c build_files/update_ufs_boot.h /runtime-source/build_files/
 COPY devices/lenovo-tb323fu/boot/kshim-success-source /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source
 
@@ -198,7 +211,7 @@ COPY devices/lenovo-tb323fu/rootfs/usr/libexec/tb323fu/tb323fu-speaker-gain /tb3
 COPY devices/lenovo-tb323fu/rootfs/usr/lib/systemd/user/tb323fu-speaker-gain.service /tb323fu-audio/tb323fu-speaker-gain.service
 COPY devices/lenovo-tb323fu/rootfs/usr/share/tb323fu/pipewire/tb323fu-speakers-protection.json /tb323fu-audio/tb323fu-speakers-protection.json
 COPY devices/lenovo-tb323fu/rootfs/usr/share/wireplumber/wireplumber.conf.d/61-tb323fu-speakers-dsp.conf /tb323fu-audio/61-tb323fu-speakers-dsp.conf
-# TB710FU: the unit's own DSP, GPU zap, touch and amplifier firmware, verified
+# TB710FU: the unit's own DSP, GPU zap, video codec, touch and amplifier firmware, verified
 # at build time against devices/lenovo-tb710fu/firmware/SHA256SUMS and
 # installed at the paths its device tree names.
 COPY devices/lenovo-tb710fu/firmware/ /tb710fu-firmware/
@@ -246,8 +259,11 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=umtp-responder,source=/rpms,target=/packages/umtp-responder \
     --mount=type=bind,from=kshim-tools,source=/kshim-tools,target=/packages/kshim-tools \
     --mount=type=bind,from=btop-cn,source=/rpms,target=/packages/btop-cn \
+    --mount=type=bind,from=hexagonrpc,source=/rpms,target=/packages/hexagonrpc \
+    --mount=type=bind,from=iio-sensor-proxy,source=/rpms,target=/packages/iio-sensor-proxy \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

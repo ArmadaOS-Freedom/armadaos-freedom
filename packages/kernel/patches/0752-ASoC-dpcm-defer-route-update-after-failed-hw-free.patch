@@ -12,20 +12,19 @@ remove only links allocated by that operation and restore retained links to
 their previous update and backend state. A retained BE restarted while the
 path is reactivated is stopped again during rollback. If that STOP fails,
 the link and running BE stay attached and the route update remains pending
-for a later full retry. Ordinary PCM STOP retains its existing best-effort
+for a later retry. Ordinary PCM STOP retains its existing best-effort
 behavior.
 
-Keep links updated by a failed startup attached with their runtime-update
-state intact so the next full route pass can finish the transaction. A BE
+Keep links updated by a failed startup attached so the next route pass can
+finish the transaction. A BE
 left CLOSE or NEW by that failed startup is reopened when its retained
 link is reused. Propagate path-add failures from normal and compressed PCM
 opens.
 
-Record when a route-update STOP has already handled a link's running
-reference. A retry then converges the exact old link before reconnecting it
-from the current DAPM graph instead of decrementing a shared backend again.
-On retry, force every retained old link through the normal shutdown path so
-a graph change back to its previous shape cannot skip pending cleanup.
+Track each link's running and paused references across partial STOP and
+START failures. Retry interrupted links before reconciling the current DAPM
+graph. Leave unrelated links running and retry a failed backend STOP before
+reusing the backend. Retry route recovery before preparing an affected FE.
 
 Signed-off-by: 181981772 <181981772@qq.com>
 
@@ -45,10 +44,10 @@ index 10ad80f..614128b 100644
  	int (*probe)(struct snd_soc_card *card);
  	int (*late_probe)(struct snd_soc_card *card);
 diff --git a/include/sound/soc-dpcm.h b/include/sound/soc-dpcm.h
-index 683d7c4..2393175 100644
+index 683d7c4..e58ce9d 100644
 --- a/include/sound/soc-dpcm.h
 +++ b/include/sound/soc-dpcm.h
-@@ -73,6 +73,13 @@ struct snd_soc_dpcm {
+@@ -73,6 +73,16 @@ struct snd_soc_dpcm {
  	/* link state */
  	enum snd_soc_dpcm_link_state state;
  
@@ -58,10 +57,28 @@ index 683d7c4..2393175 100644
 +	 * Protected by the BE stream lock.
 +	 */
 +	bool route_stop_done;
++	bool route_retry; /* link needs shutdown before the next route scan */
++	bool route_start_pending; /* startup has not acquired a trigger reference */
++	bool paused; /* pause reference protected by BE stream PCM lock */
 +
  	/* list of BE and FE for this DPCM link */
  	struct list_head list_be;
  	struct list_head list_fe;
+@@ -96,12 +106,13 @@ struct snd_soc_dpcm_runtime {
+ 	enum snd_soc_dpcm_update runtime_update;
+ 	enum snd_soc_dpcm_state state;
+ 	bool hw_free_failed;
++	bool route_recovery;
+ 
+ 	int trigger_pending; /* trigger cmd + 1 if pending, 0 if not */
+ 
+ 	int be_start; /* refcount protected by BE stream pcm lock */
+ 	int be_pause; /* refcount protected by BE stream pcm lock */
+-	bool fe_pause; /* used to track STOP after PAUSE */
++	bool be_stop_failed; /* protected by BE stream pcm lock */
+ };
+ 
+ #define for_each_dpcm_fe(be, stream, _dpcm)				\
 diff --git a/sound/soc/soc-compress.c b/sound/soc/soc-compress.c
 index b840280..59e3ad5 100644
 --- a/sound/soc/soc-compress.c
@@ -90,7 +107,7 @@ index 380e787..fdd7dc5 100644
  	guard(mutex)(&client_mutex);
  
 diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
-index e1c0064..a4f5b7d 100644
+index e1c0064..f3a5c5a 100644
 --- a/sound/soc/soc-pcm.c
 +++ b/sound/soc/soc-pcm.c
 @@ -38,6 +38,8 @@ static inline int _soc_pcm_ret(struct snd_soc_pcm_runtime *rtd,
@@ -288,7 +305,7 @@ index e1c0064..a4f5b7d 100644
  /* get BE for DAI widget and stream */
  static struct snd_soc_pcm_runtime *dpcm_get_be(struct snd_soc_card *card,
  		struct snd_soc_dapm_widget *widget, int stream)
-@@ -1670,19 +1811,34 @@ static bool dpcm_be_is_active(struct snd_soc_dpcm *dpcm, int stream,
+@@ -1670,19 +1811,35 @@ static bool dpcm_be_is_active(struct snd_soc_dpcm *dpcm, int stream,
  }
  
  static int dpcm_prune_paths(struct snd_soc_pcm_runtime *fe, int stream,
@@ -301,12 +318,13 @@ index e1c0064..a4f5b7d 100644
  
 -	/* Destroy any old FE <--> BE connections */
 +	/*
-+	 * Destroy every DPCM link for a replay, even if the current graph
-+	 * contains it again.  A failed transaction must first finish its old
-+	 * teardown before the new-path pass connects from the current graph.
++	 * The retry pass has no DAPM list and only finishes interrupted
++	 * links. The normal pass then applies the current graph.
 +	 */
  	for_each_dpcm_be(fe, stream, dpcm) {
 -		if (dpcm_be_is_active(dpcm, stream, *list_))
++		if (replay && !dpcm->route_retry)
+ 			continue;
 +		if (dpcm_route_stop_done(dpcm, stream)) {
 +			dev_dbg(fe->dev,
 +				"ASoC: completing interrupted %s BE %s for %s\n",
@@ -314,7 +332,7 @@ index e1c0064..a4f5b7d 100644
 +				dpcm->be->dai_link->name,
 +				fe->dai_link->name);
 +		} else if (!replay && dpcm_be_is_active(dpcm, stream, *list_)) {
- 			continue;
++			continue;
 +		} else {
 +			dev_dbg(fe->dev, "ASoC: %s %s BE %s for %s\n",
 +				replay ? "replaying" : "pruning",
@@ -329,7 +347,7 @@ index e1c0064..a4f5b7d 100644
  		dpcm->state = SND_SOC_DPCM_LINK_STATE_FREE;
  		dpcm_set_be_update_state(dpcm->be, stream, SND_SOC_DPCM_UPDATE_BE);
  		prune++;
-@@ -1692,6 +1848,59 @@ static int dpcm_prune_paths(struct snd_soc_pcm_runtime *fe, int stream,
+@@ -1692,6 +1849,61 @@ static int dpcm_prune_paths(struct snd_soc_pcm_runtime *fe, int stream,
  	return prune;
  }
  
@@ -363,14 +381,16 @@ index e1c0064..a4f5b7d 100644
 +				be->dpcm[stream].be_start = 0;
 +				be->dpcm[stream].state = SND_SOC_DPCM_STATE_STOP;
 +			}
++			be->dpcm[stream].be_stop_failed = ret < 0;
 +			snd_pcm_stream_unlock_irqrestore(be_substream, flags);
 +			if (ret) {
 +				/*
 +				 * The BE may still be running.  Keep the link
 +				 * active so a later route retry reconciles it.
 +				 */
-+				WRITE_ONCE(fe->card->dpcm_route_update_pending,
-+					   true);
++				WRITE_ONCE(change->dpcm->route_retry, true);
++				WRITE_ONCE(fe->dpcm[stream].route_recovery, true);
++				WRITE_ONCE(fe->card->dpcm_route_update_pending, true);
 +				dev_err(be->dev,
 +					"failed to roll back BE %s START (%d)\n",
 +					be->dai_link->name, ret);
@@ -389,7 +409,7 @@ index e1c0064..a4f5b7d 100644
  int dpcm_add_paths(struct snd_soc_pcm_runtime *fe, int stream,
  		   struct snd_soc_dapm_widget_list **list_)
  {
-@@ -1700,14 +1909,20 @@ int dpcm_add_paths(struct snd_soc_pcm_runtime *fe, int stream,
+@@ -1700,14 +1912,20 @@ int dpcm_add_paths(struct snd_soc_pcm_runtime *fe, int stream,
  	struct snd_soc_pcm_runtime *be;
  	struct snd_soc_dapm_widget *widget;
  	struct snd_pcm_substream *fe_substream = snd_soc_dpcm_get_substream(fe, stream);
@@ -413,7 +433,7 @@ index e1c0064..a4f5b7d 100644
  
  		switch (widget->id) {
  		case snd_soc_dapm_dai_in:
-@@ -1730,35 +1945,25 @@ int dpcm_add_paths(struct snd_soc_pcm_runtime *fe, int stream,
+@@ -1730,35 +1948,25 @@ int dpcm_add_paths(struct snd_soc_pcm_runtime *fe, int stream,
  			continue;
  		}
  
@@ -462,66 +482,272 @@ index e1c0064..a4f5b7d 100644
  }
  
  void dpcm_clear_pending_state(struct snd_soc_pcm_runtime *fe, int stream)
-@@ -2345,6 +2550,8 @@ static int dpcm_fe_dai_hw_params(struct snd_pcm_substream *substream,
+@@ -1868,6 +2076,8 @@ int dpcm_be_dai_startup(struct snd_soc_pcm_runtime *fe, int stream)
+ 			goto unwind;
+ 		}
+ 		be->dpcm[stream].be_start = 0;
++		be->dpcm[stream].be_pause = 0;
++		be->dpcm[stream].be_stop_failed = false;
+ 		be->dpcm[stream].state = SND_SOC_DPCM_STATE_OPEN;
+ 		count++;
+ 	}
+@@ -2345,6 +2555,8 @@ static int dpcm_fe_dai_hw_params(struct snd_pcm_substream *substream,
  
  out:
  	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
 +	if (ret >= 0 && !READ_ONCE(fe->dpcm[stream].hw_free_failed))
-+		ret = snd_soc_dpcm_retry_pending_route_update(fe->card);
++		snd_soc_dpcm_retry_pending_route_update(fe->card);
  	snd_soc_dpcm_mutex_unlock(fe);
  
  	return soc_pcm_ret(fe, ret);
-@@ -2437,6 +2644,14 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
- 			be->dpcm[stream].state = SND_SOC_DPCM_STATE_START;
- 			break;
- 		case SNDRV_PCM_TRIGGER_STOP:
-+			/*
-+			 * A failed route update may be replayed from the current
-+			 * graph.  Its successful links have already consumed this
-+			 * FE's reference and must only continue with cleanup.
-+			 */
-+			if (READ_ONCE(dpcm->route_stop_done))
-+				goto next;
-+
- 			if ((be->dpcm[stream].state != SND_SOC_DPCM_STATE_START) &&
- 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PAUSED))
- 				goto next;
-@@ -2444,8 +2659,12 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
- 			if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_START)
- 				be->dpcm[stream].be_start--;
+@@ -2364,6 +2576,8 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
  
--			if (be->dpcm[stream].be_start != 0)
-+			if (be->dpcm[stream].be_start != 0) {
-+				if (fe->dpcm[stream].runtime_update ==
-+				    SND_SOC_DPCM_UPDATE_BE)
-+					WRITE_ONCE(dpcm->route_stop_done, true);
+ 		be = dpcm->be;
+ 		be_substream = snd_soc_dpcm_get_substream(be, stream);
++		if (!be_substream)
++			continue;
+ 
+ 		snd_pcm_stream_lock_irqsave_nested(be_substream, flags);
+ 
+@@ -2371,6 +2585,19 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 		if (!snd_soc_dpcm_can_be_update(fe, be, stream))
+ 			goto next;
+ 
++		/* This link has no trigger reference to update. */
++		if (READ_ONCE(dpcm->route_stop_done) ||
++		    (dpcm->route_start_pending && cmd != SNDRV_PCM_TRIGGER_START))
++			goto next;
++
++		if (be->dpcm[stream].be_stop_failed &&
++		    (cmd == SNDRV_PCM_TRIGGER_START ||
++		     cmd == SNDRV_PCM_TRIGGER_RESUME ||
++		     cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE)) {
++			ret = -EIO;
++			goto next;
++		}
++
+ 		dev_dbg(be->dev, "ASoC: trigger BE %s cmd %d\n",
+ 			be->dai_link->name, cmd);
+ 
+@@ -2379,12 +2606,17 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			if (!be->dpcm[stream].be_start &&
+ 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PREPARE) &&
+ 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_STOP) &&
+-			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PAUSED))
++			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PAUSED)) {
++				if (dpcm->route_start_pending)
++					ret = -EIO;
  				goto next;
 +			}
  
- 			pause_stop_transition = false;
- 			if (fe->dpcm[stream].fe_pause) {
-@@ -2474,6 +2693,10 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			be->dpcm[stream].be_start++;
+-			if (be->dpcm[stream].be_start != 1)
++			if (be->dpcm[stream].be_start != 1) {
++				dpcm->route_start_pending = false;
+ 				goto next;
++			}
+ 
+ 			if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_PAUSED)
+ 				ret = soc_pcm_trigger(be_substream,
+@@ -2397,6 +2629,7 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 				goto next;
+ 			}
+ 
++			dpcm->route_start_pending = false;
+ 			be->dpcm[stream].state = SND_SOC_DPCM_STATE_START;
+ 			break;
+ 		case SNDRV_PCM_TRIGGER_RESUME:
+@@ -2416,12 +2649,15 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			be->dpcm[stream].state = SND_SOC_DPCM_STATE_START;
+ 			break;
+ 		case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++			if (!dpcm->paused)
++				goto next;
++
+ 			if (!be->dpcm[stream].be_start &&
+ 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_START) &&
+ 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PAUSED))
+ 				goto next;
+ 
+-			fe->dpcm[stream].fe_pause = false;
++			dpcm->paused = false;
+ 			be->dpcm[stream].be_pause--;
+ 
+ 			be->dpcm[stream].be_start++;
+@@ -2431,6 +2667,8 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			ret = soc_pcm_trigger(be_substream, cmd);
+ 			if (ret) {
+ 				be->dpcm[stream].be_start--;
++				dpcm->paused = true;
++				be->dpcm[stream].be_pause++;
+ 				goto next;
+ 			}
+ 
+@@ -2441,17 +2679,19 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			    (be->dpcm[stream].state != SND_SOC_DPCM_STATE_PAUSED))
+ 				goto next;
+ 
+-			if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_START)
++			pause_stop_transition = dpcm->paused;
++			if (pause_stop_transition) {
++				dpcm->paused = false;
++				be->dpcm[stream].be_pause--;
++			} else if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_START) {
+ 				be->dpcm[stream].be_start--;
++			}
+ 
+-			if (be->dpcm[stream].be_start != 0)
++			if (be->dpcm[stream].be_start != 0) {
++				if (READ_ONCE(dpcm->route_retry) ||
++				    fe->dpcm[stream].runtime_update == SND_SOC_DPCM_UPDATE_BE)
++					WRITE_ONCE(dpcm->route_stop_done, true);
+ 				goto next;
+-
+-			pause_stop_transition = false;
+-			if (fe->dpcm[stream].fe_pause) {
+-				pause_stop_transition = true;
+-				fe->dpcm[stream].fe_pause = false;
+-				be->dpcm[stream].be_pause--;
+ 			}
+ 
+ 			if (be->dpcm[stream].be_pause != 0)
+@@ -2459,12 +2699,14 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			else
+ 				ret = soc_pcm_trigger(be_substream, SNDRV_PCM_TRIGGER_STOP);
+ 
++			if (!be->dpcm[stream].be_pause)
++				be->dpcm[stream].be_stop_failed = ret < 0;
+ 			if (ret) {
+-				if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_START)
+-					be->dpcm[stream].be_start++;
+ 				if (pause_stop_transition) {
+-					fe->dpcm[stream].fe_pause = true;
++					dpcm->paused = true;
+ 					be->dpcm[stream].be_pause++;
++				} else if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_START) {
++					be->dpcm[stream].be_start++;
+ 				}
+ 				goto next;
+ 			}
+@@ -2474,6 +2716,10 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
  			else
  				be->dpcm[stream].state = SND_SOC_DPCM_STATE_STOP;
  
-+			if (fe->dpcm[stream].runtime_update ==
-+			    SND_SOC_DPCM_UPDATE_BE)
++			if (READ_ONCE(dpcm->route_retry) ||
++			    fe->dpcm[stream].runtime_update == SND_SOC_DPCM_UPDATE_BE)
 +				WRITE_ONCE(dpcm->route_stop_done, true);
 +
  			break;
  		case SNDRV_PCM_TRIGGER_SUSPEND:
  			if (be->dpcm[stream].state != SND_SOC_DPCM_STATE_START)
-@@ -2561,7 +2784,8 @@ static int dpcm_fe_dai_do_trigger(struct snd_pcm_substream *substream, int cmd)
+@@ -2492,10 +2738,11 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			be->dpcm[stream].state = SND_SOC_DPCM_STATE_SUSPEND;
+ 			break;
+ 		case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+-			if (be->dpcm[stream].state != SND_SOC_DPCM_STATE_START)
++			if (dpcm->paused ||
++			    be->dpcm[stream].state != SND_SOC_DPCM_STATE_START)
+ 				goto next;
+ 
+-			fe->dpcm[stream].fe_pause = true;
++			dpcm->paused = true;
+ 			be->dpcm[stream].be_pause++;
+ 
+ 			be->dpcm[stream].be_start--;
+@@ -2505,6 +2752,8 @@ int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,
+ 			ret = soc_pcm_trigger(be_substream, cmd);
+ 			if (ret) {
+ 				be->dpcm[stream].be_start++;
++				dpcm->paused = false;
++				be->dpcm[stream].be_pause--;
+ 				goto next;
+ 			}
+ 
+@@ -2561,7 +2810,8 @@ static int dpcm_fe_dai_do_trigger(struct snd_pcm_substream *substream, int cmd)
  	enum snd_soc_dpcm_trigger trigger = fe->dai_link->trigger[stream];
  
  	fe->dpcm[stream].runtime_update = SND_SOC_DPCM_UPDATE_FE;
 -	if (READ_ONCE(fe->dpcm[stream].hw_free_failed) &&
 +	if ((READ_ONCE(fe->dpcm[stream].hw_free_failed) ||
-+	     READ_ONCE(fe->card->dpcm_route_update_pending)) &&
++	     READ_ONCE(fe->dpcm[stream].route_recovery)) &&
  	    (cmd == SNDRV_PCM_TRIGGER_START ||
  	     cmd == SNDRV_PCM_TRIGGER_RESUME ||
  	     cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE ||
-@@ -2731,6 +2955,8 @@ static int dpcm_run_update_shutdown(struct snd_soc_pcm_runtime *fe, int stream)
+@@ -2641,6 +2891,41 @@ static int dpcm_fe_dai_trigger(struct snd_pcm_substream *substream, int cmd)
+ 	return dpcm_fe_dai_do_trigger(substream, cmd);
+ }
+ 
++static int dpcm_be_retry_stop(struct snd_soc_pcm_runtime *fe,
++			      struct snd_soc_dpcm *dpcm, int stream)
++{
++	struct snd_soc_pcm_runtime *be = dpcm->be;
++	struct snd_soc_dpcm_runtime *data = &be->dpcm[stream];
++	struct snd_pcm_substream *substream = snd_soc_dpcm_get_substream(be, stream);
++	unsigned long flags;
++	int ret = 0;
++
++	snd_pcm_stream_lock_irqsave_nested(substream, flags);
++	if (!data->be_stop_failed)
++		goto out;
++
++	/* Retry only when no other FE needs this backend. */
++	if (!snd_soc_dpcm_can_be_prepared(fe, be, stream) ||
++	    !snd_soc_dpcm_can_be_free_stop(fe, be, stream) ||
++	    data->be_start > 1 || data->be_pause > 1) {
++		ret = -EBUSY;
++		goto out;
++	}
++
++	ret = soc_pcm_trigger(substream, SNDRV_PCM_TRIGGER_STOP);
++	if (ret)
++		goto out;
++
++	data->be_stop_failed = false;
++	data->be_start = 0;
++	data->be_pause = 0;
++	data->state = SND_SOC_DPCM_STATE_STOP;
++	dpcm->paused = false;
++out:
++	snd_pcm_stream_unlock_irqrestore(substream, flags);
++	return ret;
++}
++
+ int dpcm_be_dai_prepare(struct snd_soc_pcm_runtime *fe, int stream)
+ {
+ 	struct snd_soc_dpcm *dpcm;
+@@ -2656,6 +2941,10 @@ int dpcm_be_dai_prepare(struct snd_soc_pcm_runtime *fe, int stream)
+ 		if (!snd_soc_dpcm_can_be_update(fe, be, stream))
+ 			continue;
+ 
++		ret = dpcm_be_retry_stop(fe, dpcm, stream);
++		if (ret < 0)
++			break;
++
+ 		if (!snd_soc_dpcm_can_be_prepared(fe, be, stream))
+ 			continue;
+ 
+@@ -2693,6 +2982,12 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
+ 
+ 	dev_dbg(fe->dev, "ASoC: prepare FE %s\n", fe->dai_link->name);
+ 
++	if (READ_ONCE(fe->dpcm[stream].route_recovery)) {
++		ret = snd_soc_dpcm_retry_pending_route_update(fe->card);
++		if (ret < 0)
++			goto unlock;
++	}
++
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
+ 	if (READ_ONCE(fe->dpcm[stream].hw_free_failed)) {
+ 		ret = -EIO;
+@@ -2712,6 +3007,7 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
+ 
+ out:
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
++unlock:
+ 	snd_soc_dpcm_mutex_unlock(fe);
+ 
+ 	/*
+@@ -2731,6 +3027,8 @@ static int dpcm_run_update_shutdown(struct snd_soc_pcm_runtime *fe, int stream)
  		snd_pcm_direction_name(stream), fe->dai_link->name);
  
  	err = dpcm_be_dai_trigger(fe, stream, SNDRV_PCM_TRIGGER_STOP);
@@ -530,13 +756,45 @@ index e1c0064..a4f5b7d 100644
  
  	dpcm_be_dai_hw_free(fe, stream);
  
-@@ -2815,11 +3041,32 @@ disconnect:
+@@ -2788,11 +3086,16 @@ static int dpcm_run_update_startup(struct snd_soc_pcm_runtime *fe, int stream)
+ 		fe->dpcm[stream].state == SND_SOC_DPCM_STATE_STOP)
+ 		return 0;
+ 
++	/* On partial START failure, STOP must undo only acquired references. */
++	for_each_dpcm_be(fe, stream, dpcm) {
++		if (snd_soc_dpcm_can_be_update(fe, dpcm->be, stream))
++			dpcm->route_start_pending = true;
++	}
+ 	ret = dpcm_be_dai_trigger(fe, stream, SNDRV_PCM_TRIGGER_START);
+-	if (ret < 0)
+-		goto hw_free;
++	if (!ret && fe->dpcm[stream].state == SND_SOC_DPCM_STATE_PAUSED)
++		ret = dpcm_be_dai_trigger(fe, stream, SNDRV_PCM_TRIGGER_PAUSE_PUSH);
+ 
+-	return 0;
++	return ret;
+ 
+ hw_free:
+ 	dpcm_be_dai_hw_free(fe, stream);
+@@ -2807,19 +3110,46 @@ disconnect:
+ 		if (!snd_soc_dpcm_can_be_update(fe, be, stream))
+ 			continue;
+ 
+-		if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_CLOSE ||
+-			be->dpcm[stream].state == SND_SOC_DPCM_STATE_NEW)
+-				dpcm->state = SND_SOC_DPCM_LINK_STATE_FREE;
++		dpcm->state = SND_SOC_DPCM_LINK_STATE_FREE;
+ 	}
+ 
++	dpcm_clear_pending_state(fe, stream);
++	dpcm_be_disconnect(fe, stream);
  	return soc_pcm_ret(fe, ret);
  }
  
 -static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
 +static int dpcm_run_update(struct snd_soc_pcm_runtime *fe, int stream, int new)
 +{
++	struct snd_soc_dpcm *dpcm;
 +	int ret;
 +
 +	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_BE);
@@ -544,14 +802,19 @@ index e1c0064..a4f5b7d 100644
 +		ret = dpcm_run_update_startup(fe, stream);
 +	else
 +		ret = dpcm_run_update_shutdown(fe, stream);
-+	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
-+
-+	/* A later full retry finishes any partially applied route update. */
-+	if (ret < 0)
-+		return ret;
++	if (ret < 0) {
++		for_each_dpcm_be(fe, stream, dpcm) {
++			if (!snd_soc_dpcm_can_be_update(fe, dpcm->be, stream))
++				continue;
++			WRITE_ONCE(dpcm->route_retry, true);
++			WRITE_ONCE(fe->dpcm[stream].route_recovery, true);
++		}
++	}
 +
 +	dpcm_clear_pending_state(fe, stream);
-+	dpcm_be_disconnect(fe, stream);
++	if (ret >= 0)
++		dpcm_be_disconnect(fe, stream);
++	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
 +	return ret;
 +}
 +
@@ -565,7 +828,7 @@ index e1c0064..a4f5b7d 100644
  
  	if (!fe->dai_link->dynamic)
  		return 0;
-@@ -2828,8 +3075,8 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
+@@ -2828,8 +3158,8 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
  		return snd_soc_ret(fe->dev, -EINVAL,
  			"%s doesn't support Multi CPU yet\n", __func__);
  
@@ -576,16 +839,13 @@ index e1c0064..a4f5b7d 100644
  		return 0;
  
  	/* DAPM sync will call this to update DSP paths */
-@@ -2838,6 +3085,20 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
+@@ -2838,6 +3168,17 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
  
  	for_each_pcm_streams(stream) {
  
-+		/*
-+		 * The current DAPM graph is authoritative only for the new-path
-+		 * phase.  Force every retained link through the old-path transaction
-+		 * first, including links whose DAI or stream currently looks idle.
-+		 */
 +		if (replay) {
++			if (!READ_ONCE(fe->dpcm[stream].route_recovery))
++				continue;
 +			count = dpcm_prune_paths(fe, stream, NULL, true);
 +			if (count)
 +				ret = dpcm_run_update(fe, stream, 0);
@@ -597,7 +857,7 @@ index e1c0064..a4f5b7d 100644
  		/* skip if FE doesn't have playback/capture capability */
  		if (!snd_soc_dai_stream_valid(snd_soc_rtd_to_cpu(fe, 0),   stream) ||
  		    !snd_soc_dai_stream_valid(snd_soc_rtd_to_codec(fe, 0), stream))
-@@ -2857,23 +3118,22 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
+@@ -2857,23 +3198,22 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
  		 * Find the corresponding BE DAIs that source or sink audio to this
  		 * FE substream.
  		 */
@@ -621,7 +881,7 @@ index e1c0064..a4f5b7d 100644
 +				goto out;
 +			}
 +		} else {
-+			count = dpcm_prune_paths(fe, stream, &list, replay);
++			count = dpcm_prune_paths(fe, stream, &list, false);
  		}
 +		if (count)
 +			ret = dpcm_run_update(fe, stream, new);
@@ -633,7 +893,7 @@ index e1c0064..a4f5b7d 100644
  	}
  
  	return 0;
-@@ -2882,33 +3142,75 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
+@@ -2882,33 +3222,77 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
  /* Called by DAPM mixer/mux changes to update audio routing between PCMs and
   * any DAI links.
   */
@@ -642,7 +902,6 @@ index e1c0064..a4f5b7d 100644
  {
  	struct snd_soc_pcm_runtime *fe;
 -	int ret = 0;
-+	bool replay;
 +	int ret = 0, stream;
 +
 +	snd_soc_dpcm_mutex_assert_held(card);
@@ -652,19 +911,20 @@ index e1c0064..a4f5b7d 100644
 +				WRITE_ONCE(card->dpcm_route_update_pending, true);
 +				return -EBUSY;
 +			}
++
++	if (READ_ONCE(card->dpcm_route_update_pending)) {
++		for_each_card_rtds(card, fe) {
++			ret = soc_dpcm_fe_runtime_update(fe, 0, true);
++			if (ret)
++				goto defer;
++		}
++	}
  
 -	snd_soc_dpcm_mutex_lock(card);
 -	/* shutdown all old paths first */
-+	replay = READ_ONCE(card->dpcm_route_update_pending);
-+
-+	/*
-+	 * A retry deliberately tears down every old link.  The current DAPM
-+	 * graph may look unchanged while a previous transaction is still
-+	 * partially applied, so active-path filtering cannot drive recovery.
-+	 */
  	for_each_card_rtds(card, fe) {
 -		ret = soc_dpcm_fe_runtime_update(fe, 0);
-+		ret = soc_dpcm_fe_runtime_update(fe, 0, replay);
++		ret = soc_dpcm_fe_runtime_update(fe, 0, false);
  		if (ret)
 -			goto out;
 +			goto defer;
@@ -678,13 +938,15 @@ index e1c0064..a4f5b7d 100644
  		if (ret)
 -			goto out;
 +			goto defer;
++		for_each_pcm_streams(stream)
++			WRITE_ONCE(fe->dpcm[stream].route_recovery, false);
  	}
  
 -out:
 +	WRITE_ONCE(card->dpcm_route_update_pending, false);
 +	return 0;
 +defer:
-+	/* A partial update needs a later full retry from the current DAPM graph. */
++	/* Retry interrupted links before applying the current DAPM graph. */
 +	WRITE_ONCE(card->dpcm_route_update_pending, true);
 +	return ret;
 +}
@@ -719,24 +981,16 @@ index e1c0064..a4f5b7d 100644
  static void dpcm_fe_dai_cleanup(struct snd_pcm_substream *fe_substream)
  {
  	struct snd_soc_pcm_runtime *fe = snd_soc_substream_to_rtd(fe_substream);
-@@ -2927,12 +3229,15 @@ static void dpcm_fe_dai_cleanup(struct snd_pcm_substream *fe_substream)
- static int dpcm_fe_dai_close(struct snd_pcm_substream *fe_substream)
- {
- 	struct snd_soc_pcm_runtime *fe = snd_soc_substream_to_rtd(fe_substream);
--	int ret;
-+	int ret, retry_ret;
- 
- 	snd_soc_dpcm_mutex_lock(fe);
+@@ -2933,6 +3317,8 @@ static int dpcm_fe_dai_close(struct snd_pcm_substream *fe_substream)
  	ret = dpcm_fe_dai_shutdown(fe_substream);
  
  	dpcm_fe_dai_cleanup(fe_substream);
-+	retry_ret = snd_soc_dpcm_retry_pending_route_update(fe->card);
-+	if (!ret)
-+		ret = retry_ret;
++	WRITE_ONCE(fe->dpcm[fe_substream->stream].route_recovery, false);
++	snd_soc_dpcm_retry_pending_route_update(fe->card);
  
  	snd_soc_dpcm_mutex_unlock(fe);
  	return ret;
-@@ -2952,7 +3257,9 @@ static int dpcm_fe_dai_open(struct snd_pcm_substream *fe_substream)
+@@ -2952,7 +3338,9 @@ static int dpcm_fe_dai_open(struct snd_pcm_substream *fe_substream)
  		goto open_end;
  
  	/* calculate valid and active FE <-> BE dpcms */

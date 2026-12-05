@@ -255,6 +255,10 @@ def classify_sources(
             soc_pcm_text,
             "int dpcm_be_dai_trigger(struct snd_soc_pcm_runtime *fe, int stream,",
         ),
+        "candidate_dpcm_be_retry_stop": (
+            soc_pcm_text,
+            "static int dpcm_be_retry_stop(struct snd_soc_pcm_runtime *fe,",
+        ),
         "candidate_dpcm_fe_dai_open": (
             soc_pcm_text,
             "static int dpcm_fe_dai_open(struct snd_pcm_substream *fe_substream)",
@@ -538,10 +542,29 @@ def classify_sources(
     )
 
     trigger = extracted["candidate_dpcm_trigger"][0]
+    prepare, _ = extract_function(
+        soc_pcm_text,
+        "static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)",
+    )
+    require_order(
+        prepare,
+        "snd_soc_dpcm_mutex_lock(fe);",
+        "if (READ_ONCE(fe->dpcm[stream].route_recovery))",
+        "ret = snd_soc_dpcm_retry_pending_route_update(fe->card);",
+        "if (ret < 0)",
+        "goto unlock;",
+        "dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);",
+        "ret = dpcm_be_dai_prepare(fe, stream);",
+        "ret = __soc_pcm_prepare(fe, substream);",
+        "dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);",
+        "unlock:",
+        "snd_soc_dpcm_mutex_unlock(fe);",
+        label="prepare retries its pending route before entering the FE update",
+    )
     require_order(
         trigger,
         "if ((READ_ONCE(fe->dpcm[stream].hw_free_failed) ||",
-        "READ_ONCE(fe->card->dpcm_route_update_pending))",
+        "READ_ONCE(fe->dpcm[stream].route_recovery))",
         "cmd == SNDRV_PCM_TRIGGER_START",
         "goto out;",
         "switch (trigger)",
@@ -564,9 +587,10 @@ def classify_sources(
     require_order(
         be_trigger,
         "snd_pcm_stream_lock_irqsave_nested(be_substream, flags);",
-        "if (READ_ONCE(dpcm->route_stop_done))",
+        "if (READ_ONCE(dpcm->route_stop_done) ||",
+        "switch (cmd)",
         "be->dpcm[stream].be_start--;",
-        "if (fe->dpcm[stream].runtime_update ==",
+        "if (READ_ONCE(dpcm->route_retry) ||",
         "WRITE_ONCE(dpcm->route_stop_done, true);",
         "snd_pcm_stream_unlock_irqrestore(be_substream, flags);",
         label="shared route STOP references are retired once under the BE lock",
@@ -623,11 +647,12 @@ def classify_sources(
         prune_paths,
         "bool replay)",
         "for_each_dpcm_be(fe, stream, dpcm)",
+        "if (replay && !dpcm->route_retry)",
         "if (dpcm_route_stop_done(dpcm, stream))",
         "else if (!replay && dpcm_be_is_active(dpcm, stream, *list_))",
         "dpcm->state = SND_SOC_DPCM_LINK_STATE_FREE;",
         "dpcm_set_be_update_state(dpcm->be, stream, SND_SOC_DPCM_UPDATE_BE);",
-        label="full replays force every retained link through old-path cleanup",
+        label="retries force only interrupted links through old-path cleanup",
     )
     require_absent(
         be_connect,
@@ -672,9 +697,7 @@ def classify_sources(
         extracted["candidate_dpcm_close"][0],
         "ret = dpcm_fe_dai_shutdown(fe_substream);",
         "dpcm_fe_dai_cleanup(fe_substream);",
-        "retry_ret = snd_soc_dpcm_retry_pending_route_update(fe->card);",
-        "if (!ret)",
-        "ret = retry_ret;",
+        "snd_soc_dpcm_retry_pending_route_update(fe->card);",
         "snd_soc_dpcm_mutex_unlock(fe);",
         label="PCM close retries deferred routes under the card mutex",
     )
@@ -741,8 +764,8 @@ def classify_sources(
         "if (READ_ONCE(fe->dpcm[stream].hw_free_failed))",
         "WRITE_ONCE(card->dpcm_route_update_pending, true);",
         "return -EBUSY;",
-        "replay = READ_ONCE(card->dpcm_route_update_pending);",
-        "ret = soc_dpcm_fe_runtime_update(fe, 0, replay);",
+        "if (READ_ONCE(card->dpcm_route_update_pending))",
+        "ret = soc_dpcm_fe_runtime_update(fe, 0, true);",
         label="runtime routing checks failed STOP before changing BE paths",
     )
     require_absent(
@@ -761,12 +784,13 @@ def classify_sources(
     require_order(
         run_update,
         "ret = dpcm_run_update_shutdown(fe, stream);",
-        "dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);",
-        "/* A later full retry finishes any partially applied route update. */",
-        "if (ret < 0)",
-        "return ret;",
+        "if (ret < 0) {",
+        "WRITE_ONCE(dpcm->route_retry, true);",
+        "WRITE_ONCE(fe->dpcm[stream].route_recovery, true);",
         "dpcm_clear_pending_state(fe, stream);",
+        "if (ret >= 0)",
         "dpcm_be_disconnect(fe, stream);",
+        "dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);",
         label="failed route startup or prune keeps links attached for retry",
     )
     require_order(
@@ -774,6 +798,7 @@ def classify_sources(
         "bool replay)",
         "if (!replay && !snd_soc_dai_active(snd_soc_rtd_to_cpu(fe, 0)))",
         "if (replay) {",
+        "if (!READ_ONCE(fe->dpcm[stream].route_recovery))",
         "count = dpcm_prune_paths(fe, stream, NULL, true);",
         "ret = dpcm_run_update(fe, stream, 0);",
         "continue;",
@@ -782,15 +807,16 @@ def classify_sources(
         "if (count < 0) {",
         "ret = count;",
         "goto out;",
-        "count = dpcm_prune_paths(fe, stream, &list, replay);",
+        "count = dpcm_prune_paths(fe, stream, &list, false);",
         "ret = dpcm_run_update(fe, stream, new);",
         "out:\n\t\tdpcm_path_put(&list);\n\t\tif (ret < 0)\n\t\t\treturn ret;",
-        label="FE route update propagates failures and replays every old path",
+        label="FE route update propagates failures and retries interrupted paths",
     )
     require_order(
         runtime_update_locked,
-        "replay = READ_ONCE(card->dpcm_route_update_pending);",
-        "ret = soc_dpcm_fe_runtime_update(fe, 0, replay);",
+        "if (READ_ONCE(card->dpcm_route_update_pending))",
+        "ret = soc_dpcm_fe_runtime_update(fe, 0, true);",
+        "ret = soc_dpcm_fe_runtime_update(fe, 0, false);",
         "/* Bring new paths up only after every old path has converged. */",
         "ret = soc_dpcm_fe_runtime_update(fe, 1, false);",
         "WRITE_ONCE(card->dpcm_route_update_pending, false);",
@@ -816,18 +842,16 @@ def classify_sources(
     require_order(
         extracted["candidate_dpcm_hw_params"][0],
         "if (ret >= 0 && !READ_ONCE(fe->dpcm[stream].hw_free_failed))",
-        "ret = snd_soc_dpcm_retry_pending_route_update(fe->card);",
+        "\n\t\tsnd_soc_dpcm_retry_pending_route_update(fe->card);",
         "snd_soc_dpcm_mutex_unlock(fe);",
         "return soc_pcm_ret(fe, ret);",
-        label="hw_params propagates deferred route retry errors under the PCM lock",
+        label="hw_params retains its result after a deferred route retry",
     )
     require_order(
         extracted["candidate_dpcm_close"][0],
         "ret = dpcm_fe_dai_shutdown(fe_substream);",
         "dpcm_fe_dai_cleanup(fe_substream);",
-        "retry_ret = snd_soc_dpcm_retry_pending_route_update(fe->card);",
-        "if (!ret)",
-        "ret = retry_ret;",
+        "snd_soc_dpcm_retry_pending_route_update(fe->card);",
         "snd_soc_dpcm_mutex_unlock(fe);",
         "return ret;",
         label="close replays deferred routes under the PCM mutex",
@@ -1731,7 +1755,7 @@ static void check_dpcm_runtime_update_guard(void)
 	CHECK(card.pcm_mutex_locked);
 	CHECK(!other_card.pcm_mutex_locked);
 	snd_soc_dpcm_mutex_unlock(&card);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_runtime_update_calls == 4);
 
 	card.dpcm_route_update_pending = true;
 	second.dpcm[SNDRV_PCM_STREAM_PLAYBACK].hw_free_failed = true;
@@ -1757,13 +1781,11 @@ static void check_dpcm_runtime_update_guard(void)
 	simulated_startup_result = -EIO;
 	CHECK(snd_soc_dpcm_runtime_update(&card) == -EIO);
 	CHECK(card.dpcm_route_update_pending);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_runtime_update_calls == 4);
 	CHECK(simulated_runtime_update_order[0] == 0);
 	CHECK(simulated_runtime_update_order[1] == 0);
-	CHECK(simulated_runtime_update_order[2] == 0);
-	CHECK(simulated_runtime_update_order[3] == 0);
-	CHECK(simulated_runtime_update_order[4] == 1);
-	CHECK(simulated_runtime_update_order[5] == 1);
+	CHECK(simulated_runtime_update_order[2] == 1);
+	CHECK(simulated_runtime_update_order[3] == 1);
 	CHECK(!first.dpcm[SNDRV_PCM_STREAM_CAPTURE].route_connected);
 	CHECK(second.dpcm[SNDRV_PCM_STREAM_CAPTURE].route_connected);
 	simulated_startup_result = 0;
@@ -1772,13 +1794,11 @@ static void check_dpcm_runtime_update_guard(void)
 	CHECK(snd_soc_dpcm_retry_pending_route_update(&card) == 0);
 	CHECK(!card.dpcm_route_update_pending);
 	snd_soc_dpcm_mutex_unlock(&card);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_runtime_update_calls == 4);
 	CHECK(simulated_runtime_update_order[0] == 0);
 	CHECK(simulated_runtime_update_order[1] == 0);
-	CHECK(simulated_runtime_update_order[2] == 0);
-	CHECK(simulated_runtime_update_order[3] == 0);
-	CHECK(simulated_runtime_update_order[4] == 1);
-	CHECK(simulated_runtime_update_order[5] == 1);
+	CHECK(simulated_runtime_update_order[2] == 1);
+	CHECK(simulated_runtime_update_order[3] == 1);
 	CHECK(second.dpcm[SNDRV_PCM_STREAM_CAPTURE].route_connected);
 
 	card.dpcm_route_update_pending = true;
@@ -1790,16 +1810,16 @@ static void check_dpcm_runtime_update_guard(void)
 	CHECK(snd_soc_dpcm_runtime_update(&card) == -ENOMEM);
 	CHECK(card.dpcm_route_update_pending);
 	CHECK(simulated_path_get_calls == 1);
-	CHECK(simulated_runtime_update_calls == 4);
-	CHECK(simulated_be_free_calls == 1);
-	CHECK(simulated_be_shutdown_calls == 1);
+	CHECK(simulated_runtime_update_calls == 0);
+	CHECK(simulated_be_free_calls == 0);
+	CHECK(simulated_be_shutdown_calls == 0);
 	simulated_path_get_result = 1;
 	simulated_runtime_update_calls = 0;
 	snd_soc_dpcm_mutex_lock(&card);
 	CHECK(snd_soc_dpcm_retry_pending_route_update(&card) == 0);
 	CHECK(!card.dpcm_route_update_pending);
 	snd_soc_dpcm_mutex_unlock(&card);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_runtime_update_calls == 4);
 }
 
 static void check_dpcm_stop_failure_route_retry(void)
@@ -1827,7 +1847,11 @@ static void check_dpcm_stop_failure_route_retry(void)
 		&old_fe.dpcm[SNDRV_PCM_STREAM_CAPTURE];
 	struct fake_dpcm_runtime *new_path =
 		&new_fe.dpcm[SNDRV_PCM_STREAM_CAPTURE];
+	struct snd_soc_pcm_runtime be = {};
+	struct snd_soc_dpcm old_link = { .fe = &old_fe, .be = &be };
 
+	old_fe.be_links[SNDRV_PCM_STREAM_CAPTURE][0] = &old_link;
+	old_fe.num_be_links[SNDRV_PCM_STREAM_CAPTURE] = 1;
 	old_path->route_connected = true;
 	new_path->route_wanted = true;
 	simulated_be_trigger_result = -ETIMEDOUT;
@@ -1847,13 +1871,18 @@ static void check_dpcm_stop_failure_route_retry(void)
 	CHECK(simulated_be_trigger_calls == 1);
 	CHECK(simulated_be_free_calls == 0);
 	CHECK(simulated_be_shutdown_calls == 0);
-	CHECK(simulated_clear_pending_calls == 0);
+	CHECK(simulated_clear_pending_calls == 1);
 	CHECK(simulated_disconnect_calls == 0);
 	CHECK(simulated_prune_replay == 0);
+	CHECK(old_link.route_retry);
+	CHECK(old_path->route_recovery);
+	CHECK(!new_path->route_recovery);
 	/* A later FE must not overwrite the first FE's shutdown failure. */
 	CHECK(simulated_runtime_update_calls == 1);
 
-	/* Retry prunes the retained old link again, then adds the new path. */
+	/* The old mux position is selected again while its FE goes idle. */
+	old_path->route_wanted = true;
+	old_path->inactive = true;
 	simulated_be_trigger_result = 0;
 	simulated_runtime_update_calls = 0;
 	simulated_prune_replay = -1;
@@ -1861,22 +1890,26 @@ static void check_dpcm_stop_failure_route_retry(void)
 	CHECK(snd_soc_dpcm_retry_pending_route_update(&card) == 0);
 	CHECK(!card.dpcm_route_update_pending);
 	snd_soc_dpcm_mutex_unlock(&card);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_runtime_update_calls == 3);
 	CHECK(simulated_runtime_update_order[0] == 0);
 	CHECK(simulated_runtime_update_order[1] == 0);
-	CHECK(simulated_runtime_update_order[2] == 0);
-	CHECK(simulated_runtime_update_order[3] == 0);
-	CHECK(simulated_runtime_update_order[4] == 1);
-	CHECK(simulated_runtime_update_order[5] == 1);
+	CHECK(simulated_runtime_update_order[2] == 1);
 	CHECK(!old_path->route_connected);
 	CHECK(!old_path->link_free);
 	CHECK(new_path->route_connected);
 	CHECK(simulated_be_trigger_calls == 2);
 	CHECK(simulated_be_free_calls == 1);
 	CHECK(simulated_be_shutdown_calls == 1);
-	CHECK(simulated_clear_pending_calls == 2);
+	CHECK(simulated_clear_pending_calls == 3);
 	CHECK(simulated_disconnect_calls == 1);
-	CHECK(simulated_prune_replay == 1);
+	CHECK(!old_path->route_recovery);
+
+	/* When the FE becomes active, reconnect only what DAPM now requests. */
+	old_path->inactive = false;
+	new_path->route_wanted = false;
+	CHECK(snd_soc_dpcm_runtime_update(&card) == 0);
+	CHECK(old_path->route_connected);
+	CHECK(!new_path->route_connected);
 }
 
 static void check_dpcm_route_connect_failure_stays_pending(void)
@@ -1927,7 +1960,7 @@ static void check_dpcm_route_connect_failure_stays_pending(void)
 	CHECK(!card.dpcm_route_update_pending);
 	CHECK(fe.dpcm[stream].route_connected);
 	CHECK(simulated_clear_pending_calls == 1);
-	CHECK(simulated_prune_replay == 1);
+	CHECK(simulated_prune_replay == 0);
 }
 
 static void check_dpcm_path_connect_changes(void)
@@ -2194,6 +2227,10 @@ static void check_dpcm_path_rollback(void)
 	CHECK(retained.dpcm[stream].state == SND_SOC_DPCM_STATE_START);
 	CHECK(retained.dpcm[stream].be_start == 1);
 	CHECK(retained.dpcm[stream].runtime_update == SND_SOC_DPCM_UPDATE_NO);
+	CHECK(retained.dpcm[stream].be_stop_failed);
+	CHECK(retained_dpcm.route_retry);
+	CHECK(fe.dpcm[stream].route_recovery);
+	CHECK(card.dpcm_route_update_pending);
 }
 
 static void check_dpcm_shared_stop_replay_marker(void)
@@ -2263,6 +2300,10 @@ static void check_dpcm_shared_stop_replay_marker(void)
 	CHECK(be_b.dpcm[stream].state == SND_SOC_DPCM_STATE_START);
 	CHECK(!dpcm_b.route_stop_done);
 	CHECK(be_b.dpcm[stream].stop_calls == 1);
+	CHECK(be_b.dpcm[stream].be_stop_failed);
+	CHECK(candidate_dpcm_be_dai_trigger(
+		      &fe, stream, SNDRV_PCM_TRIGGER_START) == -EIO);
+	CHECK(be_b.dpcm[stream].be_start == 1);
 
 	/* The full retry must not consume A's remaining shared reference. */
 	be_b.dpcm[stream].stop_result = 0;
@@ -2276,6 +2317,85 @@ static void check_dpcm_shared_stop_replay_marker(void)
 	CHECK(dpcm_b.route_stop_done);
 	CHECK(be_b.dpcm[stream].stop_calls == 2);
 	CHECK(simulated_trigger_calls == 2);
+
+	/* A retained link cannot pause or suspend the other FE's reference. */
+	fe.dpcm[stream].runtime_update = SND_SOC_DPCM_UPDATE_FE;
+	CHECK(candidate_dpcm_be_dai_trigger(
+		      &fe, stream, SNDRV_PCM_TRIGGER_PAUSE_PUSH) == 0);
+	CHECK(candidate_dpcm_be_dai_trigger(
+		      &fe, stream, SNDRV_PCM_TRIGGER_SUSPEND) == 0);
+	CHECK(be_a.dpcm[stream].be_start == 1);
+	CHECK(be_a.dpcm[stream].be_pause == 0);
+	CHECK(be_a.dpcm[stream].state == SND_SOC_DPCM_STATE_START);
+	CHECK(!dpcm_a.paused);
+	CHECK(simulated_trigger_calls == 2);
+}
+
+static void check_dpcm_partial_start_and_stop_retry(void)
+{
+	const int stream = SNDRV_PCM_STREAM_CAPTURE;
+	struct snd_soc_dai_link link = { .name = "retry-BE" };
+	struct snd_soc_pcm_runtime fe = {};
+	struct snd_soc_pcm_runtime backends[3] = {};
+	struct snd_pcm_substream substreams[3] = {};
+	struct snd_soc_dpcm links[3] = {};
+
+	for (int i = 0; i < 3; i++) {
+		backends[i].dai_link = &link;
+		backends[i].be_substreams[stream] = &substreams[i];
+		backends[i].dpcm[stream].state = SND_SOC_DPCM_STATE_PREPARE;
+		substreams[i].fe = &backends[i];
+		substreams[i].stream = stream;
+		links[i].be = &backends[i];
+		links[i].fe = &fe;
+		links[i].route_start_pending = true;
+		fe.be_links[stream][i] = &links[i];
+	}
+	fe.num_be_links[stream] = 3;
+	fe.dpcm[stream].runtime_update = SND_SOC_DPCM_UPDATE_BE;
+	struct fake_dpcm_runtime *first = &backends[0].dpcm[stream];
+	struct fake_dpcm_runtime *second = &backends[1].dpcm[stream];
+	struct fake_dpcm_runtime *shared = &backends[2].dpcm[stream];
+	second->start_result = -EIO;
+	shared->state = SND_SOC_DPCM_STATE_START;
+	shared->be_start = 1;
+
+	CHECK(candidate_dpcm_be_dai_trigger(&fe, stream, SNDRV_PCM_TRIGGER_START) == -EIO);
+	CHECK(first->be_start == 1);
+	CHECK(!links[0].route_start_pending);
+	CHECK(links[1].route_start_pending);
+	CHECK(links[2].route_start_pending);
+	CHECK(candidate_dpcm_be_dai_trigger(&fe, stream, SNDRV_PCM_TRIGGER_STOP) == 0);
+	CHECK(first->stop_calls == 1);
+	CHECK(first->be_start == 0);
+	CHECK(second->stop_calls == 0);
+	CHECK(shared->be_start == 1);
+	CHECK(shared->stop_calls == 0);
+
+	links[0].route_stop_done = false;
+	links[1].route_start_pending = false;
+	first->state = SND_SOC_DPCM_STATE_START;
+	first->be_start = 1;
+	second->state = SND_SOC_DPCM_STATE_START;
+	second->be_start = 1;
+	CHECK(candidate_dpcm_be_dai_trigger(&fe, stream, SNDRV_PCM_TRIGGER_PAUSE_PUSH) == 0);
+	CHECK(first->be_pause == 1 && second->be_pause == 1);
+	second->stop_result = -ETIMEDOUT;
+	CHECK(candidate_dpcm_be_dai_trigger(&fe, stream, SNDRV_PCM_TRIGGER_STOP) == -ETIMEDOUT);
+	CHECK(first->be_pause == 0 && !links[0].paused);
+	CHECK(second->be_pause == 1 && links[1].paused);
+	CHECK(second->be_stop_failed);
+	CHECK(candidate_dpcm_be_retry_stop(&fe, &links[1], stream) == -ETIMEDOUT);
+	CHECK(second->be_pause == 1 && links[1].paused);
+	simulated_be_busy = true;
+	CHECK(candidate_dpcm_be_retry_stop(&fe, &links[1], stream) == -EBUSY);
+	CHECK(second->stop_calls == 2);
+	simulated_be_busy = false;
+	second->stop_result = 0;
+	CHECK(candidate_dpcm_be_retry_stop(&fe, &links[1], stream) == 0);
+	CHECK(!second->be_stop_failed);
+	CHECK(second->be_start == 0 && second->be_pause == 0 && !links[1].paused);
+	CHECK(second->state == SND_SOC_DPCM_STATE_STOP);
 }
 
 static void check_dpcm_ordinary_stop_keeps_marker_clear(void)
@@ -2351,6 +2471,10 @@ static void check_dpcm_pending_trigger_guard(void)
 	fe.dpcm[stream].hw_free_failed = false;
 	card.dpcm_route_update_pending = true;
 	simulated_fe_be_trigger_calls = 0;
+	CHECK(candidate_dpcm_trigger(&substream, SNDRV_PCM_TRIGGER_START) == -EAGAIN);
+	CHECK(simulated_fe_be_trigger_calls == 1);
+	simulated_fe_be_trigger_calls = 0;
+	fe.dpcm[stream].route_recovery = true;
 
 	for (unsigned int i = 0; i < sizeof(blocked) / sizeof(blocked[0]); i++) {
 		CHECK(candidate_dpcm_trigger(&substream, blocked[i]) == -EIO);
@@ -2362,6 +2486,7 @@ static void check_dpcm_pending_trigger_guard(void)
 
 	/* A failed hw_free keeps the existing START-class guard in force. */
 	card.dpcm_route_update_pending = false;
+	fe.dpcm[stream].route_recovery = false;
 	fe.dpcm[stream].hw_free_failed = true;
 	CHECK(candidate_dpcm_trigger(
 		      &substream, SNDRV_PCM_TRIGGER_START) == -EIO);
@@ -2501,12 +2626,15 @@ static void check_dpcm_real_prune_paths(void)
 	CHECK(dpcm.state == SND_SOC_DPCM_LINK_STATE_FREE);
 	CHECK(be.dpcm[stream].runtime_update == SND_SOC_DPCM_UPDATE_BE);
 
-	/* A full replay force-prunes every retained link, active or not. */
+	/* A replay touches only interrupted links, regardless of DAPM. */
 	dpcm.state = SND_SOC_DPCM_LINK_STATE_NEW;
 	dpcm.route_stop_done = false;
 	be.dpcm[stream].runtime_update = SND_SOC_DPCM_UPDATE_NO;
 	simulated_be_is_active_calls = 0;
-	CHECK(candidate_dpcm_prune_paths(&fe, stream, &list, true) == 1);
+	CHECK(candidate_dpcm_prune_paths(&fe, stream, NULL, true) == 0);
+	CHECK(dpcm.state == SND_SOC_DPCM_LINK_STATE_NEW);
+	dpcm.route_retry = true;
+	CHECK(candidate_dpcm_prune_paths(&fe, stream, NULL, true) == 1);
 	CHECK(simulated_be_is_active_calls == 0);
 	CHECK(dpcm.state == SND_SOC_DPCM_LINK_STATE_FREE);
 	CHECK(be.dpcm[stream].runtime_update == SND_SOC_DPCM_UPDATE_BE);
@@ -2572,12 +2700,21 @@ static void check_lpass_trigger_stop_lifecycle(void)
 	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_STOP, &dai) == -EIO);
 	CHECK(simulated_lpass_graph_stop_calls == 1);
 	CHECK(data.is_port_started[dai.id]);
+	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_START, &dai) == -EIO);
+	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_RESUME, &dai) == -EIO);
+	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_PAUSE_RELEASE, &dai) == -EIO);
+	CHECK(simulated_lpass_graph_start_calls == 0);
+	CHECK(simulated_lpass_graph_stop_calls == 1);
 
 	/* Only a successful graph STOP retires the started bit. */
 	simulated_lpass_graph_stop_result = 0;
 	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_STOP, &dai) == 0);
 	CHECK(simulated_lpass_graph_stop_calls == 2);
 	CHECK(!data.is_port_started[dai.id]);
+	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_START, &dai) == 0);
+	CHECK(simulated_lpass_graph_start_calls == 1);
+	CHECK(candidate_lpass_trigger(NULL, SNDRV_PCM_TRIGGER_START, &dai) == 0);
+	CHECK(simulated_lpass_graph_start_calls == 1);
 }
 
 static void check_failed_pcm_prepare(void)
@@ -2727,14 +2864,12 @@ static void check_dpcm_close_replays_pending_routes(void)
 	CHECK(!path->hw_free_failed);
 	CHECK(!path->route_connected);
 	CHECK(!retained_path->route_connected);
-	CHECK(simulated_path_get_calls == 2);
-	CHECK(simulated_runtime_update_calls == 6);
+	CHECK(simulated_path_get_calls == 4);
+	CHECK(simulated_runtime_update_calls == 4);
 	CHECK(simulated_runtime_update_order[0] == 0);
 	CHECK(simulated_runtime_update_order[1] == 0);
-	CHECK(simulated_runtime_update_order[2] == 0);
-	CHECK(simulated_runtime_update_order[3] == 0);
-	CHECK(simulated_runtime_update_order[4] == 1);
-	CHECK(simulated_runtime_update_order[5] == 1);
+	CHECK(simulated_runtime_update_order[2] == 1);
+	CHECK(simulated_runtime_update_order[3] == 1);
 	CHECK(simulated_be_trigger_calls == 1);
 	CHECK(simulated_be_free_calls == 2);
 	CHECK(simulated_be_shutdown_calls == 2);
@@ -2742,8 +2877,7 @@ static void check_dpcm_close_replays_pending_routes(void)
 	CHECK(simulated_disconnect_calls == 1);
 
 	/*
-	 * Once shutdown succeeds, a deferred -EBUSY belongs to the close caller.
-	 * Another FE still recovering keeps the route pending for its next retry.
+	 * Another FE still recovering keeps the route pending without failing close.
 	 */
 	path->hw_free_failed = false;
 	retained_path->hw_free_failed = true;
@@ -2754,7 +2888,7 @@ static void check_dpcm_close_replays_pending_routes(void)
 	simulated_runtime_update_calls = 0;
 	simulated_path_get_calls = 0;
 
-	CHECK(dpcm_fe_dai_close(&substream) == -EBUSY);
+	CHECK(dpcm_fe_dai_close(&substream) == 0);
 	CHECK(simulated_dpcm_cleanup_calls == 1);
 	CHECK(card.dpcm_route_update_pending);
 	CHECK(simulated_component_clean_calls == 0);
@@ -2775,6 +2909,7 @@ int main(void)
 	check_dpcm_path_connect_changes();
 	check_dpcm_path_rollback();
 	check_dpcm_shared_stop_replay_marker();
+	check_dpcm_partial_start_and_stop_retry();
 	check_dpcm_ordinary_stop_keeps_marker_clear();
 	check_dpcm_pending_trigger_guard();
 	check_dpcm_shared_be_across_fe_stop();
@@ -2841,16 +2976,18 @@ struct snd_soc_component {
 
 struct fake_dpcm_runtime {
 	bool hw_free_failed;
+	bool route_recovery;
+	bool be_stop_failed;
 	int state;
 	int runtime_update;
 	bool route_connected;
 	bool route_wanted;
+	bool inactive;
 	bool link_free;
 	int pending_state;
 	int be_start;
 	int be_pause;
 	int users;
-	bool fe_pause;
 	int stop_result;
 	int start_result;
 	int pause_result;
@@ -2899,6 +3036,9 @@ struct snd_soc_dpcm {
 	struct snd_soc_pcm_runtime *be;
 	int state;
 	bool route_stop_done;
+	bool route_retry;
+	bool route_start_pending;
+	bool paused;
 	int list_be;
 	int list_fe;
 };
@@ -2913,6 +3053,7 @@ struct snd_soc_dai {
 struct q6apm_lpass_dai_data {
 	struct q6apm_graph *graph[APM_PORT_MAX];
 	bool is_port_started[APM_PORT_MAX];
+	bool stop_failed[APM_PORT_MAX];
 	bool is_prepared[APM_PORT_MAX];
 	bool is_restored[APM_PORT_MAX];
 };
@@ -3015,6 +3156,7 @@ static int simulated_path_get_result = 1;
 static int simulated_add_paths_result = 1;
 static int simulated_path_get_calls;
 static int simulated_active_stream = SNDRV_PCM_STREAM_CAPTURE;
+static bool simulated_be_busy;
 static int simulated_dpcm_cleanup_calls;
 static int simulated_trigger_calls;
 static int simulated_fe_be_trigger_calls;
@@ -3078,8 +3220,9 @@ static bool snd_soc_dai_stream_valid(void *dai, int stream)
 
 static bool snd_soc_dai_active(void *dai)
 {
-	(void)dai;
-	return true;
+	struct snd_soc_pcm_runtime *fe = dai;
+
+	return !fe->dpcm[simulated_active_stream].inactive;
 }
 
 static bool snd_soc_dai_stream_active(void *dai, int stream)
@@ -3103,6 +3246,21 @@ static const char *dpcm_state_string(int state)
 {
 	(void)state;
 	return "not-running";
+}
+
+static bool snd_soc_dpcm_can_be_prepared(struct snd_soc_pcm_runtime *fe,
+					struct snd_soc_pcm_runtime *be, int stream)
+{
+	(void)fe;
+	(void)be;
+	(void)stream;
+	return !simulated_be_busy;
+}
+
+static bool snd_soc_dpcm_can_be_free_stop(struct snd_soc_pcm_runtime *fe,
+					 struct snd_soc_pcm_runtime *be, int stream)
+{
+	return snd_soc_dpcm_can_be_prepared(fe, be, stream);
 }
 
 static int soc_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
@@ -3222,7 +3380,7 @@ static int dpcm_prune_paths(struct snd_soc_pcm_runtime *fe, int stream,
 	simulated_runtime_update_order[simulated_runtime_update_calls] = 0;
 	simulated_runtime_update_calls++;
 	if (replay) {
-		if (!dpcm->route_connected)
+		if (!dpcm->route_connected || !dpcm->route_recovery)
 			return 0;
 		dpcm->link_free = true;
 		return 1;
@@ -3518,6 +3676,11 @@ def build_harness(extracted: dict[str, tuple[str, int]]) -> str:
         "#define dpcm_be_dai_trigger candidate_dpcm_be_dai_trigger",
         be_dai_trigger,
         "#undef dpcm_be_dai_trigger",
+        "#define snd_soc_dpcm_runtime fake_dpcm_runtime",
+        "#define dpcm_be_retry_stop candidate_dpcm_be_retry_stop",
+        extracted["candidate_dpcm_be_retry_stop"][0],
+        "#undef dpcm_be_retry_stop",
+        "#undef snd_soc_dpcm_runtime",
         "#define dpcm_fe_dai_do_trigger candidate_dpcm_trigger",
         fe_trigger,
         "#undef dpcm_fe_dai_do_trigger",

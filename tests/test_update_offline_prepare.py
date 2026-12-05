@@ -60,8 +60,19 @@ class OfflinePrepareTest(unittest.TestCase):
 
     def _signed_package(self, *, commit: str = NEW_COMMIT, min_ver: str = "0.8.0",
                         operations: list[str] | None = None,
-                        priv_key: Path | None = None) -> tuple[bytes, bytes, dict]:
+                        priv_key: Path | None = None,
+                        extra_models: tuple[str, ...] = ()) -> tuple[bytes, bytes, dict]:
         pkg = release_fixture._upgrade_package_dict()
+        for idx, extra in enumerate(extra_models):
+            manifest = f"manifests/{extra.lower()}.json"
+            recovery = f"recovery/{extra}.json"
+            pkg["supportedModels"].append(extra)
+            pkg["files"].append(release_fixture.fixture._file_record(
+                manifest, "manifest", size=512, seed=40 + idx))
+            pkg["files"].append(release_fixture.fixture._file_record(
+                recovery, "manifest", size=128, seed=45 + idx))
+            pkg["modelManifests"][extra] = manifest
+            pkg["recoveryManifests"][extra] = recovery
         pkg["ostreeCommit"] = commit
         if operations is not None:
             pkg["operations"] = operations
@@ -93,7 +104,11 @@ class OfflinePrepareTest(unittest.TestCase):
             lock_path.parent.mkdir(parents=True, exist_ok=True)
 
             if document is None or signature_b64 is None:
-                doc, sig, _ = self._signed_package(commit=commit)
+                # The shared fixture package lists the Y700 models; a TB710FU
+                # case signs a package that also supports TB710FU.
+                doc, sig, _ = self._signed_package(
+                    commit=commit,
+                    extra_models=("TB710FU",) if model == "TB710FU" else ())
                 document = doc if document is None else document
                 signature_b64 = sig if signature_b64 is None else signature_b64
 
@@ -103,7 +118,7 @@ class OfflinePrepareTest(unittest.TestCase):
             sig_file.write_bytes(signature_b64)
 
             inactive = "b" if actual == "a" else "a"
-            board = 1 if model == "TB322FC" else 2
+            board = {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3}.get(model, 99)
             physical = {
                 "model": model,
                 "actualSlot": actual,
@@ -115,6 +130,7 @@ class OfflinePrepareTest(unittest.TestCase):
             region_bytes = b"R" * 65536
             journal = SimpleNamespace(
                 layout=SimpleNamespace(
+                    descriptor_version=3,
                     partition_uuid=RECOVERY_UUID.bytes,
                     installation_uuid=INSTALL_UUID.bytes,
                     board=board,
@@ -219,7 +235,7 @@ class OfflinePrepareTest(unittest.TestCase):
                 }))
             m_recovery = stack.enter_context(mock.patch.object(
                 offline_prepare.system_transaction, "_check_recovery",
-                side_effect=lambda phys, old: journal))
+                side_effect=lambda phys, old, **kwargs: journal))
             m_import = stack.enter_context(mock.patch.object(
                 offline_prepare.offline_payload, "import_offline_payload",
                 side_effect=_import_side_effect))
@@ -282,6 +298,18 @@ class OfflinePrepareTest(unittest.TestCase):
                 spies=spies, run=_run, assert_untouched=_assert_untouched,
             )
 
+    def test_armada_boot_only_model_rejects_a_raw_boot_source(self) -> None:
+        # TB710FU updates only through ARMADA_BOOT; a raw Android Boot source
+        # must stop before any import, capture or write.
+        for actual in ("a", "b"):
+            with self.subTest(actual=actual), self._case(model="TB710FU", actual=actual) as env:
+                env.physical.pop("bootSource", None)  # raw Android Boot
+                with self.assertRaises(system_transaction.SystemTransactionError) as ctx:
+                    env.run()
+                self.assertIn("running boot path", str(ctx.exception))
+                env.import_payload.assert_not_called()
+                env.assert_untouched()
+
     def test_prepare_success_models_and_slots(self) -> None:
         for model in ("TB322FC", "TB323FU"):
             for actual in ("a", "b"):
@@ -308,8 +336,11 @@ class OfflinePrepareTest(unittest.TestCase):
                     manifest = json.loads(manifest_raw.decode("utf-8"))
                     self.assertEqual(manifest["installationUuid"], str(INSTALL_UUID))
                     self.assertEqual(manifest["recoveryPartUuid"], str(RECOVERY_UUID))
-                    self.assertEqual(manifest["board"], 1 if model == "TB322FC" else 2)
-                    self.assertEqual(len(manifest["files"]), 18 if model == "TB322FC" else 19)
+                    self.assertEqual(
+                        manifest["board"],
+                        {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3}[model])
+                    # Only the GBL board (TB323FU) also captures efisp.
+                    self.assertEqual(len(manifest["files"]), 19 if model == "TB323FU" else 18)
                     for entry in manifest["files"]:
                         fpath = env.work / entry["path"]
                         self.assertTrue(fpath.is_relative_to(env.work))
@@ -343,10 +374,10 @@ class OfflinePrepareTest(unittest.TestCase):
                         self.assertNotEqual(plan["originalBootSha256"][s], plan["newBootSha256"][s])
                     env.assert_untouched()
 
-    def test_tb710fu_physical_model_is_rejected_before_package_use(self) -> None:
-        # TB710FU installs but has no dual-slot backend, so preparation refuses
-        # it even when the package descriptor is otherwise well formed.
-        with self._case(model="TB710FU") as env:
+    def test_unsupported_physical_model_is_rejected_before_package_use(self) -> None:
+        # A board outside the dual-slot capability table is refused even when
+        # the package descriptor is otherwise well formed.
+        with self._case(model="TB999XX") as env:
             with self.assertRaises(system_transaction.SystemTransactionError) as ctx:
                 env.run()
             self.assertEqual(str(ctx.exception), "unsupported physical model")
@@ -506,7 +537,7 @@ class OfflinePrepareTest(unittest.TestCase):
         with self.subTest(case="journal_drift"), self._case() as env:
             calls = 0
 
-            def _journal_drift(phys, old):
+            def _journal_drift(phys, old, **kwargs):
                 nonlocal calls
                 calls += 1
                 if calls == 1:
@@ -536,6 +567,93 @@ class OfflinePrepareTest(unittest.TestCase):
                 env.run()
             self.assertEqual(str(ctx.exception), "physical slots changed before preparation completed")
             self.assertEqual(p_calls, 3)
+            env.assert_untouched()
+
+    def test_legacy_recovery_descriptor_is_migrated_before_prepare(self) -> None:
+        with self._case(model="TB322FC") as env:
+            state = {"migrated": False, "calls": []}
+
+            def _snapshot(version: int) -> SimpleNamespace:
+                return SimpleNamespace(
+                    layout=SimpleNamespace(
+                        descriptor_version=version,
+                        partition_uuid=RECOVERY_UUID.bytes,
+                        installation_uuid=INSTALL_UUID.bytes,
+                        board=1,
+                    ),
+                    header=b"H" * 65536,
+                    region=b"R" * 65536,
+                    record=None,
+                    selected=None,
+                )
+
+            legacy = _snapshot(1)
+            current = _snapshot(3)
+            evidence = {
+                "fromVersion": 1,
+                "toVersion": 3,
+                "descriptorSha256": "a" * 64,
+                "regionSha256Before": "b" * 64,
+                "regionSha256After": "c" * 64,
+                "recordSlotOffsets": [28672, 32768],
+            }
+
+            def _check_recovery(physical, old, *, allow_legacy=False):
+                state["calls"].append((allow_legacy, state["migrated"]))
+                if not allow_legacy and not state["migrated"]:
+                    raise updates.trial_store.TrialStoreError(
+                        "unsupported recovery descriptor version: 1")
+                return current if state["migrated"] else legacy
+
+            def _migrate(initial):
+                self.assertFalse(state["migrated"])
+                state["migrated"] = True
+                return evidence
+
+            env.recovery.side_effect = _check_recovery
+            with mock.patch.object(
+                    offline_prepare, "_migrate_recovery_descriptor",
+                    side_effect=_migrate) as migrate:
+                status = env.run()
+
+            migrate.assert_called_once()
+            self.assertEqual(state["calls"][0], (True, False))
+            self.assertTrue(
+                any(not allow_legacy and migrated
+                    for allow_legacy, migrated in state["calls"]))
+            self.assertEqual(status["recoveryDescriptorMigration"], evidence)
+            manifest = json.loads(
+                (env.work / "recovery-manifest.json").read_text("utf-8"))
+            self.assertEqual(manifest["recoveryDescriptorMigration"], evidence)
+            self.assertEqual(manifest["installationUuid"], str(INSTALL_UUID))
+
+    def test_legacy_descriptor_migration_failure_stops_before_import(self) -> None:
+        with self._case(model="TB322FC") as env:
+            legacy = SimpleNamespace(
+                layout=SimpleNamespace(
+                    descriptor_version=1,
+                    partition_uuid=RECOVERY_UUID.bytes,
+                    installation_uuid=INSTALL_UUID.bytes,
+                    board=1,
+                ),
+                header=b"H" * 65536,
+                region=b"R" * 65536,
+                record=None,
+                selected=None,
+            )
+            env.recovery.side_effect = (
+                lambda physical, old, **kwargs: legacy)
+            with mock.patch.object(
+                    offline_prepare, "_migrate_recovery_descriptor",
+                    side_effect=updates.trial_store.TrialStoreError(
+                        "legacy reserved tail is not zero")):
+                with self.assertRaisesRegex(
+                        system_transaction.SystemTransactionError,
+                        "legacy reserved tail is not zero"):
+                    env.run()
+            env.import_payload.assert_not_called()
+            env.capture.assert_not_called()
+            env.deploy.assert_not_called()
             env.assert_untouched()
 
     def test_path_and_export_containment_guards(self) -> None:
@@ -574,6 +692,60 @@ class OfflinePrepareTest(unittest.TestCase):
                 env.run()
             self.assertIn("outside the transaction", str(ctx.exception))
             env.assert_untouched()
+
+    def test_manifest_save_failure_removes_new_generation(self) -> None:
+        with self._case() as env, ExitStack() as stack:
+            env.physical["bootSource"] = "armada_boot"
+            generation = env.temp / "generation"
+            generation.mkdir()
+            neighbor = env.temp / "keep.bin"
+            neighbor.write_bytes(b"keep")
+            pkg = json.loads(env.document)
+            pkg["armadaBootCapsules"] = {env.physical["model"]: {}}
+
+            original = env.import_payload.side_effect
+
+            def import_augmented(**kwargs):
+                result = original(**kwargs)
+                result["package"] = pkg
+                return result
+
+            env.import_payload.side_effect = import_augmented
+            stack.enter_context(mock.patch.object(
+                offline_prepare.boot_disk_switch, "ensure_ready"))
+            stack.enter_context(mock.patch.object(
+                offline_prepare, "_read_recovery_for_disk", return_value=env.journal))
+            stack.enter_context(mock.patch.object(
+                offline_prepare.package_contract, "load_package", return_value=pkg))
+            stack.enter_context(mock.patch.object(
+                offline_prepare.package_contract, "require_operation"))
+            stack.enter_context(mock.patch.object(
+                offline_prepare.boot_sources, "capture_boot_sources",
+                side_effect=lambda initial, output_dir, **kwargs: env.capture(
+                    output_dir=output_dir, boot_tool_path=None)["sources"]))
+
+            def stage(*args, on_stage=None, **kwargs):
+                if on_stage is not None:
+                    on_stage("gen-test", generation)
+                return {}
+
+            stack.enter_context(mock.patch.object(
+                offline_prepare.boot_disk_switch, "prepare", side_effect=stage))
+            real_save = system_transaction._save_json
+
+            def save(directory, name, payload):
+                if name == "recovery-manifest.json":
+                    raise OSError("manifest disk full")
+                return real_save(directory, name, payload)
+
+            stack.enter_context(mock.patch.object(
+                system_transaction, "_save_json", side_effect=save))
+            with self.assertRaisesRegex(
+                system_transaction.SystemTransactionError, "manifest disk full"
+            ):
+                env.run()
+            self.assertFalse(generation.exists())
+            self.assertEqual(neighbor.read_bytes(), b"keep")
 
     def test_failed_status_persistence_error_recorded(self) -> None:
         with self._case() as env:
