@@ -56,6 +56,8 @@ The current installer provides installation to internal storage; installation of
 
 To use a TF card as a game library, see [Companion tools](#companion-tools).
 
+In Gaming Mode, update or repair **Decky Loader** from Freedom's system update page. Decky's own settings may still report upstream versions, but only Freedom can install Loader updates so they stay on the selected system channel. This does not restrict updates to individual Decky plugins.
+
 ## Device support
 
 Current work covers Lenovo Legion Y700 Gen 4, Y700 Gen 5, and Xiaoxin Pad Pro GT. They share the Linux **7.2.6** kernel, with separate device trees, boot payloads and hardware configuration for each model. Check the matching guide for installation requirements, available features, and known issues.
