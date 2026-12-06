@@ -784,8 +784,20 @@ class Installation:
         # A fresh installation starts on stable even if the signed source is a preview.
         channel = target / "var/lib/armada/update-channel"
         channel.parent.mkdir(parents=True, exist_ok=True)
-        channel.write_text("stable\n", encoding="ascii")
-        channel.chmod(0o644)
+        # Replace copied initial state rather than retaining legacy ownership.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="ascii", dir=channel.parent,
+            prefix=".update-channel.", delete=False,
+        ) as stream:
+            pending = Path(stream.name)
+            try:
+                os.fchmod(stream.fileno(), 0o644)
+                stream.write("stable\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(pending, channel)
+            finally:
+                pending.unlink(missing_ok=True)
         return configure_deployment(target, source, uuids, kargs, boot_method=boot_method)
 
     def recovery(self):

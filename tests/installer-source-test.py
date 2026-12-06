@@ -36,7 +36,7 @@ def run(*args):
     return subprocess.check_output([str(arg) for arg in args], text=True, stderr=subprocess.STDOUT).strip()
 
 
-def oci(dest, marker, arch='arm64'):
+def oci(dest, marker, arch='arm64', *, legacy_channel=False):
     (dest / 'blobs/sha256').mkdir(parents=True)
 
     def blob(data, media):
@@ -59,6 +59,8 @@ def oci(dest, marker, arch='arm64'):
         {'usr/share/audit/content': marker.encode(),
          'usr/etc/audit.conf': b'factory=true\n'},
     ]:
+        if legacy_channel and 'var/lib/audit/seeded' in files:
+            files['var/lib/armada/update-channel'] = b'testing\n'
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode='w') as tar:
             dirs = sorted({str(parent) for f in files for parent in Path(f).parents
@@ -71,6 +73,8 @@ def oci(dest, marker, arch='arm64'):
             for f, data in files.items():
                 info = tarfile.TarInfo(f)
                 info.mode = 0o644
+                if f == 'var/lib/armada/update-channel':
+                    info.uid = info.gid = 1000
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
         layers.append(blob(stream.getvalue(), 'application/vnd.oci.image.layer.v1.tar'))
@@ -702,11 +706,26 @@ class SourceTests(unittest.TestCase):
             self.assertNotEqual(command[0], str(module["BOOTIMG"]))
 
     def test_fresh_deploy_tree_defaults_to_stable_for_each_source_channel(self):
-        digest = seed_manifest_digest(self.work / "v1")
+        current_digest = seed_manifest_digest(self.work / "v1")
+        legacy = self.work / "legacy-channel-seed"
+        legacy_ref = oci(legacy, "legacy preview image", legacy_channel=True)
+        run(*EXT, "pull", self.path, legacy_ref)
+        legacy_digest = seed_manifest_digest(legacy)
+        legacy_image_ref = next(r for r in self.refs()
+                                if r.startswith("ostree/container/image/") and r != self.image_ref)
+        legacy_commit = run("ostree", "rev-parse", f"--repo={self.path}", legacy_image_ref)
+        seed_checkout = self.work / "legacy-channel-checkout"
+        run("ostree", "checkout", f"--repo={self.path}", "--subpath=/var",
+            legacy_commit, seed_checkout)
+        seed_file = seed_checkout / "lib/armada/update-channel"
+        self.assertEqual(seed_file.read_text(), "testing\n")
+        self.assertEqual((seed_file.stat().st_uid, seed_file.stat().st_gid), (1000, 1000))
         for channel in ("stable", "beta", "testing"):
             with self.subTest(source_channel=channel):
                 origin = f"ostree-image-signed:docker://{FREEDOM}:{channel}"
-                source = SourceImage.from_seed(self.repo, self.commit, origin, digest)
+                commit, digest = ((legacy_commit, legacy_digest) if channel == "testing"
+                                  else (self.commit, current_digest))
+                source = SourceImage.from_seed(self.repo, commit, origin, digest)
                 target = self.work / f"channel-target-{channel}"
                 target.mkdir()
                 run("ostree", "admin", "init-fs", "--modern", target)
