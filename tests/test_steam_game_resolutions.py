@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -180,6 +181,30 @@ class SteamGameResolutionsTest(unittest.TestCase):
         self.assertEqual(messages.count("websocket timed out"), 2)
         self.assertIn("keeping Valve options", messages)
         self.assertEqual(ws.close.call_count, len(states))
+
+    def test_y700_game_resolutions_per_model(self):
+        modes = ["2560x1600", "2280x1425", "1920x1200", "1920x1080",
+                 "1600x1000", "1600x900", "1520x952", "1280x800",
+                 "1280x720", "1024x640", "960x540", "800x500"]
+        helper = ROOT / "system_files/usr/libexec/armada/device-env"
+        expected = {
+            "lenovo-tb322fc": "Lenovo Legion Y700 Gen4",
+            "lenovo-tb323fu": "Lenovo Legion Tab Y700 5th Gen",
+            "ayn-odin-2": "AYN Odin 2",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            devdir = Path(tmp) / "devices"
+            devdir.mkdir()
+            for model in expected:
+                (devdir / f"{model}.conf").write_text(
+                    f"ARMADA_DEVICE_ID={model}\n")
+            (devdir / "defaults.conf").write_text("ARMADA_DEVICE_ID=generic\n")
+            for model, actual in expected.items():
+                env = {"PATH": "/usr/bin:/bin",
+                       "ARMADA_DEVICE_DIR": str(devdir),
+                       "ARMADA_MODEL": actual}
+                out = subprocess.run(["bash", "-c", 'set -eu; assignments=$(bash "$1"); eval "$assignments"; printf %s "$ARMADA_Y700_GAME_RESOLUTIONS"', "_", str(helper)], env=env, check=True, capture_output=True, text=True)
+                self.assertEqual(out.stdout, "" if model == "ayn-odin-2" else " ".join(modes))
 
     def test_resolutions_keep_configured_order_and_deduplicate(self):
         self.assertEqual(

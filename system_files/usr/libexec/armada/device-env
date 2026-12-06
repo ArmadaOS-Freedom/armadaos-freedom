@@ -67,6 +67,16 @@ if [[ -n "$profile" && -r "$device_dir/$profile.conf" ]]; then
     source "$device_dir/$profile.conf"
 fi
 
+# Offer these landscape sizes in Steam's per-game properties on the internal panel.
+case "${ARMADA_DEVICE_ID:-}" in
+    lenovo-tb322fc|lenovo-tb323fu)
+        ARMADA_Y700_GAME_RESOLUTIONS="2560x1600 2280x1425 1920x1200 1920x1080 1600x1000 1600x900 1520x952 1280x800 1280x720 1024x640 960x540 800x500"
+        ;;
+    *)
+        ARMADA_Y700_GAME_RESOLUTIONS=""
+        ;;
+esac
+
 mem_sleep=${ARMADA_MEM_SLEEP_PATH:-/sys/power/mem_sleep}
 mem_sleep_modes=
 if [[ -r "$mem_sleep" ]]; then
@@ -148,7 +158,7 @@ vars=(
     ARMADA_PANEL_ORIENTATION
     ARMADA_GAMESCOPE_USE_ROTATION_SHADER
     ARMADA_GAMESCOPE_FAKE_OUTPUT_MM
-    ARMADA_TB322FC_GAME_RESOLUTIONS
+    ARMADA_Y700_GAME_RESOLUTIONS
     ARMADA_HDR_NITS
     ARMADA_GAMEPAD_QUIRK
     ARMADA_BUILTIN_GAMEPAD

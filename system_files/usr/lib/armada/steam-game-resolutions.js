@@ -13,14 +13,18 @@ function installTb322fcResolutions(resolutions) {
             || !options.some(option => option.data === "Native" && option.label?.endsWith("(3040x1904)"))) {
             return options;
         }
+        const contains = (items, data) => items.some(option =>
+            option.data === data || option.options?.some(entry => entry.data === data));
+        const groups = options.filter(option => Array.isArray(option.options));
         const items = options.filter(option => option.data === "Default" || option.data === "Native");
         items.push(...resolutions.map(mode => ({data: mode, label: mode})));
-        if (selected && !items.some(option => option.data === selected)) {
-            const previous = options.flatMap(option => option.options ?? [option]).find(option => option.data === selected);
+        if (selected && !contains([...items, ...groups], selected)) {
+            const previous = options.find(option => option.data === selected);
             if (previous) {
                 items.push(previous);
             }
         }
+        items.push(...groups);
         return items;
     }
 
