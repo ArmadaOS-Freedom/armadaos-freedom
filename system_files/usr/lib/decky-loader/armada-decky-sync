@@ -9,12 +9,6 @@ plugin_seed=/usr/lib/decky-loader/armada-plugin-seed.py
 update_lock=/run/lock/armada-update.lock
 update_state=/var/lib/armada/updates/decky
 
-exec 9>"${update_lock}"
-if ! flock -w 30 9; then
-    printf 'armada-decky-sync: update lock busy (%s)\n' "${update_lock}" >&2
-    exit 75
-fi
-
 decky_channel=""
 read_track() {
     local selected
@@ -25,15 +19,6 @@ read_track() {
         *) return 1 ;;
     esac
 }
-
-# Give the first boot another chance to read the channel before Decky starts.
-if ! read_track && [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
-    sleep 1
-    read_track || true
-fi
-if [[ -z "${decky_channel}" ]]; then
-    printf 'armada-decky-sync: system channel unavailable, deferring loader setup\n' >&2
-fi
 
 loader_update_pending() {
     [[ -e "${update_state}/pending.json" || -L "${update_state}/pending.json" ]]
@@ -170,6 +155,31 @@ with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=
         temporary.unlink(missing_ok=True)
 PY
 }
+
+# The updater can start the service while holding the shared update lock and
+# with a pending journal. The service pre-start must not take that lock or
+# seed binaries/plugins. Align the setting before Decky reads it into memory.
+if [[ "${1:-}" == --loader-start ]]; then
+    if [[ -d "${homebrew}/settings" ]] && read_track; then
+        sync_loader_settings
+    fi
+    exit 0
+fi
+
+exec 9>"${update_lock}"
+if ! flock -w 30 9; then
+    printf 'armada-decky-sync: update lock busy (%s)\n' "${update_lock}" >&2
+    exit 75
+fi
+
+# Give the first boot another chance to read the channel before Decky starts.
+if ! read_track && [[ ! -x "${homebrew}/services/PluginLoader" ]]; then
+    sleep 1
+    read_track || true
+fi
+if [[ -z "${decky_channel}" ]]; then
+    printf 'armada-decky-sync: system channel unavailable, deferring loader setup\n' >&2
+fi
 
 install -d -m 0755 "${homebrew}/services"
 install -d -m 0755 "${homebrew}/plugins"

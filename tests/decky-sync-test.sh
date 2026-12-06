@@ -188,6 +188,29 @@ ARMADA_TEST_CHANNEL=invalid PATH="$WORK/bin:$PATH" "$WORK/sync"
 after=$(stat -c '%i %y' "$settings")
 [[ "$before" == "$after" ]] || fail "already aligned Decky settings were rewritten"
 
+# The actual service pre-start path must update the native channel even during
+# an install's pending journal and while the parent owns the update lock.
+dropin="$ROOT/system_files/usr/lib/systemd/system/plugin_loader.service.d/50-armada-decky-channel.conf"
+grep -Fqx 'ExecStartPre=-/usr/lib/decky-loader/armada-decky-sync --loader-start' "$dropin" ||
+    fail "Decky service does not run channel sync before launch"
+printf '%s\n' "$preview_settings" > "$settings"
+mkdir -p "$WORK/update-state"
+printf 'sentinel\n' > "$WORK/update-state/pending.json"
+(
+    flock -x 9
+    ARMADA_TEST_CHANNEL=stable PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+) 9>"$WORK/armada-update.lock"
+assert_branch 0
+assert_content "$version_file" v3.2.8
+assert_content "$binary" 'bundled v3.2.8'
+assert_content "$WORK/update-state/pending.json" sentinel
+ARMADA_TEST_CHANNEL=unavailable PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+assert_branch 0
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+assert_branch 1
+assert_content "$binary" 'bundled v3.2.8'
+rm -f "$WORK/update-state/pending.json"
+
 # An incomplete image preview pair preserves the installed loader. A fresh install
 # can boot with the stable pair and adopt preview when a complete pair appears.
 rm -f "$WORK/bundled/preview/.loader.version"
