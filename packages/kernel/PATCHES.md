@@ -1104,6 +1104,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   upstream: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   notes: Verbatim upstream backport. Releases the step-wise governor's vote when a trip point is cleared, so the governor no longer holds a stale cooling state. Fixes a vote leak only; cooling maps and thermal policy are unchanged.
+- `patches/0207a-thermal-disable-passive-trip-votes.patch`
+  source: armada
+  upstream: local
+  notes: Lets step-wise withdraw a disabled passive trip's cooling votes immediately. Adds an explicit sysfs command so callers can detect old kernels without leaving stale votes.
 - `patches/0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/c3d5afb
   upstream: https://lore.kernel.org/all/20261117052112.32527-2-xiaqinghuan@mail.ustc.edu.cn/
