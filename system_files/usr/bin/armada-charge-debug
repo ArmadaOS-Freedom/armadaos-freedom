@@ -191,7 +191,7 @@ usb_input_report() {
             split(fields[4], current, " ")
             # The firmware reports total IBUS first, then three branch currents.
             cp_ibus_ma = current[1] + 0
-            pump_ma = current[2] + current[3]
+            branch_ibus_ma = current[2] + current[3] + current[4]
             cp_vbus_mv = fields[6] + 0
         }
         match($0, /mm8013_loop_thread: \[LENOVO_BATT_FG\].* VBUS:\[C1:[0-9]+,C2:[0-9]+\], IBUS:-?[0-9]+,/) {
@@ -202,7 +202,7 @@ usb_input_report() {
             fg_ibus_ma = fields[3] + 0
         }
         END {
-            if (cp_ibus_ma > 0 && pump_ma > 0 && cp_vbus_mv > 0) {
+            if (cp_ibus_ma > 0 && branch_ibus_ma > 0 && cp_vbus_mv > 0) {
                 emit("lenovo-charge-pump", cp_vbus_mv, cp_ibus_ma)
             } else if ((status == "Not charging" || status == "Full") &&
                        fg_vbus_mv > 0 && fg_ibus_ma >= 0) {
