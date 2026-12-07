@@ -8,7 +8,16 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
-mkdir -p "$WORK/bin" "$WORK/bundled" "$WORK/homebrew/services" "$WORK/plugins"
+mkdir -p "$WORK/bin" "$WORK/bundled/preview" "$WORK/homebrew/services" "$WORK/plugins" "$WORK/channel/updates"
+cat > "$WORK/channel/updates/decky_channel.py" <<'PY'
+import os
+import sys
+
+channel = os.environ.get("ARMADA_TEST_CHANNEL", "stable")
+if channel == "unavailable":
+    sys.exit(1)
+print(channel)
+PY
 cat > "$WORK/bin/chcon" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -19,8 +28,8 @@ sed \
     -e "s|flock -w 30|flock -w 1|" \
     -e "s|user_name=armada|user_name=$(id -un)|" \
     -e "s|homebrew=\"/var/home/\${user_name}/homebrew\"|homebrew=\"$WORK/homebrew\"|" \
-    -e "s|loader_src=/usr/share/decky-loader/PluginLoader|loader_src=$WORK/bundled/PluginLoader|" \
-    -e "s|loader_version_src=/usr/share/decky-loader/.loader.version|loader_version_src=$WORK/bundled/.loader.version|" \
+    -e "s|loader_root=/usr/share/decky-loader|loader_root=$WORK/bundled|" \
+    -e "s|PYTHONPATH=/usr/lib/armada|PYTHONPATH=$WORK/channel|" \
     -e "s|src=/usr/share/decky-plugins|src=$WORK/plugins|" \
     -e "s|plugin_seed=/usr/lib/decky-loader/armada-plugin-seed.py|plugin_seed=$ROOT/system_files/usr/lib/decky-loader/armada-plugin-seed.py|" \
     -e "s|update_lock=/run/lock/armada-update.lock|update_lock=$WORK/armada-update.lock|" \
@@ -29,15 +38,17 @@ sed \
 chmod +x "$WORK/sync"
 
 run_case() {
-    local name=$1 installed=$2 bundled=$3 expected=$4
+    local name=$1 channel=$2 installed=$3 bundled=$4 expected=$5
+    local bundle_dir="$WORK/bundled"
+    if [[ "$channel" == preview ]]; then
+        bundle_dir="$bundle_dir/preview"
+    fi
     printf '%s\n' "$installed" > "$WORK/homebrew/services/.loader.version"
     printf 'installed %s\n' "$installed" > "$WORK/homebrew/services/PluginLoader"
     chmod +x "$WORK/homebrew/services/PluginLoader"
-    printf '%s\n' "$bundled" > "$WORK/bundled/.loader.version"
-    printf 'bundled %s\n' "$bundled" > "$WORK/bundled/PluginLoader"
-    chmod +x "$WORK/bundled/PluginLoader"
+    write_bundle "$bundle_dir" "$bundled"
 
-    PATH="$WORK/bin:$PATH" "$WORK/sync"
+    ARMADA_TEST_CHANNEL="$channel" PATH="$WORK/bin:$PATH" "$WORK/sync"
     actual=$(<"$WORK/homebrew/services/.loader.version")
     [[ "$actual" == "$expected" ]] ||
         fail "$name: expected $expected, got $actual"
@@ -51,12 +62,22 @@ run_case() {
     fi
 }
 
-run_case final-replaces-prerelease v3.2.8-pre1 v3.2.8 v3.2.8
-run_case older-prerelease-does-not-replace-final v3.2.8 v3.2.8-pre1 v3.2.8
-run_case newer-prerelease-replaces-final v3.2.8 v3.2.9-pre1 v3.2.9-pre1
-run_case older-release-does-not-replace-newer v3.2.9 v3.2.8 v3.2.9
-run_case newer-prerelease-replaces-older v3.2.8-pre1 v3.2.8-pre2 v3.2.8-pre2
-run_case equal-version-preserves-loader v3.2.8 v3.2.8 v3.2.8
+write_bundle() {
+    local dir=$1 version=$2
+    printf '%s\n' "$version" > "$dir/.loader.version"
+    printf 'bundled %s\n' "$version" > "$dir/PluginLoader"
+    chmod +x "$dir/PluginLoader"
+}
+
+run_case stable-replaces-newer-preview stable v3.9.0-pre1 v3.2.8 v3.2.8
+run_case preview-preserves-newer-stable preview v3.9.0 v3.2.8-pre1 v3.9.0
+run_case newer-preview-replaces-stable preview v3.9.0 v3.10.0-pre1 v3.10.0-pre1
+run_case preview-repairs-invalid-marker preview invalid v3.2.8-pre1 v3.2.8-pre1
+run_case older-release-preserves-newer stable v3.2.9 v3.2.8 v3.2.9
+run_case newer-release-replaces-older stable v3.2.8 v3.2.9 v3.2.9
+run_case older-preview-preserves-newer preview v3.2.8-pre2 v3.2.8-pre1 v3.2.8-pre2
+run_case newer-preview-replaces-older preview v3.2.8-pre1 v3.2.8-pre2 v3.2.8-pre2
+run_case equal-version-preserves-loader stable v3.2.8 v3.2.8 v3.2.8
 
 write_plugin() {
     local dir=$1 name=$2 version=$3 marker
@@ -92,9 +113,135 @@ assert_content() {
     [[ "$actual" == "$2" ]] || fail "unexpected content in $1: $actual"
 }
 
+settings="$WORK/homebrew/settings/loader.json"
+version_file="$WORK/homebrew/services/.loader.version"
+binary="$WORK/homebrew/services/PluginLoader"
+
+assert_branch() {
+    python3 - "$settings" "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    data = json.load(stream)
+branch = data["branch"]
+assert type(branch) is int and branch == int(sys.argv[2]), data
+PY
+}
+
+reset_plugins
+rm -f "$binary" "$version_file"
+write_bundle "$WORK/bundled" v3.2.8
+write_bundle "$WORK/bundled/preview" v3.3.1-pre1
+
+# A new preview install uses the packaged preview pair and seeds native branch 1.
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$version_file" v3.3.1-pre1
+assert_content "$binary" 'bundled v3.3.1-pre1'
+assert_branch 1
+
+# An older bundled preview must not replace its promoted stable release.
+printf 'v3.3.1\n' > "$version_file"
+printf 'native promoted v3.3.1\n' > "$binary"
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$version_file" v3.3.1
+assert_content "$binary" 'native promoted v3.3.1'
+assert_branch 1
+preview_settings='{"branch":1,"language":"zh-CN","plugins":{"demo":true}}'
+printf '%s\n' "$preview_settings" > "$settings"
+write_plugin "$WORK/plugins/channel-test" channel-test 0.1.0
+for unknown in unavailable invalid; do
+    ARMADA_TEST_CHANNEL="$unknown" PATH="$WORK/bin:$PATH" "$WORK/sync"
+    assert_content "$version_file" v3.3.1
+    assert_content "$binary" 'native promoted v3.3.1'
+    assert_content "$settings" "$preview_settings"
+done
+assert_exists "$WORK/homebrew/plugins/channel-test/plugin.json"
+
+# Cold boot waits for an authoritative channel before seeding the loader.
+rm -f "$binary" "$version_file" "$settings"
+if ARMADA_TEST_CHANNEL=unavailable PATH="$WORK/bin:$PATH" "$WORK/sync"; then
+    fail "fresh setup did not request retry when the channel was unavailable"
+else
+    [[ $? == 75 ]] || fail "fresh setup returned an unexpected failure"
+fi
+[[ ! -e "$binary" && ! -e "$version_file" && ! -e "$settings" ]] ||
+    fail "fresh setup chose an unverified track"
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$binary" 'bundled v3.3.1-pre1'
+assert_branch 1
+
+printf '%s\n' "$preview_settings" > "$settings"
+ARMADA_TEST_CHANNEL=stable PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$version_file" v3.2.8
+assert_content "$binary" 'bundled v3.2.8'
+assert_branch 0
+python3 - "$settings" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    assert json.load(stream) == {"branch": 0, "language": "zh-CN", "plugins": {"demo": True}}
+PY
+before=$(stat -c '%i %y' "$settings")
+ARMADA_TEST_CHANNEL=invalid PATH="$WORK/bin:$PATH" "$WORK/sync"
+after=$(stat -c '%i %y' "$settings")
+[[ "$before" == "$after" ]] || fail "already aligned Decky settings were rewritten"
+
+# The actual service pre-start path must update the native channel even during
+# an install's pending journal and while the parent owns the update lock.
+dropin="$ROOT/system_files/usr/lib/systemd/system/plugin_loader.service.d/50-armada-decky-channel.conf"
+grep -Fqx 'ExecStartPre=-/usr/lib/decky-loader/armada-decky-sync --loader-start' "$dropin" ||
+    fail "Decky service does not run channel sync before launch"
+printf '%s\n' "$preview_settings" > "$settings"
+mkdir -p "$WORK/update-state"
+printf 'sentinel\n' > "$WORK/update-state/pending.json"
+(
+    flock -x 9
+    ARMADA_TEST_CHANNEL=stable PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+) 9>"$WORK/armada-update.lock"
+assert_branch 0
+assert_content "$version_file" v3.2.8
+assert_content "$binary" 'bundled v3.2.8'
+assert_content "$WORK/update-state/pending.json" sentinel
+ARMADA_TEST_CHANNEL=unavailable PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+assert_branch 0
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync" --loader-start
+assert_branch 1
+assert_content "$binary" 'bundled v3.2.8'
+rm -f "$WORK/update-state/pending.json"
+
+# An incomplete image preview pair preserves the installed loader. A fresh install
+# can boot with the stable pair and adopt preview when a complete pair appears.
+rm -f "$WORK/bundled/preview/.loader.version"
+printf 'v3.3.1\n' > "$version_file"
+printf 'native v3.3.1\n' > "$binary"
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$binary" 'native v3.3.1'
+assert_branch 1
+rm -f "$binary" "$version_file"
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$version_file" v3.2.8
+assert_content "$binary" 'bundled v3.2.8'
+write_bundle "$WORK/bundled/preview" v3.3.1-pre1
+ARMADA_TEST_CHANNEL=preview PATH="$WORK/bin:$PATH" "$WORK/sync"
+assert_content "$binary" 'bundled v3.3.1-pre1'
+
+printf 'invalid JSON\n' > "$settings"
+PATH="$WORK/bin:$PATH" "$WORK/sync" 2>"$WORK/settings.err"
+assert_content "$settings" 'invalid JSON'
+grep -q 'cannot update Decky branch' "$WORK/settings.err" || fail "malformed Decky settings were not reported"
+rm -f "$settings"
+printf '{"branch":1,"outside":true}\n' > "$WORK/settings-target"
+ln -s "$WORK/settings-target" "$settings"
+PATH="$WORK/bin:$PATH" "$WORK/sync" 2>"$WORK/settings.err"
+[[ -L "$settings" ]] || fail "symlinked Decky settings were replaced"
+assert_content "$WORK/settings-target" '{"branch":1,"outside":true}'
+
 reset_plugins
 write_plugin "$WORK/plugins/demo" demo 0.1.0
 sync_plugins
+assert_branch 0
 for file in package.json plugin.json main.py dist/index.js; do
     assert_exists "$WORK/homebrew/plugins/demo/${file}"
 done
@@ -236,13 +383,15 @@ reset_plugins
 mkdir -p "$WORK/update-state"
 printf '{"managed":true}\n' >"$WORK/update-state/managed.json"
 write_elf "$WORK/homebrew/services/PluginLoader" 183 managed-v3.2.8
-printf 'v3.2.8\n' >"$WORK/homebrew/services/.loader.version"
+printf 'v3.2.8-pre1\n' >"$WORK/homebrew/services/.loader.version"
 cp "$WORK/homebrew/services/PluginLoader" "$WORK/preserved-managed"
 write_elf "$WORK/bundled/PluginLoader" 183 bundled-v3.5.0
 printf 'v3.5.0\n' >"$WORK/bundled/.loader.version"
 write_plugin "$WORK/plugins/managed-demo" managed-demo 0.1.0
+printf '{"branch":1,"keep":true}\n' > "$settings"
 PATH="$WORK/bin:$PATH" "$WORK/sync"
-assert_content "$WORK/homebrew/services/.loader.version" 'v3.2.8'
+assert_content "$WORK/homebrew/services/.loader.version" 'v3.2.8-pre1'
+assert_branch 0
 cmp -s "$WORK/homebrew/services/PluginLoader" "$WORK/preserved-managed" ||
     fail "managed loader was overwritten by newer bundled loader"
 assert_exists "$WORK/homebrew/plugins/managed-demo/main.py"
@@ -255,9 +404,11 @@ PATH="$WORK/bin:$PATH" "$WORK/sync"
 rm -f "$WORK/update-state/managed.json"
 
 ln -s "$WORK/update-state/nonexistent-pending" "$WORK/update-state/pending.json"
+printf '{"branch":1,"keep":true}\n' > "$settings"
 PATH="$WORK/bin:$PATH" "$WORK/sync"
 [[ ! -e "$WORK/homebrew/services/PluginLoader" ]] ||
     fail "pending transaction symlink did not prevent loader seeding"
+assert_content "$settings" '{"branch":1,"keep":true}'
 rm -f "$WORK/update-state/pending.json"
 
 reset_plugins

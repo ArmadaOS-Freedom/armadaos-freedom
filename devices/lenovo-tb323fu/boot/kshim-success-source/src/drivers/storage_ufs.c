@@ -400,8 +400,18 @@ static int block_transfer(struct kshim_ufs_lun *l,uint64_t lba,uint32_t count,
        (uint64_t)count*l->block.block_size>SIZE_MAX)return KSHIM_STORAGE_RANGE;
     uint8_t *p=data;
     for(uint32_t i=0;i<count;++i){
-        uint8_t cdb[16]={0};cdb[0]=write?0x8a:0x88;cdb[1]=write?8:0;
-        be64(cdb+2,lba+i);be32(cdb+10,1);
+        /* READ(10)/WRITE(10) are the mandatory UFS block commands; some
+         * devices reject READ(16) with ILLEGAL REQUEST / INVALID FIELD IN
+         * CDB. The 16-byte form is used only for a block beyond 32 bits.
+         * WRITE keeps FUA (byte 1 bit 3) in either form. */
+        uint64_t block=lba+i;uint8_t cdb[16]={0};
+        if(block<=UINT32_MAX){
+            cdb[0]=write?0x2a:0x28;cdb[1]=write?8:0;
+            be32(cdb+2,(uint32_t)block);cdb[7]=0;cdb[8]=1;
+        } else {
+            cdb[0]=write?0x8a:0x88;cdb[1]=write?8:0;
+            be64(cdb+2,block);be32(cdb+10,1);
+        }
         int rc=scsi(l->host,l->number,cdb,p,l->block.block_size,write?1:2);
         if(rc)return rc;
         p+=l->block.block_size;

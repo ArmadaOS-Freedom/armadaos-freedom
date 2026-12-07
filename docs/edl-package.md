@@ -225,6 +225,13 @@ uploading the split package, `parts.json`, `SHA256SUMS`, and the package
 README under `ArmadaOS-Freedom-<version>-preview` (or, for older completed
 builds, the legacy `edl-package-<run id>`).
 
+A fresh install selects the stable update channel regardless of the source
+package's channel. The deployment retains the signed source reference for the
+installed image. Offline upgrades and system updates preserve the device's
+selected channel. Before distributing a fresh-install package, publish and
+verify the signed stable channel; a missing stable index does not fall back
+to testing.
+
 ## Publish an update channel
 
 The image ships `/etc/armada/updates/channels.json`, which points every channel

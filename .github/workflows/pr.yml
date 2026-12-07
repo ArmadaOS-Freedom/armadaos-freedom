@@ -106,6 +106,7 @@ jobs:
       - name: Check Decky bundle and updates tests
         run: |
           bash tests/decky-bundle-test.sh
+          bash tests/decky-sync-test.sh
           python3 -m unittest discover -s tests -p 'test_decky_*.py'
           python3 -m unittest discover -s tests -p 'test_update_*.py'
           TMPDIR="$RUNNER_TEMP" python3 tests/armada-reboot-edl-test.py
@@ -443,21 +444,10 @@ jobs:
           echo "base_image=${base_image}" >> "${GITHUB_OUTPUT}"
           echo "config=${config}" >> "${GITHUB_OUTPUT}"
 
-      - name: Fetch Decky release list
+      - name: Fetch Decky release pins
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="$(tr -d '\r\n' < build_files/decky-preview-version)"
-          if [[ ! "${tag}" =~ ^v[A-Za-z0-9._+-]+$ ]]; then
-            echo "Invalid pinned Decky tag: ${tag}" >&2
-            exit 1
-          fi
-          gh api \
-            -H "Accept: application/vnd.github+json" \
-            --jq '[.]' \
-            "repos/SteamDeckHomebrew/decky-loader/releases/tags/${tag}" \
-            >"$RUNNER_TEMP/decky-releases.json"
+        run: bash .github/scripts/fetch-decky-release-pins.sh > "$RUNNER_TEMP/decky-releases.json"
 
       - name: Prepare BootTool sources
         shell: bash

@@ -375,7 +375,7 @@ static void doorbell(struct fixture *f, const unsigned char *q)
         f->reg[REG_DOORBELL / 4] = 0;
         return;
     }
-    if (cdb[0] == 0x88) {
+    if (cdb[0] == 0x28) {
         note(f, 'B');
         ++f->read_count;
         assert(q[1] == 0x40 && rq_bytes(q) == 512);
@@ -1043,7 +1043,7 @@ static void test_diagnostics_on_read_failure(void)
         f.read_sense = specs[i];
         /* The public block layer normalizes transport errors to IO. */
         assert(kshim_block_read(&l.block, 0, 1, buf) == KSHIM_STORAGE_IO);
-        assert(h.last_scsi_opcode == 0x88 && h.last_scsi_lun == 0);
+        assert(h.last_scsi_opcode == 0x28 && h.last_scsi_lun == 0);
         assert(h.last_scsi_status == 2 && h.last_sense_key == 2);
         assert(h.last_sense_asc == 0x04 && h.last_sense_ascq == 0x02);
         assert(h.last_sense_valid == 3);
