@@ -1328,6 +1328,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Adds the stock TB322FC vendor charger's read-only `IBUS_TOTAL` request to the Elden USB current path. Verified on the long-edge port at low load and under charge-pump fast charging. Remains opt-in pending short-edge, bypass and resume testing.
+- `patches/0257-power-supply-battmgr-elden-usb-input-power.patch`
+  source: armada
+  upstream: local
+  notes: Selects the physical USB-C input with the UCSI sink state and reports USB VBUS and input power using the selected voltage plus IBUS_TOTAL. On Elden the firmware's WLS voltage slot is the second USB-C input. Uses the same opt-in as 0256.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
