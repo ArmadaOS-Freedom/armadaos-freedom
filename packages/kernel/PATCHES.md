@@ -1324,6 +1324,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   upstream: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   notes: Original Linux submission by Vladyslav Tymoshchuk, currently still under review rather than merged. Keeps the SM8750 USB controller and PHY GDSCs in retention across s2idle; upstream testing covered a OnePlus Pad 3 with USB storage in host mode and device-mode NCM. Hunk context is adapted to Linux 7.2.6 with no behavior change. Reviewed-by: Abel Vesa. The author disclosed Claude assistance for the analysis and initial patch draft.
+- `patches/0256-power-supply-battmgr-elden-ibus-total.patch`
+  source: armada
+  upstream: local
+  notes: Adds the stock TB322FC vendor charger's read-only `IBUS_TOTAL` request to the Elden USB current path. Verified on the long-edge port at low load and under charge-pump fast charging. Remains opt-in pending short-edge, bypass and resume testing.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
