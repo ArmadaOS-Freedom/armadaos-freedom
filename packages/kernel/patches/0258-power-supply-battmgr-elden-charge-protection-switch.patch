@@ -1,0 +1,96 @@
+Subject: [PATCH] power: supply: expose the Lenovo Elden charge protection switch
+
+The Lenovo stock charger driver uses BATT_CHG_CTRL_EN as a separate
+battery property to enable and disable charge protection. Writing the
+generic thresholds alone can leave the battery charging past the
+reported limit on TB322FC. Expose charge_control_en on Elden so userspace
+can toggle the original firmware policy without programming its thresholds.
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -265,6 +265,7 @@
+ 	unsigned int capacity_warning;
+ 	unsigned int cycle_count;
+ 	unsigned int charge_count;
++	bool charge_ctrl_enabled;
+ 	unsigned int charge_ctrl_start;
+ 	unsigned int charge_ctrl_end;
+ 	unsigned int charge_current_limit;
+@@ -698,6 +699,57 @@
+ 
+ 	return 0;
+ }
++
++/*
++ * Elden's stock driver controls the protection switch with the battery
++ * enable property. Leave the firmware's configured thresholds alone.
++ */
++static ssize_t charge_control_en_show(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct power_supply *psy = dev_to_psy(dev);
++	struct qcom_battmgr *battmgr = power_supply_get_drvdata(psy);
++	int ret;
++
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
++	guard(mutex)(&battmgr->lock);
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET,
++					    BATT_CHG_CTRL_EN, 0);
++	if (ret)
++		return ret;
++
++	return sysfs_emit(buf, "%u\n", battmgr->info.charge_ctrl_enabled);
++}
++
++static ssize_t charge_control_en_store(struct device *dev,
++				       struct device_attribute *attr,
++				       const char *buf, size_t count)
++{
++	struct power_supply *psy = dev_to_psy(dev);
++	struct qcom_battmgr *battmgr = power_supply_get_drvdata(psy);
++	bool enabled;
++	int ret;
++
++	ret = kstrtobool(buf, &enabled);
++	if (ret)
++		return ret;
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
++	guard(mutex)(&battmgr->lock);
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_SET,
++					    BATT_CHG_CTRL_EN, enabled);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(charge_control_en);
++
++static struct attribute *qcom_battmgr_elden_battery_attrs[] = {
++	&dev_attr_charge_control_en.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(qcom_battmgr_elden_battery);
+ 
+ static int qcom_battmgr_set_charge_control(struct qcom_battmgr *battmgr,
+ 					   u32 target_soc, u32 delta_soc)
+@@ -1757,6 +1809,9 @@
+ 		case BATT_POWER_NOW:
+ 			battmgr->status.power_now = le32_to_cpu(resp->intval.value);
+ 			break;
++		case BATT_CHG_CTRL_EN:
++			battmgr->info.charge_ctrl_enabled = !!le32_to_cpu(resp->intval.value);
++			break;
+ 		case BATT_CHG_CTRL_START_THR:
+ 			battmgr->info.charge_ctrl_start = le32_to_cpu(resp->intval.value);
+ 			break;
+@@ -1984,6 +2039,8 @@
+ 
+ 	psy_cfg.drv_data = battmgr;
+ 	psy_cfg.fwnode = dev_fwnode(&adev->dev);
++	if (of_machine_is_compatible("lenovo,elden"))
++		psy_cfg.attr_grp = qcom_battmgr_elden_battery_groups;
+ 
+ 	psy_cfg_supply.drv_data = battmgr;
+ 	psy_cfg_supply.fwnode = dev_fwnode(&adev->dev);

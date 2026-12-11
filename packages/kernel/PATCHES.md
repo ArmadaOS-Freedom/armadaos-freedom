@@ -1328,6 +1328,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   upstream: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   notes: Original Linux submission by Vladyslav Tymoshchuk, currently still under review rather than merged. Keeps the SM8750 USB controller and PHY GDSCs in retention across s2idle; upstream testing covered a OnePlus Pad 3 with USB storage in host mode and device-mode NCM. Hunk context is adapted to Linux 7.2.6 with no behavior change. Reviewed-by: Abel Vesa. The author disclosed Claude assistance for the analysis and initial patch draft.
+- `patches/0258-power-supply-battmgr-elden-charge-protection-switch.patch`
+  source: armada
+  upstream: local
+  notes: Exposes the stock TB322FC `charge_control_en` battery property on Elden. Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
