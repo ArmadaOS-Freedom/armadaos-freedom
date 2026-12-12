@@ -1012,7 +1012,7 @@ import armada_store
 from armada_apps import updates
 updates.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 for tag, expected in (("v1.2.0", False), ("1.1.0", False), ("nightly", False), ("v1.3", True)):
-    updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+    updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
     updates.resolve_release = lambda releases, asset, checksum=None, tag=tag: (tag, "https://example.org/p.zip", "", None)
     assert ("bundled-plugin" in updates.available()) == expected, tag
 # A feed with no release yet is an answer: the cache warms and later checks
@@ -1026,17 +1026,28 @@ for error, warm in ((urllib.error.HTTPError("u", 404, "Not Found", {}, None), Tr
     def missing(*a, error=error, **k):
         calls.append(1)
         raise error
-    updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+    updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
     updates.resolve_release = missing
     assert "bundled-plugin" not in updates.available(), error
     updates.available()
-    assert len(calls) == (1 if warm else 2), (error, len(calls))
+    assert len(calls) == 1, error
+    assert updates.state() == ("done" if warm else "incomplete"), error
+    updates.available(force=True)
+    assert len(calls) == 2, error
+    with updates._lock:
+        updates.available(force=True)
+    assert len(calls) == 2, error
+    updates._check["tried"] -= updates.RETRY + 1
+    updates.available()
+    assert len(calls) == (2 if warm else 3), (error, len(calls))
 
-# Flatpak versions come from the same list and remote-ls calls, tab separated
+# Flatpak versions and commits come from the same list and remote-ls calls, tab separated
 # and possibly empty.
-assert catalog.parse_flatpak_columns("org.a.App\t1.2.3\norg.b.App\t\n\n") == {"org.a.App": "1.2.3", "org.b.App": ""}
+assert catalog.parse_flatpak_columns("org.a.App\t1.2.3\norg.b.App\t\n\n") == {
+    "org.a.App": ("1.2.3", ""), "org.b.App": ("", "")}
+flatpak_commit = "old"
 def flatpak_run(argv, *a, **k):
-    out = "org.a.App\t2.0.0\n" if "remote-ls" in argv else "org.a.App\t1.2.3\norg.b.App\t\n"
+    out = "org.a.App\t2.0.0\tnew\n" if "remote-ls" in argv else "org.a.App\t1.2.3\t%s\norg.b.App\t\tb\n" % flatpak_commit
     return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
 updates.subprocess.run = flatpak_run
 catalog.invalidate_flatpak_cache()
@@ -1047,9 +1058,81 @@ app_b = entry("app-b", install={"type": "flatpak", "ref": "org.b.App"})
 assert catalog.installed_info(app_a, {}, refs) == {"installed": True, "version": "1.2.3"}
 assert catalog.installed_info(app_b, {}, refs) == {"installed": True}
 publish([app_a, app_b])
-updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
 assert updates.available() == {"app-a": {"latest": "2.0.0"}}, updates.available()
+assert jobs.status_payload()["updates"] == {"app-a": {"latest": "2.0.0"}}
+real_known, real_find, real_thread = updates.known, catalog.find_app, jobs.threading.Thread
+batch = {"p": {"type": "proton"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
+         "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
+updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
+catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
+real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs: [1] if app["id"] == "rival" else []
+class Idle:
+    def __init__(self, **kwargs): pass
+    def start(self): pass
+    def is_alive(self): return True
+jobs.threading.Thread = Idle
+jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
+records.add_pending_reload("Some Plugin")
+assert jobs.start_updates(["a", "plug", "b", "blocked", "rival", "p", "a"]) == ["a", "plug", "p"]
+assert jobs._queue == ["a", "plug", "p"] and all(job.batch for job in jobs._jobs.values())
+assert jobs.start_updates(["a"]) == []
+assert jobs.status_payload()["reload"] == []
+jobs._queue.pop(0)
+jobs._jobs["a"].phase = "downloading"
+jobs._jobs["plug"].action = "uninstall"
+assert jobs.cancel_updates(["a", "plug", "p", "gone"]) == ["a", "p"]
+assert jobs._jobs["a"].cancel.is_set() and jobs._jobs["a"].phase == "downloading"
+assert jobs._jobs["p"].phase == "cancelled" and jobs._queue == ["plug"]
+jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
+assert jobs.status_payload()["reload"] == ["Some Plugin"]
+records.clear_pending_reload("Some Plugin")
+catalog.present_conflicts = real_conflicts
+updates.known, catalog.find_app, jobs.threading.Thread = real_known, real_find, real_thread
+# An update applied since the check is no longer offered.
+flatpak_commit = "new"
 catalog.invalidate_flatpak_cache()
+assert updates.known() == {}, updates.known()
+saved_install = installers.install_flatpak, installers.override_flatpak
+installers.install_flatpak = installers.override_flatpak = lambda *a: None
+job = jobs.Job("app-a", "install", app_a)
+job.batch = True
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert "app-a" not in records.pending_shortcuts()
+job.batch = False
+jobs._execute(job)
+assert "app-a" in records.pending_shortcuts()
+records.clear_pending_shortcut("app-a")
+installers.install_flatpak, installers.override_flatpak = saved_install
+catalog.invalidate_flatpak_cache()
+
+image_a, image_b = (entry(name, install={"type": "appimage", "releases": "https://example.org/" + name,
+                                         "asset": "^x$", "filename": name + ".AppImage"}) for name in ("image-a", "image-b"))
+saved_install = installers.install_appimage, installers.write_desktop_entry
+installers.install_appimage = lambda install, *a: (install["filename"], "v1", "")
+installers.write_desktop_entry = lambda *a: None
+for app in (image_a, image_b):
+    (home / "Applications" / app["install"]["filename"]).write_text("")
+    job = jobs.Job(app["id"], "install", app)
+    job.batch = app is image_a
+    jobs._execute(job)
+    assert job.phase == "done", job.error
+    assert (app["id"] in records.pending_shortcuts()) != job.batch, app["id"]
+installers.install_appimage, installers.write_desktop_entry = saved_install
+# A feed the catalog gains while a check runs is looked up by that check.
+publish([image_a])
+def grows(*a, **k):
+    publish([image_a, image_b])
+    return ("v2", "https://example.org/x", "", None)
+updates.resolve_release = grows
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+assert set(updates.available()) == {"image-a", "image-b"}, updates.available()
+for app in (image_a, image_b):
+    (home / "Applications" / app["install"]["filename"]).unlink()
+    records.clear_pending_shortcut(app["id"])
+    records.clear_appimage(app["id"])
+    records.clear_entry(app["id"])
 
 # A fixed tag like "nightly" gets the upload date of its asset alongside.
 nightly = entry("nightly-app", install={"type": "appimage", "releases": "https://example.org/n",
@@ -1060,7 +1143,7 @@ nightly_state = {"appimages": {"nightly-app": {"filename": "Nightly.AppImage", "
 assert catalog.installed_info(nightly, nightly_state, set()) == {
     "installed": True, "version": "nightly", "date": "2026-11-20T04:00:00Z"}
 publish([nightly])
-updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
 updates.resolve_release = lambda releases, asset, checksum=None: ("nightly", "https://example.org/n.AppImage", "2026-11-26T04:00:00Z", None)
 real_load_state = records.load_state
 records.load_state = lambda: nightly_state
@@ -1158,7 +1241,7 @@ looked_up = []
 def resolve(releases, asset, checksum=None):
     looked_up.append(releases)
     return ("v2", "https://example.org/a", "2026-02-01T00:00:00Z", None)
-updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
 updates.resolve_release = resolve
 feed = entry("feed", install={"type": "appimage", "releases": "https://example.org/one",
                              "asset": "^F$", "filename": "F.AppImage"})
@@ -1229,6 +1312,124 @@ rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
+PY
+
+# Device targeting: device-env tags, "devices" matching and the checker.
+python3 - "$ROOT" "$WORK" <<'PY'
+import json, os, pathlib, shlex, subprocess, sys
+root, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / "target"
+store = root / "decky/armada-store"
+devices = work / "devices"
+devices.mkdir(parents=True)
+for path in (root / "system_files/usr/lib/armada/devices").glob("*.conf"):
+    (devices / path.name).symlink_to(path)
+control = root / "decky/freedom-control/system_files/usr/lib/armada/devices/lenovo-tb323fu.conf"
+(devices / control.name).symlink_to(control)
+device_env = root / "system_files/usr/libexec/armada/device-env"
+state = work / "state"
+state.mkdir(parents=True)
+
+# Image data each feature is read from, standing in for the installed files.
+ssc_dir, dsp_conf, rgb_profiles = work / "ssc", work / "armada.yaml", work / "profiles.json"
+(ssc_dir / "ayn-odin-3").mkdir(parents=True)
+(ssc_dir / "ayn-thor").mkdir()
+dsp_conf.write_text("machines:\n  AYN Odin 3:\n    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp\n")
+rgb_profiles.write_text(json.dumps({"version": 1, "profiles": [{"models": ["AYN Thor", "Lenovo Legion Y700 Gen4", "Lenovo Legion Tab Y700 5th Gen"]}]}))
+
+def tags(model="none"):
+    env = {"PATH": os.environ["PATH"], "ARMADA_DEVICE_DIR": str(devices), "ARMADA_MODEL": model,
+           "ARMADA_SSC_DIR": str(ssc_dir), "ARMADA_DSP_CONF": str(dsp_conf),
+           "ARMADA_LIGHTING_PROFILES": str(rgb_profiles), "ARMADA_SLEEP_CONFIG": "/dev/null",
+           "ARMADA_MEM_SLEEP_PATH": "/dev/null"}
+    out = subprocess.run(["bash", str(device_env)], env=env, capture_output=True, text=True, check=True).stdout
+    value = next(v for k, _, v in (l.partition("=") for l in out.splitlines()) if k == "ARMADA_DEVICE_TAGS")
+    return [t for t in (shlex.split(value) or [""])[0].split(",") if t]
+
+assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu"]
+assert tags("Lenovo Legion Y700 Gen4") == ["lenovo", "lenovo-tb322fc", "SM8750", "rgb"]
+assert tags("Lenovo Legion Tab Y700 5th Gen") == ["lenovo", "lenovo-tb323fu", "SM8850", "rgb"]
+assert tags("Lenovo Xiaoxin Pad Pro GT (TB710FU)") == ["lenovo", "lenovo-tb710fu", "SM8650"]
+assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
+# A model only partly matching a listed one is not that board.
+assert tags("AYN Odin") == []
+# An unknown device has no tags at all, never a literal "unknown".
+assert tags() == []
+
+os.environ.update({"DECKY_PLUGIN_DIR": str(store), "ARMADA_STORE_STATE_DIR": str(state),
+                   "ARMADA_STORE_CATALOG_BASE": str(store)})
+sys.path.insert(0, str(store / "py_modules"))
+import armada_store
+from armada_apps import catalog, target
+
+# Shape: anything malformed hides the entry.
+for bad in ([], "gyro", [[]], [["a", ["b"]]], [1], ["a b"], ["!"], {"devices": ["gyro"]}):
+    assert target.shape_problem(bad), bad
+assert target.shape_problem([["SM8550", "!ayn-thor"], "gyro"]) is None
+
+# Matching: outer list AND, inner list OR, "!" negates.
+odin3 = frozenset(tags("AYN Odin 3"))
+assert target.mismatch(["gyro"], odin3) is None
+assert target.mismatch([["SM8550", "SM8650"]], odin3) == "needs SM8550 or SM8650"
+assert target.mismatch([["SM8550", "ayn-odin-3"], "hdr"], odin3) is None
+assert target.mismatch(["!ayn-odin-3"], odin3) == "needs !ayn-odin-3"
+assert target.mismatch([["!rgb", "SM8550"]], odin3) is None
+assert target.mismatch(["gyro"], frozenset()) and target.mismatch(["!gyro"], frozenset()) is None
+
+# The engine runs device-env once and hides what doesn't match.
+fake = work / "device-env"
+calls = work / "calls"
+fake.write_text("#!/bin/sh\necho x >> {}\nprintf 'ARMADA_DEVICE_TAGS=ayn\\\\,ayn-odin-3\\\\,SM8750\\\\,gyro\\n'\n".format(calls))
+fake.chmod(0o755)
+os.environ["ARMADA_STORE_DEVICE_ENV"] = str(fake)
+def entry(app_id, rules=None):
+    app = {"id": app_id, "name": app_id, "category": "applications", "icon": "",
+           "install": {"type": "flatpak", "ref": "org.example.A"}}
+    if rules is not None:
+        app["devices"] = rules
+    return app
+current = {"revision": "t", "categories": [{"id": "applications", "name": "Applications"}], "apps": [
+    entry("gyro-app", ["gyro"]), entry("tablet-app", ["lenovo-tb710fu"]),
+    entry("broken", "gyro"), entry("plain")]}
+shown = lambda: [a["id"] for a in catalog.catalog_apps(current)]
+assert shown() == ["gyro-app", "plain"], shown()
+assert shown() == ["gyro-app", "plain"]
+assert calls.read_text().count("x") == 1, "device-env ran more than once"
+assert json.loads((state / target.FALLBACK_FILE).read_text()) == ["SM8750", "ayn", "ayn-odin-3", "gyro"]
+
+# A failing device-env falls back to the saved device rather than hiding
+# (and so retiring) installed apps; with nothing saved, those entries hide.
+target._device.clear()
+fake.write_text("#!/bin/sh\necho x >> {}\nexit 1\n".format(calls))
+assert shown() == ["gyro-app", "plain"], shown()
+target._device.clear()
+(state / target.FALLBACK_FILE).unlink()
+current["apps"].append(entry("not-tablet", ["!lenovo-tb710fu"]))
+assert shown() == ["plain"], shown()
+assert shown() == ["plain"]
+assert calls.read_text().count("x") == 3, "a failed device-env read was retried"
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("check_store_catalog", root / "tools/check-store-catalog.py")
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+profiles, vocabulary_problems, vocabulary = checker.profiles()
+assert not vocabulary_problems, vocabulary_problems
+assert profiles["lenovo-tb322fc"] >= {"lenovo", "SM8750", "rgb"}
+assert profiles["lenovo-tb323fu"] >= {"lenovo", "SM8850", "rgb"}
+assert profiles["lenovo-tb710fu"] >= {"lenovo", "SM8650"}
+def check(app):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": "Applications"}], "apps": [app]}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path, profiles, vocabulary)
+assert check(entry("ok", [["SM8750", "SM8850"], "lenovo", "rgb"])) == []
+assert check(entry("plain")) == []
+assert check(entry("case", ["sm8750"])) == ["app case: unknown tag sm8750, did you mean SM8750"]
+assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"]
+assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
+assert check(entry("none", ["lenovo-tb710fu", "SM8850"])) == ["app none: devices matches no device profile"]
+assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
 
 printf 'Armada Store test passed\n'
