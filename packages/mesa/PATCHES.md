@@ -86,3 +86,9 @@ above apply (`BASE_PATCHES`, default all), or takes both from another variant
 - `variants/winnative/patches/0006-tu-autotune-lower-gmem-bandwidth-multiplier.patch`
   source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/patches/apply_balance_variant.py
   notes: modified; converted the tuning script to a patch
+
+## Game profiles
+
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: https://github.com/armada-os/armada/blob/859c552cf84de9fd8fa49dace8acdf2fc5799dcd/packages/mesa/patches/0028-tu-expose-softfloat64.patch
+  affects: stable Turnip, DIRT5.exe
