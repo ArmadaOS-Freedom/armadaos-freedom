@@ -351,6 +351,30 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lkml.iu.edu/2610.2/01240.html
   upstream: https://lkml.iu.edu/2610.2/01240.html
   notes: Backport Joonhoe Kim's UFS clock-scaling/device-command deadlock fix to 7.2.6, with context refreshed. Acquire the clock-scaling lock (and write-booster mutex where needed) before quiescing the shared tagset; unquiesce before releasing the locks, including error cleanup.
+- `patches/0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch`
+  source: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
+  upstream: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
+- `patches/0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch`
+  source: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
+  upstream: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
+- `patches/0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch`
+  source: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
+  upstream: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
+- `patches/0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch`
+  source: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
+  upstream: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
+- `patches/0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch`
+  source: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
+  upstream: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
+- `patches/0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch`
+  source: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
+  upstream: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
+- `patches/0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch`
+  source: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
+  upstream: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
+- `patches/0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch`
+  source: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
+  upstream: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
 - `patches/0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch`
   source: armada
   upstream: local

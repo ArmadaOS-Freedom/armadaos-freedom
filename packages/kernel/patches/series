@@ -124,6 +124,14 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch
 0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch
 0537-scsi-ufs-core-fix-clock-scaling-command-deadlock.patch
+0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch
+0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch
+0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch
+0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch
+0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch
+0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch
+0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch
+0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch
 0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch
 0513-PCI-qcom-honour-an-opp-suspend-opp-as-the-non-s2ram-memory-floor.patch
 0522-PCI-host-common-let-only-endpoints-veto-d3cold.patch
