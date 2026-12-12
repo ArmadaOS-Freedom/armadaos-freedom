@@ -14,7 +14,7 @@ export DECKY_PLUGIN_DIR="$EMU"
 python3 -m compileall -q "$EMU/main.py" "$EMU/py_modules/armada_emulation"
 
 # The catalog ships inside the plugin; every entry must pass the engine's check.
-# The Store hides exactly the apps Emulation took over.
+# Only the original Store entries participate in the migration.
 MOVED=$(PYTHONPATH="$SHARED:$ROOT/decky/armada-store/py_modules" python3 -c \
     'import json, armada_store; print(json.dumps(sorted(armada_store.MOVED_TO_EMULATION)))')
 python3 - "$EMU" "$MOVED" <<'PY'
@@ -29,7 +29,9 @@ doc = json.loads((emu / "catalog.json").read_text())
 catalog.parse_document((emu / "catalog.json").read_bytes())
 apps = doc["apps"]
 ids = {a["id"] for a in apps}
-assert ids == set(moved), (ids ^ set(moved))
+expected = set(moved) | {"azahar-rf"}
+assert ids == expected, ids ^ expected
+assert "azahar-rf" not in moved
 shown = {c["id"] for c in doc["categories"]}
 for category in doc["categories"]:
     assert catalog.category_problem(category) is None, category
@@ -217,7 +219,7 @@ except RuntimeError:
     pass
 (bundled / "armada-emulation").mkdir()
 payload = asyncio.run(plugin.get_catalog())
-assert "notice" not in payload and len(payload["apps"]) == 19, payload.get("notice")
+assert "notice" not in payload and [app["id"] for app in payload["apps"]] == ids, payload.get("notice")
 print("emulation: setup, overrides, takeover and rollback guard OK")
 PY
 

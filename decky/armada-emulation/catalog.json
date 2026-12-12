@@ -177,6 +177,25 @@
       ]
     },
     {
+      "id": "azahar-rf",
+      "name": "Azahar RF",
+      "summary": "Nintendo 3DS",
+      "category": "emulators",
+      "icon": "https://dl.flathub.org/media/org/azahar_emu/Azahar/dc321b338585729e498afdf244f0f09b/icons/128x128/org.azahar_emu.Azahar.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/FeralAI/azahar-rf-drm-lease-appimage/releases?per_page=1",
+        "asset": "^Azahar-RF-[0-9a-f]{6,}(?:-rc)?-anylinux-aarch64\\.AppImage$",
+        "filename": "Azahar-RF.AppImage"
+      },
+      "conflicts": [
+        {
+          "type": "flatpak",
+          "ref": "org.azahar_emu.Azahar"
+        }
+      ]
+    },
+    {
       "id": "xemu",
       "name": "xemu",
       "summary": "Original Xbox",
@@ -269,7 +288,7 @@
       "icon": "https://gitlab.com/uploads/-/system/project/avatar/18817634/emulationstation_1024x1024.png",
       "install": {
         "type": "appimage",
-        "releases": "https://gitlab.com/api/v4/projects/es-de%2Femulationstation-de/releases?per_page=10",
+        "releases": "https://git.es-de.org/api/v1/repos/application/es-de-frontend/releases?limit=2",
         "asset": "^ES-DE_aarch64\\.AppImage$",
         "filename": "ES-DE.AppImage"
       }
