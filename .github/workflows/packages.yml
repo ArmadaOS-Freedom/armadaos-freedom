@@ -149,7 +149,7 @@ jobs:
           REF="ghcr.io/${owner,,}/armada/pkg/${PACKAGE}:${HASH}"
 
           buildah build \
-            -f packages/Containerfile \
+            -f "$(bash packages/package-containerfile.sh "$PACKAGE")" \
             --target "out-${PACKAGE}" \
             --layers \
             --cache-from "${CACHE_REPO}" \

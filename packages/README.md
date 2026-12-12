@@ -19,6 +19,12 @@ artifacts in the layout the image build bind-mounts at `/packages/<name>`.
 Running the build as a step is what lets it cache as a layer, so an unchanged
 package is not rebuilt.
 
+For an independent package, place both stages in its own
+`Containerfile.package` and keep the build context at `packages/`. The package
+hash includes this file. Adding the stages to the shared `Containerfile` would
+invalidate every other package. A pull request that adds a new `build.sh`
+builds that package from source before its first registry publication.
+
 ## Cache resolution
 
 Every package is addressed by a `package-hash.sh` content hash. Local lookups and the

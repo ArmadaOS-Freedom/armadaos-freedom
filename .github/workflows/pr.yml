@@ -39,6 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           submodules: recursive
 
       - name: Check tablet input integration
@@ -137,6 +138,7 @@ jobs:
           # is what keeps this workflow unable to write.
           matrix='[]'
           refs=""
+          base="$(git rev-parse --verify HEAD^1)"
           for dir in packages/*/; do
             pkg="$(basename "${dir}")"
             [ -f "${dir}/build.sh" ] || continue
@@ -144,8 +146,15 @@ jobs:
             hash="$(packages/package-hash.sh "${pkg}")"
             var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
 
-            status=0
-            actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            # A new package has no published Freedom repository yet. Build it
+            # from the PR instead of treating an anonymous GHCR denial as a miss.
+            existing="$(git ls-tree --name-only "$base" -- "${dir}build.sh")"
+            if [[ -z "$existing" ]]; then
+              status=3
+            else
+              status=0
+              actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            fi
             if [ "${status}" -eq 0 ]; then
               echo "::notice::${pkg} already published for this content hash (${hash}): ${actual}"
               refs="${refs}${var}=${actual}"$'\n'
@@ -156,7 +165,7 @@ jobs:
               exit "${status}"
             fi
 
-            echo "::notice::${pkg} absent from published registries for this content hash, building it (${hash})"
+            echo "::notice::${pkg} building from source (${hash})"
             refs="${refs}${var}=localhost/armada/pkg/${pkg}:${hash}"$'\n'
             case "${pkg}" in
               mesa-android|lepton|mesa-x86) runner=ubuntu-24.04 ;;
@@ -245,7 +254,7 @@ jobs:
           set -euxo pipefail
           # --cache-from only. Nothing here may write to the registry.
           buildah build \
-            -f packages/Containerfile \
+            -f "$(bash packages/package-containerfile.sh "$PACKAGE")" \
             --target "out-${PACKAGE}" \
             --layers \
             --cache-from "${FREEDOM_CACHE}/${PACKAGE}" \
