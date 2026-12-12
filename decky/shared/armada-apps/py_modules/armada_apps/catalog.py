@@ -5,13 +5,13 @@ import subprocess
 import threading
 import time
 
-from . import icons, records
+from . import icons, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
 
 
-_flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}}
+_flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}, "commits": {}}
 _flatpak_refresh = threading.Lock()
 LAUNCH_WRAPPER = "/usr/libexec/armada/armada-game-launch"
 COMMAND_TOKEN = "%command%"
@@ -271,6 +271,10 @@ def entry_problem(app, categories=None, removal=False):
     problem = _too_new(app)
     if problem:
         return problem
+    if "devices" in app:
+        problem = target.shape_problem(app["devices"])
+        if problem:
+            return problem
     if install["type"] == "system" and not _executable(install["exec"]):
         return "not in this image: " + install["exec"]
     return None
@@ -310,6 +314,9 @@ def catalog_apps(current=None):
         problem = "hidden here" if (
             isinstance(app, dict) and isinstance(app.get("id"), str)
             and app["id"] in profile.hidden_ids) else entry_problem(app, categories)
+        if problem is None and "devices" in app:
+            reason = target.mismatch(app["devices"])
+            problem = reason and "not for this device: " + reason
         if problem is None:
             apps.append(app)
         else:
@@ -367,14 +374,15 @@ def flatpak_refs(max_age=3.0):
         return _flatpak_cache["refs"]
     try:
         result = subprocess.run(
-            ["flatpak", "list", "--system", "--app", "--columns=application,version"],
+            ["flatpak", "list", "--system", "--app", "--columns=application,version,active"],
             capture_output=True,
             text=True,
             timeout=15,
             env=clean_env(),
         )
-        versions = parse_flatpak_columns(result.stdout)
-        _flatpak_cache.update({"refs": set(versions), "versions": versions})
+        rows = parse_flatpak_columns(result.stdout)
+        _flatpak_cache.update({"refs": set(rows), "versions": {ref: row[0] for ref, row in rows.items()},
+                               "commits": {ref: row[1] for ref, row in rows.items()}})
     except (OSError, subprocess.TimeoutExpired):
         pass
     finally:
@@ -385,13 +393,17 @@ def flatpak_refs(max_age=3.0):
 
 
 def parse_flatpak_columns(output):
-    """{application: version} from tab-separated application,version rows."""
+    """{application: (version, commit)} from tab-separated rows."""
     found = {}
     for line in output.splitlines():
-        name, _, version = line.strip().partition("\t")
+        name, version, commit, *_ = [cell.strip() for cell in line.split("\t")] + ["", ""]
         if name:
-            found[name] = version.strip()
+            found[name] = (version, commit)
     return found
+
+
+def flatpak_commit(ref):
+    return _flatpak_cache["commits"].get(ref) or ""
 
 
 def invalidate_flatpak_cache():
