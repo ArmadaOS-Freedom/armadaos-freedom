@@ -51,6 +51,7 @@ class SteamUiTest(unittest.TestCase):
         pending = (units / "armada-decky-ui-pending.path").read_text().splitlines()
         worker = (units / "armada-decky-ui.service").read_text().splitlines()
         marker = "/run/armada-decky-ui.pending"
+        self.assertIn("Wants=armada-decky-ui-pending.path", request)
         self.assertIn(f"ExecStart=/usr/bin/touch {marker}", request)
         self.assertIn(f"PathExists={marker}", pending)
         self.assertIn("Unit=armada-decky-ui.service", pending)
