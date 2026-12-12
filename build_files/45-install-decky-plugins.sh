@@ -106,4 +106,5 @@ install -D -m 0644 "$decky_service_tmp" /etc/systemd/system/plugin_loader.servic
 systemctl enable armada-decky-sync.service
 systemctl enable plugin_loader.service
 systemctl enable armada-decky-ui.path
+systemctl enable armada-decky-ui-pending.path
 systemctl enable armada-decky-ui.service

@@ -4,6 +4,8 @@ Description=Watch Steam UI changes for Decky Loader compatibility
 [Path]
 PathChanged=/var/home/armada/.local/share/Steam/steamui/index.html
 PathChanged=/var/home/armada/.local/share/Steam/steamui/library.js
+PathChanged=/var/lib/armada/updates/decky/pending.json
+Unit=armada-decky-ui-request.service
 
 [Install]
 WantedBy=multi-user.target

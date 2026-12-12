@@ -34,7 +34,10 @@ def detect_ui(directory: Path = STEAMUI) -> str | None:
     library = _read(directory / "library.js", 64 << 20)
     if index is None or not library or not index.strip():
         return None
-    module = re.search(rb"""<script\b[^>]*\btype\s*=\s*["']?module\b""", index, re.I) is not None
+    module = any(
+        re.search(rb"""\stype\s*=\s*["']?module\b""", tag.group(), re.I)
+        for tag in re.finditer(rb"<script\b[^<>]*>", index, re.I)
+    )
     chunks = b"webpackChunksteamui" in library
     if module == chunks:
         return None

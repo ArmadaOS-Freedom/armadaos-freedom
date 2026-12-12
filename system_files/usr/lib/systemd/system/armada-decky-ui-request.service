@@ -1,0 +1,8 @@
+[Unit]
+Description=Queue a Decky compatibility check for Steam UI changes
+Before=armada-decky-ui.service
+ConditionPathExists=!/run/armada-decky-ui.pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch /run/armada-decky-ui.pending

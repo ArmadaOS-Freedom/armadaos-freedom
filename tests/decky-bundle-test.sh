@@ -464,6 +464,8 @@ success_case() {
     assert_exists "$stable_root/compat-vite/release.json"
     grep -qxF 'enable armada-decky-ui.path' "$SYSTEMCTL_LOG" ||
         case_fail "Steam UI watcher not enabled"
+    grep -qxF 'enable armada-decky-ui-pending.path' "$SYSTEMCTL_LOG" ||
+        case_fail "Steam UI recheck queue not enabled"
     grep -qxF 'enable armada-decky-ui.service' "$SYSTEMCTL_LOG" ||
         case_fail "managed loader not checked at boot"
     local loader="$stable_root/preview/PluginLoader"

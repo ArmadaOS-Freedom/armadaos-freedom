@@ -34,6 +34,28 @@ class SteamUiTest(unittest.TestCase):
         library.write_text("pending")
         self.assertIsNone(decky_ui.detect_ui(self.root))
 
+    def test_unterminated_script_does_not_consume_the_next_tag(self):
+        (self.root / "library.js").write_text("import main")
+        index = self.root / "index.html"
+        index.write_text('<script src="broken" <div type="module">')
+        self.assertIsNone(decky_ui.detect_ui(self.root))
+        index.write_text('<script ' * 1000 + '<SCRIPT TYPE = "module">')
+        self.assertEqual(decky_ui.detect_ui(self.root), "vite")
+
+    def test_changes_queue_a_recheck_even_during_migration_or_recovery(self):
+        units = Path(__file__).resolve().parents[1] / "system_files/usr/lib/systemd/system"
+        watch = (units / "armada-decky-ui.path").read_text().splitlines()
+        self.assertIn("PathChanged=/var/lib/armada/updates/decky/pending.json", watch)
+        self.assertIn("Unit=armada-decky-ui-request.service", watch)
+        request = (units / "armada-decky-ui-request.service").read_text().splitlines()
+        pending = (units / "armada-decky-ui-pending.path").read_text().splitlines()
+        worker = (units / "armada-decky-ui.service").read_text().splitlines()
+        marker = "/run/armada-decky-ui.pending"
+        self.assertIn(f"ExecStart=/usr/bin/touch {marker}", request)
+        self.assertIn(f"PathExists={marker}", pending)
+        self.assertIn("Unit=armada-decky-ui.service", pending)
+        self.assertIn(f"ExecStartPre=/usr/bin/rm -f {marker}", worker)
+
     def test_update_matches_ui_before_channel_and_date(self):
         releases = [
             release_document("v3.3.1", 1),
@@ -98,6 +120,12 @@ class SteamUiTest(unittest.TestCase):
                 patch.object(decky_manager, "DeckyManager", return_value=manager),
                 patch.object(decky_channel, "current_track", return_value=track),
             ):
+                journal = state / "pending.json"
+                journal.write_text("busy")
+                decky_ui.migrate()
+                self.assertEqual(service.calls, [])
+                self.assertEqual(journal.read_text(), "busy")
+                journal.unlink()
                 decky_ui.migrate()
                 self.assertEqual(manager.binary_path.read_bytes(), data)
                 self.assertEqual(manager.version_path.read_text().strip(), tag)

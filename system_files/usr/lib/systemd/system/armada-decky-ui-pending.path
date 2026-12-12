@@ -1,0 +1,9 @@
+[Unit]
+Description=Recheck Decky compatibility after changes during migration
+
+[Path]
+PathExists=/run/armada-decky-ui.pending
+Unit=armada-decky-ui.service
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,8 @@ StartLimitBurst=5
 [Service]
 Type=oneshot
 Environment=PYTHONPATH=/usr/lib/armada
+# Consume only the request we are about to process. Later writes queue another check.
+ExecStartPre=/usr/bin/rm -f /run/armada-decky-ui.pending
 ExecStart=/usr/bin/python3 -m updates.decky_ui migrate
 Restart=on-failure
 RestartSec=10s
