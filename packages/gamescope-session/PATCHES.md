@@ -48,6 +48,9 @@ this repository and `notes` name the header author and commit.
   environment configuration. With the override disabled, the existing device and
   user defaults remain in effect.
 
+- `patches/0012-skip-libdecor-plugins-when-nested.patch`
+  source: https://github.com/armada-os/armada/blob/40673a1e/packages/gamescope-session/patches/0012-skip-libdecor-plugins-when-nested.patch
+
 ## Historical source records
 
 These filenames do not exist in the current patch directory. The rows below retain

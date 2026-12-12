@@ -115,6 +115,8 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 也可以手动启动 [`Build EDL package`](../.github/workflows/build-edl-package.yml)：它接收与配方相同的四个值，按指定修订递归检出子模块，并运行同样的全机型构建，把分卷、`parts.json`、`SHA256SUMS` 和部署包 README 以 `ArmadaOS-Freedom-<version>-preview`（旧版已完成构建则为 `edl-package-<运行编号>`）上传。
 
+全新安装默认选择稳定版更新渠道，适用于所有来源渠道的安装包。已安装镜像保留签名来源，离线升级和系统更新保留设备原有的渠道选择。对外提供全新安装包前，应先发布并验证签名稳定版更新源；缺少稳定版清单时设备不会回退到预览版。
+
 ## 发布更新渠道
 
 镜像自带 `/etc/armada/updates/channels.json`，把每个渠道指向 `update-channels` 分支上的签名文档：`https://raw.githubusercontent.com/ArmadaOS-Freedom/armadaos-freedom/update-channels/<渠道>.json` 及其 `.json.sig`。三个渠道都会列出，但只有运维人员真正发布后渠道才可用：设备拉取该文档并校验签名，不会回退到其它渠道或来源。

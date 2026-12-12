@@ -170,6 +170,25 @@ def _check_recovery(initial, old, *, allow_legacy=False):
     return snapshot
 
 
+def _append_verified_target(root, initial, acquired):
+    """Stage and bind a target authenticated by either update source."""
+    package = acquired['package']
+    current_binding = initial['deployment']
+    old = _binding(current_binding)
+    target_commit = acquired['commit']
+    model = initial['model']
+    deployed = deployment_store.append_verified_deployment(
+        sysroot_path=root, current_binding=current_binding, target_commit=target_commit,
+        oci_digest=package['ociDigest'], source_revision=package['sourceRevision'],
+        version=package['version'], model=model, origin_ref=acquired['originRef'])
+    target = deployed['deployment']
+    new = _binding(target)
+    if (deployed['model'] != model or new[0] != old[0] or
+            new[1] != target_commit or new == old):
+        raise ValueError('deployment does not match authenticated package')
+    return target, new
+
+
 def _prepare_candidates(*, trust, materials, tx, target_deployment, work,
                         boot_tool_path):
     candidates = {}
@@ -219,9 +238,14 @@ def _check_dual_write_report(report, *, initial, actual, inactive, tx,
                 claim['sha256'] != new_sha[slot] or
                 evidence.get('readbackSha256') != new_sha[slot]):
             raise ValueError('mirrored boot write evidence mismatch for slot %s' % slot)
-    if not physical_slots.same_physical_identity(
-            physical_slots.inspect_physical_slots(), initial):
-        raise ValueError('physical slots changed after mirrored boot writes')
+
+
+def _activate_armada_boot(root, initial, plan, status, *, trusted_key, reclaim_failed_target):
+    boot_disk_switch.activate(
+        root, initial, plan, trusted_key=trusted_key,
+        receipt={key: status[key] for key in
+                 ('transactionId', 'planSha256', 'fromSlot', 'targetSlot')},
+        reclaim_failed_target=reclaim_failed_target)
 
 
 def _commit_prepared_journal(*, initial, expected, record):
@@ -387,12 +411,7 @@ def _run_transaction(*, mode, sysroot_path, work_dir,
                     package = downloaded['package']
                     if initial['model'] not in package.get('armadaBootCapsules', {}):
                         raise ValueError('signed channel package lacks ARMADA_BOOT materials for model')
-                    deployed = deployment_store.append_verified_deployment(
-                        sysroot_path=root, current_binding=initial['deployment'],
-                        target_commit=downloaded['commit'], oci_digest=package['ociDigest'],
-                        source_revision=package['sourceRevision'], version=package['version'],
-                        model=initial['model'], origin_ref=downloaded['originRef'])
-                    target_deployment = deployed['deployment']
+                    target_deployment, _ = _append_verified_target(root, initial, downloaded)
                     plan = boot_disk_switch.prepare(
                         root, initial, target_deployment, package, trusted_key=trusted_key)
                     status['targetVersion'] = package['version']
@@ -406,10 +425,8 @@ def _run_transaction(*, mode, sysroot_path, work_dir,
                 status['newDeployment'] = target_deployment
                 status['planSha256'] = _io.sha256_hex(_save_json(work, 'plan.json', plan))
                 try:
-                    boot_disk_switch.activate(
-                        root, initial, plan, trusted_key=trusted_key,
-                        receipt={key: status[key] for key in
-                                 ('transactionId', 'planSha256', 'fromSlot', 'targetSlot')},
+                    _activate_armada_boot(
+                        root, initial, plan, status, trusted_key=trusted_key,
                         reclaim_failed_target=(mode == 'online'))
                 except boot_disk_switch.BootDiskSwitchUncertainError:
                     selector_committed = True
@@ -433,15 +450,7 @@ def _run_transaction(*, mode, sysroot_path, work_dir,
                 status['phase'] = 'deploying'
                 _save_json(work, 'status.json', status)
                 package = downloaded['package']
-                deployed = deployment_store.append_verified_deployment(
-                    sysroot_path=sysroot_path, current_binding=initial['deployment'],
-                    target_commit=downloaded['commit'], oci_digest=package['ociDigest'],
-                    source_revision=package['sourceRevision'], version=package['version'],
-                    model=initial['model'], origin_ref=downloaded['originRef'])
-                target_deployment = deployed['deployment']
-                new = _binding(target_deployment)
-                if deployed['model'] != initial['model'] or new[0] != old[0] or new[1] != downloaded['commit']:
-                    raise ValueError('deployment does not match authenticated package')
+                target_deployment, new = _append_verified_target(root, initial, downloaded)
                 status['newDeployment'] = target_deployment
 
             status['phase'] = 'preparing_materials'
@@ -527,6 +536,9 @@ def _run_transaction(*, mode, sysroot_path, work_dir,
             _check_dual_write_report(
                 report, initial=initial, actual=actual, inactive=inactive, tx=tx,
                 target_deployment=target_deployment, old_sha=old_sha, new_sha=new_sha)
+            if not physical_slots.same_physical_identity(
+                    physical_slots.inspect_physical_slots(), initial):
+                raise ValueError('physical slots changed after mirrored boot writes')
             _save_json(work, 'write-report.json', report)
             status['phase'] = 'journal_prepared'
             _save_json(work, 'status.json', status)

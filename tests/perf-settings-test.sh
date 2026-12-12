@@ -53,6 +53,7 @@ printf '{"global":{}}\n' > "$TWEAKS_FIXTURE"
 
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import configparser
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -330,6 +331,36 @@ check("thunks missing from the base FEX config become explicit zero keys",
       launch.thunk_settings({"thunks": {"asound": True}}, {"GL": 1}) ==
       {"GL": 1, "asound": 0, "WaylandClient": 0})
 
+check("thunk settings override base FEX config defaults",
+      launch.thunk_settings({"thunks": {"Vulkan": True}}, {"Vulkan": 0, "GL": 1, "drm": 0}) ==
+      {"Vulkan": 1, "GL": 1, "drm": 0, "asound": 0, "WaylandClient": 0})
+
+launch.armada_fex_thunks.OVERLAYS = pathlib.Path(ROOT) / "system_files/usr/share/armada/fex-thunk-overlays.json"
+fex_tool = pathlib.Path(WORK) / "FEX-Emu"
+steam_db = fex_tool / "usr/share/fex-emu/ThunksDB.json"
+steam_db.parent.mkdir(parents=True)
+(fex_tool / "fex-compat-tool").touch()
+steam_db.write_text(json.dumps({"DB": {
+    "Vulkan": {"Library": "libvulkan-guest.so", "Overlay": ["@PREFIX_LIB@/libvulkan.so.1", "@HOME@/pinned"]},
+    "cuda": {"Library": "libcuda-guest.so", "Overlay": ["@PREFIX_LIB@/libcuda.so"]}}}))
+compat = pathlib.Path(WORK) / "compatdata" / "620"
+game_db = compat / "fex-emu" / "ThunksDB.json"
+def install_db(tools):
+    launch.install_steam_thunk_db({"STEAM_COMPAT_DATA_PATH": str(compat), "STEAM_COMPAT_TOOL_PATHS": tools})
+    return json.loads(game_db.read_text())["DB"] if game_db.exists() else None
+check("no thunk DB for games not on Steam's FEX", install_db(f"{WORK}/Proton") is None)
+db = install_db(f"{WORK}/Proton:{fex_tool}")
+check("game thunk DB holds only Armada's thunks plus extra library dirs",
+      list(db) == ["Vulkan"] and "@HOME@/pinned" in db["Vulkan"]["Overlay"] and
+      "/usr/lib/libvulkan.so.1" in db["Vulkan"]["Overlay"])
+text, missing = launch.armada_fex_thunks.merged_text(steam_db)
+check("full merge keeps other thunks and reports missing ones",
+      "cuda" in json.loads(text)["DB"] and missing == ["GL", "drm"])
+steam_db.write_text("{")
+with contextlib.suppress(ValueError):
+    install_db(str(fex_tool))
+check("unreadable Steam DB removes the game's copy", not game_db.exists())
+
 # --- armada-game-launch: Turnip driver selection -----------------------------
 turnip_root = pathlib.Path(WORK) / "turnip"
 good = turnip_root / "devel"
@@ -577,16 +608,41 @@ check("device-env Gen4 big", gen4.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env Gen4 prime", gen4.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env Gen4 little unrestricted", gen4.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 irq unrestricted", gen4.get("ARMADA_IRQ_CORES") == "''")
+check("device-env Gen4 middle", gen4.get("ARMADA_MIDDLE_CORES") == "0-5")
+check("device-env Odin3 has no middle group", odin3.get("ARMADA_MIDDLE_CORES") == "''")
+gen5 = {
+    "ARMADA_BIG_CORES": "0-7", "ARMADA_MIDDLE_CORES": "0-5", "ARMADA_PRIME_CORES": "6-7",
+}
+for device, topology in (("Gen4", gen4), ("Gen5", gen5)):
+    check(f"{device} big preference selects only middle cores",
+          ap.sanitize_perf({"cores": "big", "gamescopeCores": "big"}, topology) ==
+          {"cores": list(range(6)), "gamescopeCores": list(range(6))})
+    check(f"{device} all and prime retain their masks",
+          ap.sanitize_perf({"cores": "all", "gamescopeCores": "prime"}, topology) ==
+          {"cores": ALL, "gamescopeCores": [6, 7]})
+    check(f"{device} custom core order is preserved",
+          ap.resolve_cores("7,2-4", topology) == [7, 2, 3, 4])
+check("Odin3 still resolves the broad big group",
+      ap.resolve_cores("big", {"ARMADA_BIG_CORES": odin3["ARMADA_BIG_CORES"]}) == ALL)
 # The profile must not hard-assign CPU vars, so custom and explicitly empty
 # environment overrides survive.
 gen4_override = run_device_env("Lenovo Legion Y700 Gen4", {
     "ARMADA_BIG_CORES": "4-7", "ARMADA_PRIME_CORES": "7",
-    "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
+    "ARMADA_MIDDLE_CORES": "", "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
 })
 check("device-env Gen4 custom big survives",
       gen4_override.get("ARMADA_BIG_CORES") == "4-7")
 check("device-env Gen4 custom prime survives",
       gen4_override.get("ARMADA_PRIME_CORES") == "7")
+check("device-env Gen4 explicit-empty middle falls back to configured big",
+      gen4_override.get("ARMADA_MIDDLE_CORES") == "''" and
+      ap.resolve_cores("big", dict(gen4_override, ARMADA_MIDDLE_CORES="")) == [4, 5, 6, 7])
+with _mock.patch.dict(os.environ, {
+    "ARMADA_DEVICE_DIR": devices_dir, "ARMADA_MODEL": "Lenovo Legion Y700 Gen4",
+    "ARMADA_MIDDLE_CORES": "5,0-4",
+}), _mock.patch.object(ap, "DEVICE_ENV_HELPER", device_env_script):
+    check("device-env Gen4 explicit middle order survives",
+          ap.resolve_cores("big") == [5, 0, 1, 2, 3, 4])
 check("device-env Gen4 explicit-empty little survives",
       gen4_override.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 explicit-empty irq survives",
@@ -1018,8 +1074,8 @@ finally:
 sys.path.insert(0, os.path.join(ROOT, "decky/freedom-control/decky/armada-control/py_modules"))
 from armada_control import power as plugin_power
 
-plugin_power.FACTORY_POWER_CONFIG = plugin_power.Path(factory)
-plugin_power.POWER_CONFIG = plugin_power.Path(os.path.join(WORK, "etc-armada-power.conf"))
+plugin_power.FACTORY_POWER_CONFIG = pathlib.Path(factory)
+plugin_power.POWER_CONFIG = pathlib.Path(os.path.join(WORK, "etc-armada-power.conf"))
 data = plugin_power.parse_power()
 factory_data = plugin_power.parse_power(plugin_power.FACTORY_POWER_CONFIG)
 check("plugin exposes the shipped eco governor unmodified",

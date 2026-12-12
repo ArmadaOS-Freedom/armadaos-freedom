@@ -114,6 +114,7 @@
 # ============== SoC / Platform ==============
 20260424_neil_armstrong_arm64_dts_qcom_sm8_456_50_add_missing_cx_power_domain_to_gcc.patch
 v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
+0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch
 0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch
 0505-msm_gem-lock-before-put_iova_spaces.patch
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
@@ -158,6 +159,7 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0901-power-supply-qcom-battmgr-fix-charge-unit.patch
 0902-power-supply-qcom-battmgr-expose-charge-now.patch
 0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch
+0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
@@ -307,6 +309,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0205-drm-msm-defer-ring-and-vm-free-with-rcu.patch
 0206-drm-msm-adreno-release-autosuspend-on-cleanup.patch
 0207-thermal-step-wise-release-cleared-trip-vote.patch
+0207a-thermal-disable-passive-trip-votes.patch
 0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch
 0208b-Input-aw86927-widen-the-AW86938-boost-mode-mask.patch
 0208c-dt-bindings-input-awinic-aw86927-document-the-AW8693.patch
@@ -386,3 +389,9 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0253-media-fix-y700-camera-power-and-subdev-lifetime.patch
 0254-clk-qcom-retry-idle-gdsc-interconnect-votes.patch
 0255-clk-qcom-gcc-sm8750-retain-usb-power-domains.patch
+0256-power-supply-battmgr-elden-ibus-total.patch
+0257-power-supply-battmgr-elden-usb-input-power.patch
+
+0750-ASoC-qcom-harden-audioreach-teardown.patch
+0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
+0258-power-supply-battmgr-elden-charge-protection-switch.patch

@@ -13,7 +13,11 @@ Fedora's iio-sensor-proxy in the image:
 
 `build.sh` builds libssc first, installs it in the builder and builds
 iio-sensor-proxy against it; both runtime RPMs land in `out/`. Both projects
-are GPL-3.0-or-later; no source patches are applied.
+are GPL-3.0-or-later. The libssc patches from
+[Armada #799](https://github.com/armada-os/armada/pull/799) release client
+references during sensor open and close, time out an unconfirmed open, and
+log a failed disable before transferring ownership of the error.
+The open timeout patch retains this pin's separate service-discovery deadline.
 
 IIO sensors work as with the distribution package. Upstream's udev rule also
 lists `ssc-light ssc-compass` on every ADSP/SDSP FastRPC node, which starts the

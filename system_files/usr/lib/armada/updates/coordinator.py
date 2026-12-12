@@ -179,6 +179,10 @@ class Coordinator:
                 if self._workers.get(component) is current:
                     self._workers.pop(component, None)
 
+    def submit_local_update(self, operation, session_id, acknowledgement):
+        return self._managers["system"].submit_local_update(
+            operation, session_id, acknowledgement)
+
     def snapshot(self):
         with self._lock:
             data = copy.deepcopy({

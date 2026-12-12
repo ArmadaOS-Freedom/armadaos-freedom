@@ -250,6 +250,20 @@ if [[ -s $call_log ]]; then
     failures=$((failures + 1))
 fi
 
+# A Freedom-only package has no entry in the official upstream registry.
+reset_calls
+write_behavior "docker://$primary/iio-sensor-proxy:$hash|miss" "docker://$fallback/iio-sensor-proxy:$hash|denied"
+run_case "Freedom-only package miss" 3 "" iio-sensor-proxy "$hash" "$primary" "$fallback"
+assert_calls "Freedom-only package miss" "docker://$primary/iio-sensor-proxy:$hash"
+
+# A custom registry can still supply the same package.
+reset_calls
+mirror=mirror.example/armada/pkg
+write_behavior "docker://$primary/iio-sensor-proxy:$hash|miss" "docker://$mirror/iio-sensor-proxy:$hash|ok"
+run_case "Freedom-only package custom fallback" 0 "$mirror/iio-sensor-proxy:$hash" iio-sensor-proxy "$hash" "$primary" "$mirror"
+assert_calls "Freedom-only package custom fallback" "docker://$primary/iio-sensor-proxy:$hash
+docker://$mirror/iio-sensor-proxy:$hash"
+
 if [[ $failures -ne 0 ]]; then
     printf '\n%d failure(s)\n' "$failures" >&2
     exit 1

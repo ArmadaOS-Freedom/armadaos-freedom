@@ -122,6 +122,8 @@ def resolve_cores(value, env=None):
     if value in CORE_PRESETS:
         env = env if env is not None else device_env()
         cpulist = env.get(f"ARMADA_{value.upper()}_CORES", "")
+        if value == "big":
+            cpulist = env.get("ARMADA_MIDDLE_CORES") or cpulist
         if not cpulist:
             return list(available)
         cpus = parse_cpulist(cpulist)

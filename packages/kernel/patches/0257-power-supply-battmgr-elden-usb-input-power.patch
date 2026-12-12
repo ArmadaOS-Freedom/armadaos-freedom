@@ -1,0 +1,185 @@
+Subject: [PATCH] power: supply: expose the Elden USB input power
+
+Elden firmware repurposes the wireless voltage property for USB-C2 and
+uses the standard USB voltage property for USB-C1. Select the input with
+the UCSI sink state, then read measured VBUS and IBUS_TOTAL to expose
+power_now in microwatts. Recheck the active input after sampling.
+
+The firmware's vendor online status can briefly report input while both
+connectors are offline after rebinding battmgr. The UCSI sink status
+avoids publishing this residual value. Return no data if both ports are
+online because their individual currents are unknown. Keep this behind
+the existing Elden opt-in.
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -16,6 +16,7 @@
+ #include <linux/soc/qcom/pdr.h>
+ #include <linux/soc/qcom/pmic_glink.h>
+ #include <linux/math.h>
++#include <linux/math64.h>
+ #include <linux/units.h>
+ 
+ #define BATTMGR_CHEMISTRY_LEN	4
+@@ -1094,6 +1095,99 @@
+ 	return 0;
+ }
+ 
++static int qcom_battmgr_elden_usb_port(void)
++{
++	static const char * const names[] = {
++		"ucsi-source-psy-pmic_glink.ucsi.01",
++		"ucsi-source-psy-pmic_glink.ucsi.02",
++	};
++	union power_supply_propval val;
++	struct power_supply *psy;
++	unsigned int i, online = 0;
++	int ret;
++
++	/* Use the connector's sink status, which is independent of battmgr rebind. */
++	for (i = 0; i < ARRAY_SIZE(names); i++) {
++		psy = power_supply_get_by_name(names[i]);
++		if (!psy)
++			return -ENODATA;
++
++		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &val);
++		power_supply_put(psy);
++		if (ret)
++			return ret;
++		if (val.intval)
++			online |= BIT(i);
++	}
++
++	if (online == (BIT(0) | BIT(1)))
++		return -ENODATA;
++
++	return online;
++}
++
++static int qcom_battmgr_elden_usb_input(struct qcom_battmgr *battmgr,
++				       enum power_supply_property psp,
++				       union power_supply_propval *val)
++{
++	u32 voltage_uv, current_ma;
++	u64 result;
++	int port, ret;
++
++	port = qcom_battmgr_elden_usb_port();
++	if (port < 0)
++		return -ENODATA;
++	if (!port) {
++		val->intval = 0;
++		return 0;
++	}
++
++	mutex_lock(&battmgr->lock);
++	/*
++	 * Lenovo firmware reuses the wireless VBUS property for USB-C2.
++	 * USB_VOLT_NOW measures USB-C1 even when only USB-C2 is online.
++	 */
++	if (port == BIT(1)) {
++		ret = qcom_battmgr_request_property(battmgr, BATTMGR_WLS_PROPERTY_GET,
++						    WLS_VOLT_NOW, 0);
++		voltage_uv = READ_ONCE(battmgr->wireless.voltage_now);
++	} else {
++		ret = qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_GET,
++						    USB_VOLT_NOW, 0);
++		voltage_uv = READ_ONCE(battmgr->usb.voltage_now);
++	}
++	if (ret || !voltage_uv || voltage_uv > INT_MAX)
++		goto unavailable;
++
++	result = voltage_uv;
++	if (psp == POWER_SUPPLY_PROP_POWER_NOW) {
++		ret = qcom_battmgr_request_property(battmgr, BATTMGR_ELDEN_PROPERTY_GET,
++						    ELDEN_IBUS_TOTAL, 0);
++		if (ret)
++			goto unavailable;
++
++		current_ma = READ_ONCE(battmgr->elden_ibus_raw);
++		if (current_ma > INT_MAX / 1000)
++			goto unavailable;
++
++		result = div_u64((u64)voltage_uv * current_ma, 1000);
++		if (result > INT_MAX)
++			goto unavailable;
++	}
++	mutex_unlock(&battmgr->lock);
++
++	/* Drop samples spanning a change of active input. */
++	if (qcom_battmgr_elden_usb_port() != port)
++		return -ENODATA;
++
++	val->intval = result;
++	return 0;
++
++unavailable:
++	mutex_unlock(&battmgr->lock);
++	return -ENODATA;
++}
++
+ static int qcom_battmgr_usb_get_property(struct power_supply *psy,
+ 					 enum power_supply_property psp,
+ 					 union power_supply_propval *val)
+@@ -1109,6 +1203,9 @@
+ 		ret = qcom_battmgr_bat_sc8280xp_update(battmgr, psp);
+ 	else if (psp == POWER_SUPPLY_PROP_CURRENT_NOW && battmgr->elden_ibus_enabled)
+ 		return qcom_battmgr_elden_usb_current_now(battmgr, val);
++	else if (battmgr->elden_ibus_enabled &&
++		 (psp == POWER_SUPPLY_PROP_VOLTAGE_NOW || psp == POWER_SUPPLY_PROP_POWER_NOW))
++		return qcom_battmgr_elden_usb_input(battmgr, psp, val);
+ 	else
+ 		ret = qcom_battmgr_usb_sm8350_update(battmgr, psp);
+ 	if (ret)
+@@ -1234,13 +1331,15 @@
+ 	POWER_SUPPLY_PROP_CURRENT_MAX,
+ 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
++	/* Only the opt-in Elden descriptor includes the final property. */
++	POWER_SUPPLY_PROP_POWER_NOW,
+ };
+ 
+ static const struct power_supply_desc sm8350_usb_psy_desc = {
+ 	.name = "qcom-battmgr-usb",
+ 	.type = POWER_SUPPLY_TYPE_USB,
+ 	.properties = sm8350_usb_props,
+-	.num_properties = ARRAY_SIZE(sm8350_usb_props),
++	.num_properties = ARRAY_SIZE(sm8350_usb_props) - 1,
+ 	.get_property = qcom_battmgr_usb_get_property,
+ 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_SDP)     |
+@@ -1263,7 +1362,7 @@
+ 	.name = "qcom-battmgr-usb",
+ 	.type = POWER_SUPPLY_TYPE_USB,
+ 	.properties = sm8350_usb_props,
+-	.num_properties = ARRAY_SIZE(sm8350_usb_props),
++	.num_properties = ARRAY_SIZE(sm8350_usb_props) - 1,
+ 	.get_property = qcom_battmgr_usb_get_property,
+ 	.set_property = qcom_battmgr_usb_set_property,
+ 	.property_is_writeable = qcom_battmgr_usb_is_writeable,
+@@ -1953,11 +2052,21 @@
+ 			return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
+ 					     "failed to register battery power supply\n");
+ 
+-		if (battmgr->variant == QCOM_BATTMGR_SM8750 ||
+-		    battmgr->baldur_usb_current_limit)
++		if (battmgr->elden_ibus_enabled) {
++			struct power_supply_desc *elden_desc;
++
++			elden_desc = devm_kmemdup(dev, &sm8750_usb_psy_desc,
++						  sizeof(*elden_desc), GFP_KERNEL);
++			if (!elden_desc)
++				return -ENOMEM;
++			elden_desc->num_properties = ARRAY_SIZE(sm8350_usb_props);
++			usb_psy_desc = elden_desc;
++		} else if (battmgr->variant == QCOM_BATTMGR_SM8750 ||
++			   battmgr->baldur_usb_current_limit) {
+ 			usb_psy_desc = &sm8750_usb_psy_desc;
+-		else
++		} else {
+ 			usb_psy_desc = &sm8350_usb_psy_desc;
++		}
+ 
+ 		battmgr->usb_psy = devm_power_supply_register(dev, usb_psy_desc, &psy_cfg_supply);
+ 		if (IS_ERR(battmgr->usb_psy))

@@ -9,11 +9,12 @@ import shutil
 import stat
 import tempfile
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import _io
-from .decky_release import verify_payload
+from . import _io, decky_channel
+from .decky_release import loader_version_is_newer, verify_payload
 from .decky_source import _validate_release
 
 
@@ -261,14 +262,31 @@ class DeckyTransaction:
             result["cleanup_pending"] = True
         return result
 
-    def install(self, release, payload: Path) -> dict:
+    def install(
+        self,
+        release,
+        payload: Path,
+        *,
+        expected_track: str | None = None,
+        read_executable_version: Callable[[], str | None] | None = None,
+    ) -> dict:
         with self._locked():
+            if expected_track is not None:
+                track = decky_channel.current_track()
+                if track != expected_track:
+                    raise decky_channel.ChannelChangedError(track)
             self._setup()
             if os.path.lexists(self.pending):
                 raise RuntimeError("Recovery required before another install")
             txdir = None
             try:
                 release = _validate_release(release)
+                if (
+                    expected_track == "preview"
+                    and read_executable_version is not None
+                    and loader_version_is_newer(read_executable_version(), release.tag)
+                ):
+                    return {"state": "up_to_date"}
                 txid = uuid.uuid4().hex
                 txdir = self.txroot / txid
                 txdir.mkdir(mode=0o700)
