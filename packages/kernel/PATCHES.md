@@ -1104,6 +1104,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   upstream: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   notes: Verbatim upstream backport. Releases the step-wise governor's vote when a trip point is cleared, so the governor no longer holds a stale cooling state. Fixes a vote leak only; cooling maps and thermal policy are unchanged.
+- `patches/0207a-thermal-disable-passive-trip-votes.patch`
+  source: armada
+  upstream: local
+  notes: Lets step-wise withdraw a disabled passive trip's cooling votes immediately. Adds an explicit sysfs command so callers can detect old kernels without leaving stale votes.
 - `patches/0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/c3d5afb
   upstream: https://lore.kernel.org/all/20261117052112.32527-2-xiaqinghuan@mail.ustc.edu.cn/
@@ -1324,6 +1328,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   upstream: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
   notes: Original Linux submission by Vladyslav Tymoshchuk, currently still under review rather than merged. Keeps the SM8750 USB controller and PHY GDSCs in retention across s2idle; upstream testing covered a OnePlus Pad 3 with USB storage in host mode and device-mode NCM. Hunk context is adapted to Linux 7.2.6 with no behavior change. Reviewed-by: Abel Vesa. The author disclosed Claude assistance for the analysis and initial patch draft.
+- `patches/0256-power-supply-battmgr-elden-ibus-total.patch`
+  source: armada
+  upstream: local
+  notes: Adds the stock TB322FC vendor charger's read-only `IBUS_TOTAL` request to the Elden USB current path. Verified on the long-edge port at low load and under charge-pump fast charging. Remains opt-in pending short-edge, bypass and resume testing.
+- `patches/0257-power-supply-battmgr-elden-usb-input-power.patch`
+  source: armada
+  upstream: local
+  notes: Selects the physical USB-C input with the UCSI sink state and reports USB VBUS and input power using the selected voltage plus IBUS_TOTAL. On Elden the firmware's WLS voltage slot is the second USB-C input. Uses the same opt-in as 0256.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
@@ -1409,3 +1421,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: TDM BE fixup (4ch/S32) and DSP_B/IB_NF CPU format for `lenovo,tb710fu-sndcard` only. The TDM endpoint has no bit-clock inversion setting, so IB_NF is sent as plain DSP_B; the values match what the vendor userspace programs.
+- `patches/0750-ASoC-qcom-harden-audioreach-teardown.patch`
+  source: armada
+  upstream: local
+  notes: Stop the capture frontend during hw_free, serialize shared graph references, and match STOP and UNMAP replies by opcode and transaction token. Propagate capture FE hw_free errors through DPCM and retain BE resources until cleanup succeeds. Keep the component-wide hw_params mark operation-scoped; delayed recovery retries all FE components for the current substream. Shared AudioReach code; persistent DSP failure still limits callback lifetime guarantees after final teardown.
+- `patches/0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch`
+  source: armada
+  upstream: local
+  notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.

@@ -8,11 +8,13 @@ from pathlib import Path
 import re
 import stat
 import struct
+import subprocess
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 ASSET_NAME = "PluginLoader-arm64"
 _TAG_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+_LOADER_VERSION_RE = re.compile(r"v[0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
 _DIGEST_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
 
 
@@ -29,6 +31,27 @@ class DeckyRelease:
     url: str
     size: int
     sha256: str
+
+
+def loader_version_is_newer(installed: str | None, candidate: str) -> bool:
+    """Compare official versions using the version order of the boot seeder."""
+    if not installed or installed == candidate:
+        return False
+    if not _LOADER_VERSION_RE.fullmatch(installed) or not _LOADER_VERSION_RE.fullmatch(candidate):
+        return False
+
+    # GNU version sort puts a tilde suffix before the corresponding stable release.
+    installed_order = installed.replace("-", "~", 1)
+    candidate_order = candidate.replace("-", "~", 1)
+    versions = subprocess.run(
+        ["/usr/bin/sort", "-V"],
+        input=f"{installed_order}\n{candidate_order}\n",
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "LC_ALL": "C"},
+    ).stdout.splitlines()
+    return versions[-1] == installed_order
 
 
 def _require_pos_int(val: Any, name: str) -> int:
@@ -85,13 +108,16 @@ def _validate_url(url: Any, tag: str) -> str:
     return url
 
 
-def select_preview(
+def select_release(
     releases: Any,
     *,
-    prerelease_only: bool = False,
+    track: str,
     pinned_tag: str | None = None,
     require_arm64: bool = False,
 ) -> DeckyRelease:
+    if track not in ("stable", "preview"):
+        raise DeckyReleaseError(f"Unsupported Decky release track: {track}")
+    prerelease = track == "preview"
     if not isinstance(releases, list):
         raise DeckyReleaseError("Releases payload must be a list")
 
@@ -101,14 +127,12 @@ def select_preview(
             raise DeckyReleaseError("Release entry must be an object")
         draft = _require_bool(item.get("draft"), "draft")
         is_prerelease = _require_bool(item.get("prerelease"), "prerelease")
-        # Official loader branch 1 (preview) accepts v* tags from both
-        # branches, so a stable promotion is included alongside prereleases.
         tag_name = item.get("tag_name")
         if draft or not isinstance(tag_name, str) or not tag_name.startswith("v"):
             continue
         if pinned_tag is not None and tag_name != pinned_tag:
             continue
-        if prerelease_only and not is_prerelease:
+        if is_prerelease != prerelease:
             continue
         if require_arm64:
             assets = item.get("assets")
@@ -123,7 +147,7 @@ def select_preview(
     if not candidates:
         if pinned_tag is not None:
             raise DeckyReleaseError(f"No pinned release found for tag {pinned_tag}")
-        raise DeckyReleaseError("No preview releases found")
+        raise DeckyReleaseError(f"No {track} releases found")
 
     _, rel_id, latest = max(candidates, key=lambda c: (c[0], c[1]))
 
