@@ -10,13 +10,14 @@ tracefs=${ARMADA_CHARGE_DEBUG_TRACEFS:-/sys/kernel/tracing}
 watch_seconds=20
 
 usage() {
-    echo "Usage: armada-charge-debug [--watch SECONDS] [--ulog-only]"
+    echo "Usage: armada-charge-debug [--watch SECONDS] [--ulog-only | --usb-input]"
     echo
     echo "One-shot charging diagnostic. Run it while the problem is visible,"
     echo "with the charger attached, BEFORE rebooting or shutting down:"
     echo "sudo armada-charge-debug > armada-charge-debug.txt"
     echo
     echo "--ulog-only prints just the charger firmware log capture."
+    echo "--usb-input measures VBUS and IBUS from the Y700 Gen 4 long-edge port."
 }
 
 require_root() {
@@ -155,6 +156,69 @@ ulog_report() {
     echo "ulog_module=left-loaded (unloading wedges the GLINK teardown; it polls 1/s while awake until reboot)"
 }
 
+elden_long_edge_online() {
+    local ucsi="$sys_root/class/power_supply/ucsi-source-psy-pmic_glink.ucsi"
+
+    [[ $(read_value "$ucsi.01/online") == 1 && $(read_value "$ucsi.02/online") == 0 ]]
+}
+
+usb_input_report() {
+    local battery_status="$sys_root/class/power_supply/battery/status"
+    local before after firmware_log
+
+    if ! tr '\0' '\n' 2>/dev/null <"$sys_root/firmware/devicetree/base/compatible" |
+        grep -Fx 'lenovo,elden' >/dev/null; then
+        echo "usb_input=unavailable (requires Lenovo Y700 Gen 4)"
+        return 1
+    fi
+    if ! elden_long_edge_online; then
+        echo "usb_input=unavailable (connect only the long-edge USB-C input)"
+        return 1
+    fi
+
+    before=$(read_value "$battery_status")
+    firmware_log=$(ulog_report "$watch_seconds")
+    after=$(read_value "$battery_status")
+    if ! elden_long_edge_online || [[ $before != "$after" ]]; then
+        echo "usb_input=unavailable (input or battery status changed during capture)"
+        return 1
+    fi
+
+    LC_ALL=C awk -v status="$after" '
+        /^ulog=|^ulog_trace=|^ulog_module=/ { print }
+        match($0, /mcp_lenovo_update_info: \[LENOVO_ICM_CP\] IBUS:\[-?[0-9]+ -?[0-9]+ -?[0-9]+ -?[0-9]+\] VBUS:\[-?[0-9]+\]/) {
+            split(substr($0, RSTART, RLENGTH), fields, /[][]/)
+            split(fields[4], current, " ")
+            # The firmware reports total IBUS first, then three branch currents.
+            cp_ibus_ma = current[1] + 0
+            branch_ibus_ma = current[2] + current[3] + current[4]
+            cp_vbus_mv = fields[6] + 0
+        }
+        match($0, /mm8013_loop_thread: \[LENOVO_BATT_FG\].* VBUS:\[C1:[0-9]+,C2:[0-9]+\], IBUS:-?[0-9]+,/) {
+            reading = substr($0, RSTART, RLENGTH)
+            sub(/^.* VBUS:\[C1:/, "", reading)
+            split(reading, fields, /,C2:|\], IBUS:|,/)
+            fg_vbus_mv = fields[1] + 0
+            fg_ibus_ma = fields[3] + 0
+        }
+        END {
+            if (cp_ibus_ma > 0 && branch_ibus_ma > 0 && cp_vbus_mv > 0) {
+                emit("lenovo-charge-pump", cp_vbus_mv, cp_ibus_ma)
+            } else if ((status == "Not charging" || status == "Full") &&
+                       fg_vbus_mv > 0 && fg_ibus_ma >= 0) {
+                emit("lenovo-input-monitor", fg_vbus_mv, fg_ibus_ma)
+            } else {
+                print "usb_input=unavailable (no usable Lenovo input telemetry)"
+                exit 1
+            }
+        }
+        function emit(source, vbus_mv, ibus_ma) {
+            printf "source=%s vbus_mv=%d ibus_ma=%d input_watts=%.2f\n",
+                source, vbus_mv, ibus_ma, vbus_mv * ibus_ma / 1000000
+        }
+    ' <<<"$firmware_log"
+}
+
 sleep_context_report() {
     local stats="$sys_root/power/suspend_stats" field
 
@@ -231,7 +295,7 @@ report() {
     charge_logs
 }
 
-ulog_only=0
+mode=report
 while (($#)); do
     case $1 in
         --watch)
@@ -240,7 +304,10 @@ while (($#)); do
             watch_seconds=$1
             ;;
         --ulog-only)
-            ulog_only=1
+            mode=ulog
+            ;;
+        --usb-input)
+            mode=usb_input
             ;;
         -h|--help|help)
             usage
@@ -254,9 +321,8 @@ while (($#)); do
     shift
 done
 
-if ((ulog_only)); then
-    require_root
-    ulog_report "$watch_seconds"
-else
-    report
-fi
+case $mode in
+    ulog) require_root; ulog_report "$watch_seconds" ;;
+    usb_input) require_root; usb_input_report ;;
+    report) report ;;
+esac
