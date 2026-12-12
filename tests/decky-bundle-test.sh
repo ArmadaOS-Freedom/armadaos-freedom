@@ -3,7 +3,7 @@
 # curl and systemctl are stubbed; a rewritten copy of the production script
 # points its hard-coded image paths at a per-case sandbox.
 #
-# Both exact pins are bundled. Prefetched metadata is preferred over fetching
+# Both channel pins and a compatible Loader for each UI are bundled. Prefetched metadata is preferred over fetching
 # the same tags directly. Wrong-channel metadata and unsafe payloads are rejected.
 set -euo pipefail
 
@@ -64,6 +64,10 @@ emit() {
 }
 
 case "$url" in
+    https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v4.0.0-pre2)
+        emit "$FIXTURE_DIR/vite.json"
+        exit 0
+        ;;
     https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v3.3.1)
         emit "$FIXTURE_DIR/stable.json"
         exit 0
@@ -108,6 +112,7 @@ if [[ -n "$rest" ]]; then
 fi
 
 case "$url" in
+    */v4.0.0-pre2/PluginLoader-arm64) emit "$FIXTURE_DIR/vite.bin"; exit 0 ;;
     */v3.3.1/PluginLoader-arm64) emit "$FIXTURE_DIR/stable.bin"; exit 0 ;;
 esac
 case "${url##*/}" in
@@ -269,6 +274,17 @@ stable_release = release(
            "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v3.3.1/PluginLoader-arm64")],
 )
 releases.append(stable_release)
+vite = elf(183, b"vite-arm64-fixture")
+vite_release = release(
+    107, "v4.0.0-pre2", "2026-12-01T12:00:00Z", True, False,
+    [asset("PluginLoader-arm64", vite, 9004, url=
+           "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v4.0.0-pre2/PluginLoader-arm64")],
+)
+releases.append(vite_release)
+with open(os.path.join(out, "vite.json"), "w") as handle:
+    json.dump(vite_release, handle)
+with open(os.path.join(out, "vite.bin"), "wb") as handle:
+    handle.write(vite)
 with open(os.path.join(out, "stable.json"), "w") as handle:
     json.dump(stable_release, handle, indent=2)
 with open(os.path.join(out, "stable.bin"), "wb") as handle:
@@ -351,6 +367,7 @@ setup_case() {
         "$FAKE/usr/share/decky-loader" "$FAKE/usr/lib/decky-loader" \
         "$FAKE/etc/systemd/system" "$FAKE/usr/lib/armada"
     mkdir -p "$FAKE/ctx/build_files"
+    cp "$ROOT/build_files/decky-bundle-pins.sh" "$FAKE/ctx/build_files/"
     printf '%s\n' "$TARGET_TAG" >"$FAKE/ctx/build_files/decky-preview-version"
     printf '%s\r\n' "$STABLE_TAG" >"$FAKE/ctx/build_files/decky-stable-version"
     # Real updates module from the system tree, not a stub: the installer must
@@ -442,6 +459,13 @@ success_case() {
             "$stable_root/release.json" >/dev/null ||
         case_fail "missing or incorrect stable release metadata"
 
+    cmp -s "$FIXTURES/$name/vite.bin" "$stable_root/compat-vite/PluginLoader" ||
+        case_fail "missing compatible Vite loader"
+    assert_exists "$stable_root/compat-vite/release.json"
+    grep -qxF 'enable armada-decky-ui.path' "$SYSTEMCTL_LOG" ||
+        case_fail "Steam UI watcher not enabled"
+    grep -qxF 'enable armada-decky-ui.service' "$SYSTEMCTL_LOG" ||
+        case_fail "managed loader not checked at boot"
     local loader="$stable_root/preview/PluginLoader"
     local version_file="$stable_root/preview/.loader.version"
     assert_exists "$loader"
@@ -546,7 +570,7 @@ PY
 
     local downloads
     downloads=$(grep -c '/releases/download/' "$CURL_LOG" || true)
-    [[ "$downloads" -eq 2 ]] || case_fail "expected both pinned release asset downloads, got $downloads"
+    [[ "$downloads" -eq 3 ]] || case_fail "expected three pinned release asset downloads, got $downloads"
     grep -qxF "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$STABLE_TAG/PluginLoader-arm64" "$CURL_LOG" ||
         case_fail "did not download PluginLoader-arm64 from $STABLE_TAG"
     grep -qxF "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$TARGET_TAG/PluginLoader-arm64" "$CURL_LOG" ||

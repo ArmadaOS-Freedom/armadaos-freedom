@@ -1,0 +1,16 @@
+[Unit]
+Description=Match the managed Decky Loader to the installed Steam UI
+After=armada-decky-sync.service plugin_loader.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/usr/lib/armada
+ExecStart=/usr/bin/python3 -m updates.decky_ui migrate
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Steam UI changes for Decky Loader compatibility
+
+[Path]
+PathChanged=/var/home/armada/.local/share/Steam/steamui/index.html
+PathChanged=/var/home/armada/.local/share/Steam/steamui/library.js
+
+[Install]
+WantedBy=multi-user.target

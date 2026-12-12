@@ -11,7 +11,7 @@ import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 
-from . import _io
+from . import _io, decky_ui
 from .decky_release import (
     ASSET_NAME,
     DeckyRelease,
@@ -158,7 +158,11 @@ def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
         payload, has_next, size = _fetch_release_page(page, remaining_time, deadline, remaining_bytes)
         releases.extend(payload)
         if not has_next:
-            return select_release(releases, track=track, require_arm64=True)
+            ui = decky_ui.detect_ui()
+            return select_release(
+                releases, track=track, require_arm64=True, steam_ui=ui,
+                compatible_pin=decky_ui.compatible_pin(ui, track),
+            )
         remaining_bytes -= size
         remaining_time = _remaining_metadata_time(deadline)
         page += 1
