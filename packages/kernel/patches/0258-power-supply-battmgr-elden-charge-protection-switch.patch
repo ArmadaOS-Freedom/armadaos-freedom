@@ -40,7 +40,7 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
 +	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET,
 +					    BATT_CHG_CTRL_EN, 0);
 +	if (ret)
-+		return ret;
++		return ret < 0 ? ret : -EIO;
 +
 +	return sysfs_emit(buf, "%u\n", battmgr->info.charge_ctrl_enabled);
 +}
