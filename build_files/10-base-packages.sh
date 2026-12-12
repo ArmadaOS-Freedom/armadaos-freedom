@@ -182,6 +182,15 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gwenview \
     kwrite
 
+# Keep the Steam audio-group fix on the same WirePlumber build as Fedora.
+wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+dnf5 -y install --setopt=install_weak_deps=False /packages/wireplumber/*.rpm
+wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+[ "$wp_ver" = "${wp_base}.armada" ] || {
+    echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber" >&2
+    exit 1
+}
+
 # feedbackd's role-routing sinks can wedge Steam audio during session startup.
 rm -f /usr/share/wireplumber/wireplumber.conf.d/media-role-nodes.conf
 
