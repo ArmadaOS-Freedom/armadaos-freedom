@@ -92,16 +92,33 @@ seed_loader() {
     if [[ "${bundle_channel}" == preview ]]; then
         bundle_dir="${loader_root}/preview"
     fi
-    if ! loader_bundle_available "${bundle_dir}"; then
-        [[ "${bundle_channel}" == preview && ! -x "${homebrew}/services/PluginLoader" ]] || return 0
-        loader_bundle_available "${loader_root}" || return 0
-        bundle_channel=stable
-        bundle_dir=${loader_root}
-    fi
+    local plan
+    plan=$(PYTHONPATH=/usr/lib/armada python3 -m updates.decky_ui "${loader_root}" "${homebrew}/services" "${decky_channel}")
+    case "${plan}" in
+        keep) return 0 ;;
+        default)
+            if ! loader_bundle_available "${bundle_dir}"; then
+                [[ "${bundle_channel}" == preview && ! -x "${homebrew}/services/PluginLoader" ]] || return 0
+                loader_bundle_available "${loader_root}" || return 0
+                bundle_channel=stable
+                bundle_dir=${loader_root}
+            fi
+            ;;
+        "compare "*|"swap "*)
+            bundle_dir=${plan#* }
+            # The compatible generation may currently only have a prerelease.
+            if [[ "$(cat "${bundle_dir}/.loader.version")" == *-* ]]; then
+                bundle_channel=preview
+            else
+                bundle_channel=stable
+            fi
+            ;;
+        *) return 1 ;;
+    esac
 
     local loader_src="${bundle_dir}/PluginLoader"
     local loader_version_src="${bundle_dir}/.loader.version"
-    if loader_needs_seed "${loader_src}" "${loader_version_src}" "${bundle_channel}"; then
+    if [[ "${plan}" == "swap "* ]] || loader_needs_seed "${loader_src}" "${loader_version_src}" "${bundle_channel}"; then
         install -Dpm 0755 "${loader_src}" "${homebrew}/services/PluginLoader"
         install -Dpm 0644 "${loader_version_src}" "${homebrew}/services/.loader.version"
     fi

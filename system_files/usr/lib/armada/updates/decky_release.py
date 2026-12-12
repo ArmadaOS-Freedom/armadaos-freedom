@@ -33,6 +33,13 @@ class DeckyRelease:
     sha256: str
 
 
+def loader_ui(tag: str | None) -> str | None:
+    if not tag or not _LOADER_VERSION_RE.fullmatch(tag):
+        return None
+    major = tag[1:].split(".", 1)[0]
+    return "vite" if int(major) >= 4 else "webpack"
+
+
 def loader_version_is_newer(installed: str | None, candidate: str) -> bool:
     """Compare official versions using the version order of the boot seeder."""
     if not installed or installed == candidate:
@@ -114,6 +121,8 @@ def select_release(
     track: str,
     pinned_tag: str | None = None,
     require_arm64: bool = False,
+    steam_ui: str | None = None,
+    compatible_pin: str | None = None,
 ) -> DeckyRelease:
     if track not in ("stable", "preview"):
         raise DeckyReleaseError(f"Unsupported Decky release track: {track}")
@@ -121,7 +130,7 @@ def select_release(
     if not isinstance(releases, list):
         raise DeckyReleaseError("Releases payload must be a list")
 
-    candidates: list[tuple[datetime, int, dict[str, Any]]] = []
+    candidates: list[tuple[bool, datetime, int, dict[str, Any]]] = []
     for item in releases:
         if not isinstance(item, dict):
             raise DeckyReleaseError("Release entry must be an object")
@@ -132,7 +141,10 @@ def select_release(
             continue
         if pinned_tag is not None and tag_name != pinned_tag:
             continue
-        if is_prerelease != prerelease:
+        if steam_ui is not None and loader_ui(tag_name) != steam_ui:
+            continue
+        # Only the image's exact compatibility pin may cross tracks.
+        if is_prerelease != prerelease and tag_name != compatible_pin:
             continue
         if require_arm64:
             assets = item.get("assets")
@@ -142,14 +154,16 @@ def select_release(
                 continue
         rel_id = _require_pos_int(item.get("id"), "release id")
         dt = _parse_iso8601(item.get("published_at"))
-        candidates.append((dt, rel_id, item))
+        # Prefer the selected channel within this UI generation. During the
+        # transition Vite may have only prereleases and webpack only a stable.
+        candidates.append((is_prerelease == prerelease, dt, rel_id, item))
 
     if not candidates:
         if pinned_tag is not None:
             raise DeckyReleaseError(f"No pinned release found for tag {pinned_tag}")
         raise DeckyReleaseError(f"No {track} releases found")
 
-    _, rel_id, latest = max(candidates, key=lambda c: (c[0], c[1]))
+    _, _, rel_id, latest = max(candidates, key=lambda c: c[:3])
 
     tag = latest.get("tag_name")
     if not isinstance(tag, str) or tag in (".", "..") or not _TAG_RE.fullmatch(tag):
