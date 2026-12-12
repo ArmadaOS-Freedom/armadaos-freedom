@@ -1336,6 +1336,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Selects the physical USB-C input with the UCSI sink state and reports USB VBUS and input power using the selected voltage plus IBUS_TOTAL. On Elden the firmware's WLS voltage slot is the second USB-C input. Uses the same opt-in as 0256.
+- `patches/0258-power-supply-battmgr-elden-charge-protection-switch.patch`
+  source: armada
+  upstream: local
+  notes: Exposes the stock TB322FC `charge_control_en` battery property on Elden. Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
