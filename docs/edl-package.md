@@ -257,6 +257,15 @@ The flow is build, publish testing, then promote.
    descriptor, and the descriptor signature, publishes the release only after
    every asset is present, and only then signs and commits `testing.json` with
    `testing.json.sig`.
+
+   The draft includes Chinese release notes, download links and SHA-256
+   checksums from the verified package. The publisher compares the previous
+   signed `testing.json` revision with the package revision, even when publishing
+   an older build. It lists each first-parent change once, using the PR title
+   for merge commits. On the first publication it links to the source instead.
+   Resuming a draft fills in blank notes or the old default placeholder.
+   Hand-written notes and published releases are left intact.
+
 3. Run **Promote release** with `source: testing` and `target: beta` or
    `stable`. Promotion first verifies the published source channel and its
    descriptor signature, then takes the immutable OCI digest recorded in that

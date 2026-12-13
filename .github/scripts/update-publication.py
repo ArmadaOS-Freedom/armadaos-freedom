@@ -784,6 +784,27 @@ def commit_channel_files(github, files: dict, message: str, *,
     raise PublicationError("the channel branch kept moving; rerun publication")
 
 
+def _signed_channel(github, channel, branch, trusted_key):
+    channel = _require_channel(channel)
+    # Resolve the branch once so the document and its signature are read from
+    # the same immutable commit; two branch reads could pair a new document
+    # with an old signature.
+    head = github.branch_head(branch)
+    if head is None:
+        return None
+    name = f"{channel}.json"
+    document = github.get_file(name, head)
+    signature = github.get_file(name + ".sig", head)
+    if len(signature) > MAX_SIGNATURE_BYTES:
+        raise PublicationError("channel signature exceeds the allowed size")
+    try:
+        return load_channel(
+            document, signature, expected_channel=channel, trusted_key=trusted_key
+        )
+    except CatalogError as exc:
+        raise PublicationError(f"channel verification failed: {exc}") from exc
+
+
 def fetch_published_channel(github, *, channel, trusted_key, workdir,
                             expected_digest=None, expected_revision=None,
                             branch=CHANNEL_BRANCH) -> dict:
@@ -794,24 +815,9 @@ def fetch_published_channel(github, *, channel, trusted_key, workdir,
     being compared to a moving image tag.  Promotion uses that digest to
     inspect the immutable image afterwards.
     """
-    channel = _require_channel(channel)
-    # Resolve the branch once so the document and its signature are read from
-    # the same immutable commit; two branch reads could pair a new document
-    # with an old signature.
-    head = github.branch_head(branch)
-    if head is None:
+    channel_doc = _signed_channel(github, channel, branch, trusted_key)
+    if channel_doc is None:
         raise PublicationError(f"the {branch} branch has no published channel yet")
-    name = f"{channel}.json"
-    document = github.get_file(name, head)
-    signature = github.get_file(name + ".sig", head)
-    if len(signature) > MAX_SIGNATURE_BYTES:
-        raise PublicationError("channel signature exceeds the allowed size")
-    try:
-        channel_doc = load_channel(
-            document, signature, expected_channel=channel, trusted_key=trusted_key
-        )
-    except CatalogError as exc:
-        raise PublicationError(f"channel verification failed: {exc}") from exc
 
     # Only the authenticated document decides withdrawal, and a withdrawn
     # release must not reach descriptor downloads, the workdir, or a tag.
@@ -912,6 +918,166 @@ def command_verify_run(args) -> int:
         run, artifacts, run_id=args.run_id, repository=args.repository
     )
     _write_json(args.out, payload)
+    return 0
+
+
+def _change_title(message: str) -> tuple[str, str | None]:
+    """Use the PR title for GitHub merges and the subject for squash/direct commits."""
+    subject, _, body = message.partition("\n")
+    merge = re.match(r"Merge pull request #(\d+) from ", subject)
+    if merge:
+        number = merge[1]
+        title = body.strip().partition("\n")[0] or f"合并请求 #{number}"
+    else:
+        title = subject.strip()
+        squash = re.search(r" \(#(\d+)\)$", title)
+        number = squash[1] if squash else None
+        if squash:
+            title = title[:squash.start()]
+    prefix = re.match(r"^(?:fix|feat|perf|refactor|build|chore|ci|docs|test|style)"
+                      r"(?:\(([^)]*)\))?!?:\s*", title)
+    if prefix:
+        title = title[prefix.end():]
+        components = {"mesa": "Mesa", "fex": "FEX", "proton": "Proton",
+                      "mangohud": "MangoHud", "turnip": "Turnip", "kernel": "内核"}
+        component = components.get((prefix[1] or "").lower())
+        if component and component.lower() not in title.lower():
+            title = f"{component} · {title}"
+    return title.strip() or "更新源码", number
+
+
+def _release_changes(github, base, head):
+    """Walk the first-parent history inside the exact signed comparison."""
+    path = f"/repos/{github.repository}/compare/{base}...{head}"
+    commits = {}
+    page = 1
+    while True:
+        result = github.get_json(f"{path}?per_page=100&page={page}")
+        status = result["status"]
+        if status == "behind":
+            return status, []
+        if status not in ("ahead", "diverged"):
+            raise PublicationError("unexpected revision comparison status")
+        for commit in result["commits"]:
+            sha = _require_commit(commit["sha"], "compared commit")
+            if sha in commits:
+                raise PublicationError("duplicate commit in revision comparison")
+            commits[sha] = commit
+        if len(commits) == result["total_commits"]:
+            break
+        if not result["commits"] or len(commits) > result["total_commits"]:
+            raise PublicationError("incomplete revision comparison")
+        page += 1
+
+    if head not in commits:
+        raise PublicationError("comparison does not include the package revision")
+    changes = []
+    sha = head
+    while sha in commits:
+        commit = commits.pop(sha)
+        changes.append((sha, commit["commit"]["message"]))
+        sha = commit["parents"][0]["sha"]
+    return status, changes
+
+
+def _change_section(title):
+    for section, pattern in (
+        ("插件与应用", r"Decky|Loader|Control|插件|商店|\bStore\b|应用|模拟器|Emulation|ES-DE|Lepton|Waydroid"),
+        ("启动与系统更新", r"启动器|引导|kShimC|ARMADA_BOOT|离线升级|系统升级|更新器|更新通道|OTA"),
+        ("设备与电源", r"TB\d+|Y700|小新|电池|电量|充电|休眠|唤醒|USB|UFS|触屏|马达|InputPlumber"),
+        ("游戏与图形", r"游戏|Steam|Mesa|Turnip|MangoHud|Proton|FEX|Gamescope|GPU|FP64"),
+        ("构建与维护", r"构建|工作流|文档|^bump |^CI\b|github[ _-]actions"),
+    ):
+        if re.search(pattern, title, re.IGNORECASE):
+            return section
+    return "系统与其他"
+
+
+def _changelog(github, previous, head):
+    repo = f"https://github.com/{github.repository}"
+    if previous is None:
+        return [f"首次发布预览版。[查看源码]({repo}/tree/{head})"]
+    base = previous["sourceRevision"]
+    version = release_tag(previous["releaseId"])
+    if base == head:
+        return [f"本版与 `{version}` 的源码提交相同。[查看源码]({repo}/tree/{head})"]
+
+    status, changes = _release_changes(github, base, head)
+    compare = f"[查看完整差异]({repo}/compare/{base}...{head})"
+    if status == "behind":
+        return [f"本版使用早于 `{version}` 的源码。[查看回退的改动]({repo}/compare/{head}...{base})"]
+    if status == "diverged":
+        intro = f"本版与 `{version}` 的源码分支不同，以下仅列出本版新增的提交。"
+    else:
+        intro = f"以下为自上一预览版 `{version}` 以来的更新。"
+
+    lines = [f"{intro} {compare}"]
+    sections = {}
+    # Keep room for the download table and headings even on unusually large releases.
+    budget = 50000
+    for index, (sha, message) in enumerate(changes):
+        title, number = _change_title(message)
+        link = (f"[#{number}]({repo}/pull/{number})" if number
+                else f"[`{sha[:8]}`]({repo}/commit/{sha})")
+        # Commit subjects are text, not Markdown supplied by the publisher.
+        plain = re.sub(r"([\\`*_\[\]<>|~@])", r"\\\1", title[:200])
+        entry = f"{plain} {link}"
+        budget -= len(entry) + 3
+        if budget < 0:
+            lines.append(f"其余 {len(changes) - index} 条改动请查看完整差异。")
+            break
+        sections.setdefault(_change_section(title), []).append(entry)
+
+    if len(changes) > 5:
+        highlights = [f"- **{section}**　{sections[section].pop(0)}"
+                      for section in ("插件与应用", "游戏与图形", "设备与电源")
+                      if section in sections]
+        if highlights:
+            lines += ["", "### 本版亮点", "", *highlights]
+    for section, entries in sections.items():
+        if entries:
+            lines += ["", f"### {section}", ""]
+            lines.extend(f"- {entry}" for entry in entries)
+    return lines
+
+
+def release_notes(github, plan, *, trusted_key=DEFAULT_TRUSTED_KEY):
+    previous = _signed_channel(github, "testing", CHANNEL_BRANCH, trusted_key)
+    head = _require_commit(plan["sourceRevision"], "package revision")
+    tag = release_tag(plan["releaseTag"])
+    models = "、".join(plan["supportedModels"])
+    repo = f"https://github.com/{github.repository}"
+    lines = [
+        f"**{tag} · 预览版（testing）**　适用于 {models}。",
+        "",
+        "## 下载与更新",
+        "",
+        "已安装 Freedom 的用户可在系统更新页选择预览通道，检查更新并按提示重启。",
+        "",
+        "手动下载时，请将全部分卷、校验清单、更新描述文件和签名放在同一文件夹，"
+        "保留原文件名。用 [Freedom 安装助手](https://github.com/ArmadaOS-Freedom/"
+        "armadaos-freedom-installer) 选择 `.zip.001`，无需手动解压。",
+        "",
+        f"[查看机型要求与安装说明]({repo}/blob/{head}/README.zh-CN.md#设备支持)",
+        "",
+        "<details>",
+        "<summary>下载文件与 SHA-256 校验值</summary>",
+        "",
+        "| 文件 | SHA-256 |",
+        "| --- | --- |",
+    ]
+    for asset in plan["assets"]:
+        name = asset["name"]
+        url = f"{repo}/releases/download/{tag}/{urllib.parse.quote(name)}"
+        lines.append(f"| [`{name}`]({url}) | `{asset['sha256']}` |")
+    lines += ["", "</details>", "", "## 更新日志", "", *_changelog(github, previous, head)]
+    return "\n".join(lines) + "\n"
+
+
+def command_release_notes(args) -> int:
+    github = GitHub(args.repository, _token())
+    plan = _load_json(args.plan, "package plan")
+    args.out.write_text(release_notes(github, plan, trusted_key=args.trusted_key), encoding="utf-8")
     return 0
 
 
@@ -1123,6 +1289,10 @@ def command_release_view(args) -> int:
             "tag": tag,
             "releaseId": payload.get("id"),
             "isDraft": payload.get("draft") is True,
+            "needsNotes": (
+                payload.get("draft") is True
+                and (payload.get("body") or "").strip() in ("", f"Signed Freedom update package {tag}.")
+            ),
             "targetCommitish": payload.get("target_commitish"),
             "assets": listed,
         }
@@ -1233,6 +1403,14 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--run-id", type=int, required=True)
     run.add_argument("--out", type=Path, default=None)
     run.set_defaults(handler=command_verify_run)
+
+    notes = commands.add_parser(
+        "release-notes", help="write a Markdown changelog for the verified package")
+    notes.add_argument("--plan", type=Path, required=True)
+    notes.add_argument("--repository", required=True)
+    notes.add_argument("--trusted-key", type=Path, default=DEFAULT_TRUSTED_KEY)
+    notes.add_argument("--out", type=Path, required=True)
+    notes.set_defaults(handler=command_release_notes)
 
     plan = commands.add_parser(
         "plan-release", help="derive immutable release URLs from a package plan")
