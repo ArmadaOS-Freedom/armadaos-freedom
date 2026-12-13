@@ -1,0 +1,128 @@
+Subject: [PATCH] power: use the firmware charge protection switch on Elden
+
+Map Steam's charge limit control to charge_control_en on devices that
+opt in to the power_supply_switch method. Report the firmware's current
+end threshold when enabled and the disabled sentinel when off. Only
+write to the switch, so Steam cannot alter the firmware thresholds.
+---
+diff --git a/steamos-manager/src/power.rs b/steamos-manager/src/power.rs
+--- a/steamos-manager/src/power.rs
++++ b/steamos-manager/src/power.rs
+@@ -81,6 +81,7 @@
+ const POWER_SUPPLY_PATHS: &[&str] = &["power_supply_class"];
+ pub const BATTERY_DEFAULT_SUGGESTED_MINIMUM_LIMIT: i32 = 10;
+ const SB_LIMIT_PATH: &str = "charge_control_end_threshold";
++const SB_SWITCH_PATH: &str = "charge_control_en";
+ 
+ #[derive(Display, EnumString, Hash, Eq, PartialEq, Debug, Copy, Clone)]
+ #[strum(serialize_all = "lowercase")]
+@@ -276,6 +277,7 @@
+     #[default]
+     AcpiSb,
+     PowerSupply,
++    PowerSupplySwitch,
+     HwmonAttribute {
+         hwmon: String,
+         attribute: String,
+@@ -727,9 +729,10 @@
+         .and_then(|config| config.battery_charge_limit.as_ref())
+         .ok_or(anyhow!("No battery charge limit configured"))?;
+ 
+-    let bases = match &config.method {
+-        BatteryChargeLimitMethod::AcpiSb => SB_PATHS,
+-        BatteryChargeLimitMethod::PowerSupply => POWER_SUPPLY_PATHS,
++    let (bases, attribute) = match &config.method {
++        BatteryChargeLimitMethod::AcpiSb => (SB_PATHS, SB_LIMIT_PATH),
++        BatteryChargeLimitMethod::PowerSupply => (POWER_SUPPLY_PATHS, SB_LIMIT_PATH),
++        BatteryChargeLimitMethod::PowerSupplySwitch => (POWER_SUPPLY_PATHS, SB_SWITCH_PATH),
+         BatteryChargeLimitMethod::HwmonAttribute { hwmon, attribute } => {
+             let base = find_hwmon(hwmon.as_str()).await?;
+             let path = base.join(attribute);
+@@ -754,7 +757,7 @@
+                 _ => continue,
+             }
+             let path = match read_to_string(path.join("type")).await {
+-                Ok(s) if s.trim() == "Battery" => path.join(SB_LIMIT_PATH),
++                Ok(s) if s.trim() == "Battery" => path.join(attribute),
+                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+                 _ => continue,
+             };
+@@ -780,20 +783,35 @@
+ 
+ pub(crate) async fn get_max_charge_level() -> Result<i32> {
+     let path = find_battery_charge_path().await?;
++    if path.ends_with(SB_SWITCH_PATH) {
++        let enabled = read_to_string(&path).await?;
++        return match enabled.trim() {
++            "0" => Ok(-1),
++            "1" => parse_max_charge_level(read_to_string(path.with_file_name(SB_LIMIT_PATH)).await),
++            value => bail!("Invalid charge protection switch value: {value}"),
++        };
++    }
+     parse_max_charge_level(read_to_string(path).await)
+ }
+ 
+ pub(crate) async fn set_max_charge_level(limit: i32) -> Result<oneshot::Receiver<SysfsWritten>> {
+     ensure!((0..=100).contains(&limit), "Invalid limit");
+     let path = find_battery_charge_path().await?;
+-    // A power supply's end threshold has no off value: no limit is 100
+-    let limit = if limit == 0 && path.ends_with(SB_LIMIT_PATH) {
++    let data = charge_control_value(&path, limit).to_string();
++    sysfs_queued_write(path, data.as_bytes().to_owned()).await
++}
++
++fn charge_control_value(path: &Path, limit: i32) -> i32 {
++    if path.ends_with(SB_SWITCH_PATH) {
++        // RootManager maps Steam's reset (-1) to 0. Any percentage enables
++        // protection using the firmware's existing thresholds.
++        i32::from(limit != 0)
++    } else if limit == 0 && path.ends_with(SB_LIMIT_PATH) {
++        // A power supply's end threshold has no off value: no limit is 100.
+         100
+     } else {
+         limit
+-    };
+-    let data = limit.to_string();
+-    sysfs_queued_write(path, data.as_bytes().to_owned()).await
++    }
+ }
+ 
+ #[derive(Default, Deserialize, Display, EnumString, VariantNames, PartialEq, Debug, Clone)]
+@@ -1654,6 +1672,37 @@
+     }
+ 
+     #[tokio::test]
++    async fn power_supply_switch_preserves_firmware_limit() {
++        let handle = testing::start();
++        let config = DeviceConfig {
++            battery_charge_limit: Some(BatteryChargeLimitConfig {
++                method: BatteryChargeLimitMethod::PowerSupplySwitch,
++                ..BatteryChargeLimitConfig::default()
++            }),
++            ..DeviceConfig::default()
++        };
++        handle.test.set_device_config(config).await;
++
++        let battery = path(POWER_SUPPLY_PATHS[0]).join("battery");
++        create_dir_all(&battery).await.unwrap();
++        write(battery.join("type"), "Battery\n").await.unwrap();
++        write(battery.join(SB_LIMIT_PATH), "80\n").await.unwrap();
++        assert!(find_battery_charge_path().await.is_err());
++
++        let switch = battery.join(SB_SWITCH_PATH);
++        write(&switch, "0\n").await.unwrap();
++        assert_eq!(get_max_charge_level().await.unwrap(), -1);
++        write(&switch, "1\n").await.unwrap();
++        assert_eq!(get_max_charge_level().await.unwrap(), 80);
++
++        let control = find_battery_charge_path().await.unwrap();
++        assert_eq!(control, switch);
++        assert_eq!(charge_control_value(&control, 0), 0);
++        assert_eq!(charge_control_value(&control, 70), 1);
++        assert_eq!(charge_control_value(&control, 100), 1);
++    }
++
++    #[tokio::test]
+     async fn read_max_charge_level_acpi_sb_legacy_path() {
+         let handle = testing::start();
+ 
