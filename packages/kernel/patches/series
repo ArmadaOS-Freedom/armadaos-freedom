@@ -272,6 +272,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0165-input-touchscreen-NT36536-host-download-SPI-driver-N.patch
 0166-input-nt36536-fixes-for-tb323fu.patch
 0167-input-nt36536-make-the-pen-a-tablet-libinput-accepts.patch
+0167-input-nt36536-fix-panel-suspend-and-resume.patch
 
 # ============== SM8850 Kaanapali Baldur panels (Lenovo Y700 Gen5 / TB323FU) ==============
 0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
