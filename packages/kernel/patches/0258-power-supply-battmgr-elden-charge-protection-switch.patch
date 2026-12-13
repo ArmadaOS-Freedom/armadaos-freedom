@@ -1,10 +1,10 @@
-Subject: [PATCH] power: supply: expose the Lenovo Elden charge protection switch
+Subject: [PATCH] power: supply: expose the Lenovo Y700 charge protection switch
 
 The Lenovo stock charger driver uses BATT_CHG_CTRL_EN as a separate
 battery property to enable and disable charge protection. Writing the
 generic thresholds alone can leave the battery charging past the
-reported limit on TB322FC. Expose charge_control_en on Elden so userspace
-can toggle the original firmware policy without programming its thresholds.
+reported limit on TB322FC. Expose charge_control_en on Elden and Baldur
+so userspace can toggle protection without programming the thresholds.
 
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
 --- a/drivers/power/supply/qcom_battmgr.c
@@ -23,7 +23,7 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
  }
 +
 +/*
-+ * Elden's stock driver controls the protection switch with the battery
++ * Lenovo's stock driver controls the protection switch with the battery
 + * enable property. Leave the firmware's configured thresholds alone.
 + */
 +static ssize_t charge_control_en_show(struct device *dev,
@@ -67,11 +67,11 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
 +}
 +static DEVICE_ATTR_RW(charge_control_en);
 +
-+static struct attribute *qcom_battmgr_elden_battery_attrs[] = {
++static struct attribute *qcom_battmgr_y700_battery_attrs[] = {
 +	&dev_attr_charge_control_en.attr,
 +	NULL,
 +};
-+ATTRIBUTE_GROUPS(qcom_battmgr_elden_battery);
++ATTRIBUTE_GROUPS(qcom_battmgr_y700_battery);
  
  static int qcom_battmgr_set_charge_control(struct qcom_battmgr *battmgr,
  					   u32 target_soc, u32 delta_soc)
@@ -85,12 +85,13 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
  		case BATT_CHG_CTRL_START_THR:
  			battmgr->info.charge_ctrl_start = le32_to_cpu(resp->intval.value);
  			break;
-@@ -1984,6 +2039,8 @@
+@@ -1984,6 +2039,9 @@
  
  	psy_cfg.drv_data = battmgr;
  	psy_cfg.fwnode = dev_fwnode(&adev->dev);
-+	if (of_machine_is_compatible("lenovo,elden"))
-+		psy_cfg.attr_grp = qcom_battmgr_elden_battery_groups;
++	if (of_machine_is_compatible("lenovo,elden") ||
++	    of_machine_is_compatible("lenovo,baldur"))
++		psy_cfg.attr_grp = qcom_battmgr_y700_battery_groups;
  
  	psy_cfg_supply.drv_data = battmgr;
  	psy_cfg_supply.fwnode = dev_fwnode(&adev->dev);
