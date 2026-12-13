@@ -43,3 +43,6 @@ upstream and dropped out.
 - `patches/0014-power-Add-a-power_supply-battery-charge-limit-method.patch`
   source: https://github.com/armada-os/armada/pull/758
   notes: Adds the opt-in `power_supply` method for class-device symlinks and maps the reset value to a 100% end threshold. Tablet profiles remain unchanged until firmware writes are verified.
+- `patches/0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch`
+  source: armada
+  notes: Elden uses the separate firmware switch from #277. Steam reads the active limit and toggles protection without changing the firmware thresholds.
