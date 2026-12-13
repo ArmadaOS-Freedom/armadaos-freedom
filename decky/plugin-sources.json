@@ -20,7 +20,7 @@
       "directory": "armada-control",
       "path": "decky/freedom-control",
       "repository": "ArmadaOS-Freedom/freedom-control",
-      "branch": "main",
+      "branch": "ed5ec1d9f8b6897d5f23948d3f84d6a82f267ffe",
       "packagePath": "decky/armada-control/package.json"
     }
   ],
