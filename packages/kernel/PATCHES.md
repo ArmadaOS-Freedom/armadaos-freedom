@@ -968,6 +968,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Gen5 TB323FU NT36536 pen-as-tablet change, imported byte-for-byte as original `patches/0053`.
+- `patches/0167-input-nt36536-fix-panel-suspend-and-resume.patch`
+  source: ArmadaOS Freedom
+  upstream: local
+  notes: Sends the Novatek deep-sleep command before panel unprepare and enables input only after a successful firmware load and REK check. Reports SPI errors separately from firmware timeouts.
+
 - `patches/0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown

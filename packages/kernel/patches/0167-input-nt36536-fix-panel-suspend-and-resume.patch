@@ -1,0 +1,275 @@
+Subject: [PATCH] Input: nt36536 - honor panel sleep and firmware resume status
+
+Send the previously omitted deep-sleep command on the event page before
+panel unprepare. The panel follower can report an SPI error while still
+releasing touch and pen input state.
+
+Keep the IRQ disabled until the firmware download and REK state check
+succeed. Propagate SPI failures during cascade auto copy and reset-state
+polling so transport errors and controller timeouts remain distinguishable.
+---
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -332,17 +332,16 @@
+ return:
+ 	N/A.
+ *******************************************************/
+-void nvt_tx_auto_copy_mode(void)
+-{
+-	if (ts->auto_copy == CHECK_SPI_DMA_TX_INFO) {
+-		//---write TX_AUTO_COPY_EN cmds---
+-		nvt_write_addr(ts->mmap->TX_AUTO_COPY_EN, 0x69);
+-	} else if (ts->auto_copy == CHECK_TX_AUTO_COPY_EN) {
+-		//---write SPI_MST_AUTO_COPY cmds---
+-		nvt_write_addr(ts->mmap->TX_AUTO_COPY_EN, 0x56);
+-	}
+-
+-	NVT_LOG("tx auto copy mode %d enable\n", ts->auto_copy);
++int nvt_tx_auto_copy_mode(void)
++{
++	switch (ts->auto_copy) {
++	case CHECK_SPI_DMA_TX_INFO:
++		return nvt_write_addr(ts->mmap->TX_AUTO_COPY_EN, 0x69);
++	case CHECK_TX_AUTO_COPY_EN:
++		return nvt_write_addr(ts->mmap->TX_AUTO_COPY_EN, 0x56);
++	default:
++		return -EINVAL;
++	}
+ }
+ 
+ /*******************************************************
+@@ -395,36 +394,32 @@
+ *******************************************************/
+ int32_t nvt_check_tx_auto_copy(void)
+ {
+-	uint8_t buf[8] = {0};
+-	int32_t i = 0;
+-	const int32_t retry = 200;
+-
+-	if (ts->mmap->TX_AUTO_COPY_EN == 0) {
+-		NVT_ERR("error, TX_AUTO_COPY_EN = 0\n");
+-		return -1;
+-	}
+-
+-	for (i = 0; i < retry; i++) {
+-		//---set xdata index to SPI_MST_AUTO_COPY---
+-		nvt_set_page(ts->mmap->TX_AUTO_COPY_EN);
+-
+-		//---read auto copy status---
+-		buf[0] = ts->mmap->TX_AUTO_COPY_EN & 0x7F;
+-		buf[1] = 0xFF;
+-		CTP_SPI_READ(ts->client, buf, 2);
+-
+-		if (buf[1] == 0x00)
+-			break;
++	u32 addr = ts->mmap->TX_AUTO_COPY_EN;
++	u8 buf[2];
++	int ret;
++	int i;
++
++	if (!addr)
++		return -EINVAL;
++
++	for (i = 0; i < 200; i++) {
++		ret = nvt_set_page(addr);
++		if (ret)
++			return ret;
++
++		buf[0] = addr & 0x7f;
++		buf[1] = 0xff;
++		ret = CTP_SPI_READ(ts->client, buf, sizeof(buf));
++		if (ret)
++			return ret;
++		if (!buf[1])
++			return 0;
+ 
+ 		usleep_range(1000, 1000);
+ 	}
+ 
+-	if (i >= retry) {
+-		NVT_ERR("failed, i=%d, buf[1]=0x%02X\n", i, buf[1]);
+-		return -1;
+-	} else {
+-		return 0;
+-	}
++	NVT_ERR("auto copy timed out (status 0x%02x)\n", buf[1]);
++	return -ETIMEDOUT;
+ }
+ 
+ /*******************************************************
+@@ -609,14 +604,16 @@
+ 	int32_t retry = 0;
+ 	int32_t retry_max = (check_reset_state == RESET_STATE_INIT) ? 10 : 50;
+ 
+-	//---set xdata index to EVENT BUF ADDR---
+-	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
++	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
++	if (ret)
++		return ret;
+ 
+ 	while (1) {
+-		//---read reset state---
+ 		buf[0] = EVENT_MAP_RESET_COMPLETE;
+-		buf[1] = 0x00;
+-		CTP_SPI_READ(ts->client, buf, 6);
++		buf[1] = 0;
++		ret = CTP_SPI_READ(ts->client, buf, 6);
++		if (ret)
++			return ret;
+ 
+ 		if ((buf[1] >= check_reset_state) && (buf[1] <= RESET_STATE_MAX)) {
+ 			ret = 0;
+@@ -627,8 +624,7 @@
+ 		if(unlikely(retry > retry_max)) {
+ 			NVT_ERR("error, retry=%d, buf[1]=0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X\n",
+ 				retry, buf[1], buf[2], buf[3], buf[4], buf[5]);
+-			ret = -1;
+-			break;
++			return -ETIMEDOUT;
+ 		}
+ 
+ 		usleep_range(10000, 10000);
+@@ -1599,8 +1595,9 @@
+ *******************************************************/
+ static int32_t nvt_ts_suspend(struct device *dev)
+ {
+-	uint8_t buf[4] = {0};
++	u8 buf[] = { EVENT_MAP_HOST_CMD, 0x11 };
+ 	uint32_t i = 0;
++	int ret;
+ 
+ 	if (!bTouchIsAwake) {
+ 		NVT_LOG("Touch is already suspend\n");
+@@ -1618,9 +1615,10 @@
+ 
+ 	bTouchIsAwake = 0;
+ 
+-	/*---write command to enter "deep sleep mode"---*/
+-	buf[0] = EVENT_MAP_HOST_CMD;
+-	buf[1] = 0x11;
++	/* Enter deep sleep while the display panel is still prepared. */
++	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
++	if (!ret)
++		ret = CTP_SPI_WRITE(ts->client, buf, sizeof(buf));
+ 	mutex_unlock(&ts->lock);
+ 
+ 	/* release all touches */
+@@ -1656,7 +1654,7 @@
+ 	NVT_LOG("end\n");
+ 	pm_relax(dev);
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ /*******************************************************
+@@ -1668,17 +1666,21 @@
+ *******************************************************/
+ static int32_t nvt_ts_resume(struct device *dev)
+ {
++	bool system_suspended;
++	int ret;
++
+ 	if (bTouchIsAwake) {
+ 		NVT_LOG("Touch is already resume\n");
+ 		return 0;
+ 	}
+ 
+-	if (ts->fw_name == NULL) {
+-		NVT_ERR("fw has not been loaded and cannot be resume!\n");
+-		return 0;
+-	}
+-
+-	if (ts->dev_pm_suspend)
++	if (!ts->fw_name) {
++		NVT_ERR("resume firmware name is missing\n");
++		return -ENOENT;
++	}
++
++	system_suspended = READ_ONCE(ts->dev_pm_suspend);
++	if (system_suspended)
+ 		pm_stay_awake(dev);
+ 
+ 	mutex_lock(&ts->lock);
+@@ -1687,30 +1689,32 @@
+ 
+ 	ts->ic_state = NVT_IC_RESUME_IN;
+ 
+-	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
+-	if (nvt_update_firmware(ts->fw_name)) {
+-		NVT_ERR("download firmware failed, ignore check fw state\n");
+-	} else {
+-		nvt_check_fw_reset_state(RESET_STATE_REK);
+-	}
+-
++	/* The panel follower runs after the display reset and DSI commands. */
++	ret = nvt_update_firmware(ts->fw_name);
++	if (ret) {
++		NVT_ERR("resume firmware load failed: %d\n", ret);
++		goto out;
++	}
++
++	ret = nvt_check_fw_reset_state(RESET_STATE_REK);
++	if (ret) {
++		NVT_ERR("resume firmware did not reach REK: %d\n", ret);
++		goto out;
++	}
++
++	bTouchIsAwake = 1;
++	ts->ic_state = NVT_IC_RESUME_OUT;
+ 	nvt_irq_enable(true);
+-
+-	bTouchIsAwake = 1;
+-
+-	if (likely(ts->ic_state == NVT_IC_RESUME_IN)) {
+-		ts->ic_state = NVT_IC_RESUME_OUT;
+-	} else {
+-		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
+-	}
+-
++	NVT_LOG("resume firmware ready\n");
++
++out:
++	if (ret)
++		ts->ic_state = NVT_IC_SUSPEND_OUT;
+ 	mutex_unlock(&ts->lock);
+ 
+-	NVT_LOG("end\n");
+-
+-	if (ts->dev_pm_suspend)
++	if (system_suspended)
+ 		pm_relax(dev);
+-	return 0;
++	return ret;
+ }
+ 
+ 
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.h b/drivers/input/touchscreen/nt36536/nt36xxx.h
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -204,7 +204,7 @@
+ void nvt_sw_reset_idle(void);
+ void nvt_boot_ready(void);
+ void nvt_fw_crc_enable(void);
+-void nvt_tx_auto_copy_mode(void);
++int nvt_tx_auto_copy_mode(void);
+ void nvt_read_fw_history(uint32_t fw_history_addr);
+ int32_t nvt_update_firmware(const char *firmware_name);
+ int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state);
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+@@ -714,7 +714,11 @@
+ 		/* Start to write firmware process */
+ 		if (cascade_2nd_header_info) {
+ 			/* for cascade */
+-			nvt_tx_auto_copy_mode();
++			ret = nvt_tx_auto_copy_mode();
++			if (ret) {
++				NVT_ERR("enable auto copy failed: %d\n", ret);
++				goto fail;
++			}
+ 
+ 			ret = nvt_write_firmware(fw_entry->data, fw_entry->size);
+ 			if (ret) {
