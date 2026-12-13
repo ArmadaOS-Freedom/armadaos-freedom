@@ -182,6 +182,37 @@ class SteamGameResolutionsTest(unittest.TestCase):
         self.assertIn("keeping Valve options", messages)
         self.assertEqual(ws.close.call_count, len(states))
 
+    def test_steam_ui_height_is_limited_only_on_the_y700_steam_display(self):
+        session = (ROOT / "system_files/usr/share/gamescope-session-plus/sessions.d/steam").read_text()
+        start = session.index("function post_gamescope_start {")
+        hook = session[start:session.index("\n}", start) + 2]
+        script = r"""
+            steam-tweaks() { echo tweaks; }
+            xprop() {
+                if [[ "$*" == "-root GAMESCOPE_XWAYLAND_SERVER_ID" ]]; then
+                    echo "GAMESCOPE_XWAYLAND_SERVER_ID(CARDINAL) = $SERVER_ID"
+                else
+                    echo "$*"
+                fi
+            }
+        """ + hook.replace("/usr/bin/xprop", "xprop") + "\npost_gamescope_start"
+        limit = "-root -f GAMESCOPE_STEAM_MAX_HEIGHT 32c -set GAMESCOPE_STEAM_MAX_HEIGHT 1200"
+        for device, server, expected in (
+            ("lenovo-tb322fc", "0", [limit, "tweaks"]),
+            ("lenovo-tb323fu", "0", [limit, "tweaks"]),
+            ("lenovo-tb323fu", "1", ["tweaks"]),
+            ("lenovo-tb322fc", "", ["tweaks"]),
+            ("lenovo-tb710fu", "0", ["tweaks"]),
+        ):
+            with self.subTest(device=device, server=server):
+                result = subprocess.run(
+                    ["bash", "-eu", "-c", script],
+                    env={"PATH": "/usr/bin:/bin", "ARMADA_DEVICE_ID": device, "SERVER_ID": server},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_y700_game_resolutions_per_model(self):
         modes = ["2560x1600", "2280x1425", "1920x1200", "1920x1080",
                  "1600x1000", "1600x900", "1520x952", "1280x800",
