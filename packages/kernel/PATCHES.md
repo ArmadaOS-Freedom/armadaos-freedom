@@ -896,6 +896,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8750-lenovo-elden.dts.patch`
   source: armada
   notes: Runtime RAM and simplefb template; disables the unverified fixed reservations and enables the runtime SMMU preserved-mapping handoff from `0146`. The panel node also reports rotation 270 for the fixed landscape-right startup profile. Iris additionally selects the signed firmware from the same device's Android vendor_a (ZUXOS_1.5.10.259_260611_PRC), SHA-256 9f6352d526f39bc3f25b6d670ba9f4a18ebd9dea57e043683b70a301e22ee6c7.
+- `dts/sm8750-lenovo-elden.cdsp.patch`
+  source: armada
+  upstream: local
+  notes: Enable the Elden cDSP with split Lenovo firmware staged by tb322fc-cdsp-prepare. Expand the SM8750 FastRPC masks into 53 unique stream IDs across 11 banks for the preserved SMMU mappings in 0146. Bank 14 owns the shared 0x0c2e entry.
 - `dts/sm8750-lenovo-elden.haptics.patch`
   source: armada
   upstream: local
