@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import decky_channel
-from .decky_release import DeckyRelease, loader_version_is_newer, verify_payload
+from .decky_release import DeckyRelease, loader_ui, loader_version_is_newer, verify_payload
 from .decky_service import DeckyService
 from .decky_source import download_payload, fetch_release
 from .decky_transaction import DeckyTransaction
@@ -27,6 +27,10 @@ LOADER_BINARY_NAME = "PluginLoader"
 VERSION_FILE_NAME = ".loader.version"
 MAX_VERSION_BYTES = 4096
 SPACE_SAFETY_MARGIN_BYTES = 1024 * 1024
+
+
+def _keep_newer_preview(current: str | None, candidate: str) -> bool:
+    return loader_ui(current) == loader_ui(candidate) and loader_version_is_newer(current, candidate)
 
 
 class DeckyManager:
@@ -286,7 +290,7 @@ class DeckyManager:
                 release=release_meta,
             )
 
-        if track == "preview" and loader_version_is_newer(current_version, release.tag):
+        if track == "preview" and _keep_newer_preview(current_version, release.tag):
             return self._base_result(
                 state="up_to_date" if service_active else local["state"],
                 phase="check",
@@ -457,7 +461,7 @@ class DeckyManager:
         try:
             release = fetch_release(track)
             _, executable, existing_bytes = self._inspect_binary()
-            if track == "preview" and executable and loader_version_is_newer(current_version, release.tag):
+            if track == "preview" and executable and _keep_newer_preview(current_version, release.tag):
                 return self._preserved_preview_result(track, current_version)
             self._check_disk_space(release, existing_bytes)
         except Exception as exc:

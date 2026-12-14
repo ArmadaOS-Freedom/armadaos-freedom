@@ -156,7 +156,7 @@ package name:
     [ ! -f "packages/{{ name }}/RELEASE.env" ] || { echo "{{ name }} is a Store release, not an image package: run packages/build-local.sh {{ name }}" >&2; exit 1; }
     hash="$(packages/package-hash.sh {{ name }})"
     buildah build \
-        -f packages/Containerfile \
+        -f "$(bash packages/package-containerfile.sh "{{ name }}")" \
         --target "out-{{ name }}" \
         --layers \
         --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \

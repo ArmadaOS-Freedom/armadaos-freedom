@@ -125,6 +125,9 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 1. 构建部署包：`main` 上的 `Build images`，或手动运行 `Build EDL package`。
 2. 用已完成的运行编号和 `testing` 运行 **Publish update channel**。它会确认该运行属于本仓库、已成功，并产出了恰好一个部署包产物：`ArmadaOS-Freedom-<version>-preview`（其版本须与已签名部署包一致）或旧版 `edl-package-<运行编号>`。随后校验描述签名、分卷、分卷清单、`offline-upgrade` 能力，以及 OCI 摘要确实解析到由该源码修订构建的签名镜像。然后创建草稿 Release `<releaseId>`，上传分卷、分卷清单、描述文件和描述签名，等全部资产到位后才公开 Release，最后才签名并提交 `testing.json` 与 `testing.json.sig`。
+
+   草稿会自动附上中文更新日志、下载链接和 SHA-256 校验值。工作流从上一次签名的 `testing.json` 读取起点，以本次系统包的源码提交为终点，按主线提交整理改动。合并的 PR 使用标题，每项只列一次。首次发布时提供源码链接。续发草稿时只补充空白正文或替换旧版默认占位文案，保留手写说明。重跑不会改写已公开的 Release。
+
 3. 运行 **Promote release**，`source: testing`，`target: beta` 或 `stable`。晋升先校验已发布的源渠道文档及其描述签名，再从该渠道取得不可变的 OCI 摘要，按该摘要检视镜像，并要求其修订标签与 Cosign 签名均匹配后才写入任何标签。晋升从不读取会移动的 `:testing` 标签，因此源标签被更新的、独立构建的版本重新指向时，不会阻止晋升渠道仍然指向的旧发布。随后把目标渠道指向同一批 Release 资产。全程不重新构建；源渠道没有有效的签名发布时，会在写入任何标签之前失败。
 
 不会就地替换：已公开的 Release 必须与校验过的部署包完全一致；草稿 Release 即使是空的也会就地补全——只上传缺失的资产，已存在的资产按签名计划做哈希校验而不是覆盖；内容不一致的 Release 会直接失败。渠道文档与签名以一次提交写入 `update-channels` 分支的对应文件，更新串行执行，绝不强制推送。

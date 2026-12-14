@@ -9,6 +9,9 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "$WORK/bin" "$WORK/bundled/preview" "$WORK/homebrew/services" "$WORK/plugins" "$WORK/channel/updates"
+cp "$ROOT/system_files/usr/lib/armada/updates/decky_release.py" "$WORK/channel/updates/"
+sed "s|/var/home/armada/.local/share/Steam/steamui|$WORK/ui|" \
+    "$ROOT/system_files/usr/lib/armada/updates/decky_ui.py" > "$WORK/channel/updates/decky_ui.py"
 cat > "$WORK/channel/updates/decky_channel.py" <<'PY'
 import os
 import sys
@@ -78,6 +81,20 @@ run_case newer-release-replaces-older stable v3.2.8 v3.2.9 v3.2.9
 run_case older-preview-preserves-newer preview v3.2.8-pre2 v3.2.8-pre1 v3.2.8-pre2
 run_case newer-preview-replaces-older preview v3.2.8-pre1 v3.2.8-pre2 v3.2.8-pre2
 run_case equal-version-preserves-loader stable v3.2.8 v3.2.8 v3.2.8
+
+mkdir -p "$WORK/ui" "$WORK/bundled/compat-vite"
+write_bundle "$WORK/bundled/compat-vite" v4.0.0-pre2
+printf '<script type="module"></script>' > "$WORK/ui/index.html"
+printf 'export default {}' > "$WORK/ui/library.js"
+PATH="$WORK/bin:$PATH" "$WORK/sync"
+[[ "$(<"$WORK/homebrew/services/.loader.version")" == v4.0.0-pre2 ]] || fail 'Vite migration failed'
+printf 'webpackChunksteamui' > "$WORK/ui/library.js"
+PATH="$WORK/bin:$PATH" "$WORK/sync"
+[[ "$(<"$WORK/homebrew/services/.loader.version")" == v4.0.0-pre2 ]] || fail 'partially replaced UI switched Loader'
+printf '<script src="library.js"></script>' > "$WORK/ui/index.html"
+PATH="$WORK/bin:$PATH" "$WORK/sync"
+[[ "$(<"$WORK/homebrew/services/.loader.version")" == v3.2.8 ]] || fail 'webpack rollback failed'
+rm -f "$WORK/ui/index.html" "$WORK/ui/library.js"
 
 write_plugin() {
     local dir=$1 name=$2 version=$3 marker
@@ -277,6 +294,66 @@ before=$(stat -c '%i %y' "$WORK/homebrew/plugins/auto/main.py")
 sync_plugins
 after=$(stat -c '%i %y' "$WORK/homebrew/plugins/auto/main.py")
 [[ "$before" == "$after" ]] || fail "idempotent sync rewrote unchanged main.py"
+
+# Reproduce an OTA from the old plain-string receipts after Decky chmods both copies.
+reset_plugins
+write_plugin "$WORK/plugins/decky-mode" decky-mode 0.1.0 old
+write_plugin "$WORK/plugins/edited-mode" edited-mode 0.1.0 old
+sync_plugins
+python3 - "$WORK/homebrew/settings/armada-plugin-seed.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+state = json.loads(path.read_text())
+path.write_text(json.dumps({name: state[name] for name in ('decky-mode', 'edited-mode')}))
+PY
+find "$WORK/homebrew/plugins/decky-mode" "$WORK/homebrew/plugins/edited-mode" -type f -exec chmod 0755 {} +
+printf 'main:user edit\n' > "$WORK/homebrew/plugins/edited-mode/main.py"
+write_plugin "$WORK/plugins/decky-mode" decky-mode 0.1.0 new
+write_plugin "$WORK/plugins/edited-mode" edited-mode 0.1.0 new
+sync_plugins
+assert_content "$WORK/homebrew/plugins/decky-mode/main.py" 'main:new'
+assert_content "$WORK/homebrew/plugins/edited-mode/main.py" 'main:user edit'
+
+# Bundles can include executable files alongside nonexecutable data files.
+reset_plugins
+write_plugin "$WORK/plugins/mixed-mode" mixed-mode 0.1.0 old
+chmod 0755 "$WORK/plugins/mixed-mode/main.py"
+sync_plugins
+find "$WORK/homebrew/plugins/mixed-mode" -type f -exec chmod 0755 {} +
+write_plugin "$WORK/plugins/mixed-mode" mixed-mode 0.1.0 new
+sync_plugins
+assert_content "$WORK/homebrew/plugins/mixed-mode/main.py" 'main:new'
+find "$WORK/homebrew/plugins/mixed-mode" -type f -exec chmod 0755 {} +
+before=$(stat -c '%i %a' "$WORK/homebrew/plugins/mixed-mode/main.py")
+sync_plugins
+after=$(stat -c '%i %a' "$WORK/homebrew/plugins/mixed-mode/main.py")
+[[ "$before" == "$after" ]] || fail "sync recopied the current Decky-normalized bundle"
+
+# A retained image lets a legacy receipt prove a bundle with mixed file modes.
+reset_plugins
+write_plugin "$WORK/retained/mixed-legacy" mixed-legacy 0.1.0 old
+chmod 0755 "$WORK/retained/mixed-legacy/main.py"
+mkdir -p "$WORK/homebrew/plugins"
+cp -a "$WORK/retained/mixed-legacy" "$WORK/homebrew/plugins/"
+find "$WORK/homebrew/plugins/mixed-legacy" -type f -exec chmod 0755 {} +
+write_plugin "$WORK/plugins/mixed-legacy" mixed-legacy 0.1.0 new
+python3 - "$ROOT/system_files/usr/lib/decky-loader/armada-plugin-seed.py" "$WORK" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+seed = runpy.run_path(sys.argv[1])
+work = Path(sys.argv[2])
+name = 'mixed-legacy'
+retained = work / 'retained'
+state = {name: seed['tree_digest'](retained / name)}
+seed['sync_plugin'](name, work / 'plugins' / name, work / 'homebrew/plugins' / name,
+                    state, (retained,))
+PY
+assert_content "$WORK/homebrew/plugins/mixed-legacy/main.py" 'main:new'
 
 reset_plugins
 write_plugin "$WORK/homebrew/plugins/legacy" legacy 0.1.0 old-install

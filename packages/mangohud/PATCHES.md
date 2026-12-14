@@ -44,3 +44,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0013-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch`
   source: https://github.com/flightlessmango/MangoHud/commit/2c1dc5283c045e9a7e424dc913fbafcdcc7e3be1
   notes: Verbatim Armada patch 0009, numbered after the Freedom telemetry patches.
+
+- `patches/0014-msm-report-gpu-memory.patch`
+  source: https://github.com/armada-os/armada/blob/011cf22bc996bcc76a68a147ad836a943c31b51d/packages/mangohud/patches/0010-msm-report-gpu-memory.patch
