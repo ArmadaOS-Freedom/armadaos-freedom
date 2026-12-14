@@ -98,11 +98,14 @@ jobs:
       - name: Install registry tools
         run: |
           set -euo pipefail
-          need=""
+          need=()
           for tool in jq skopeo; do
-            command -v "$tool" >/dev/null || need="$need $tool"
+            command -v "$tool" >/dev/null || need+=("$tool")
           done
-          [ -z "$need" ] || { sudo apt-get update && sudo apt-get install -y $need; }
+          if (( ${#need[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y "${need[@]}"
+          fi
 
       - name: Verify package build run and artifact
         env:
@@ -219,6 +222,16 @@ jobs:
           state="$(jq -r '.state' "${SCRATCH}/release-state.json")"
           echo "state=${state}" >> "${GITHUB_OUTPUT}"
 
+          # Preserve hand-written drafts and never edit a published release on reruns.
+          notes_args=()
+          if [ "${state}" = absent ] || [ "$(jq -r '.needsNotes' "${SCRATCH}/release.json")" = true ]; then
+            python3 .github/scripts/update-publication.py release-notes \
+              --repository "${REPOSITORY}" \
+              --plan "${SCRATCH}/plan.json" \
+              --out "${SCRATCH}/release-notes.md"
+            notes_args=(--notes-file "${SCRATCH}/release-notes.md")
+          fi
+
           # GitHub's create-release documentation: the default GITHUB_TOKEN
           # cannot create a release whose tag targets a commit that differs
           # from this workflow run in .github/workflows, because that needs
@@ -249,7 +262,7 @@ jobs:
                 --draft \
                 --target "${SOURCE_REVISION}" \
                 --title "ArmadaOS Freedom ${RELEASE_ID}" \
-                --notes "Signed Freedom update package ${RELEASE_ID}."; then
+                "${notes_args[@]}"; then
                 echo "::error::Creating release ${TAG} at ${SOURCE_REVISION} failed. No release was published and the channel was not updated."
                 if [ "${historical}" = true ]; then
                   echo "::error::If this was a permissions error, GITHUB_TOKEN cannot create a historical release whose tag target changes .github/workflows. Add the optional ARMADA_RELEASE_TOKEN secret with Contents and Workflows write and rerun; see docs/edl-package.md. This workflow never changes the tag target or modifies secrets."
@@ -258,6 +271,7 @@ jobs:
                 fi
                 exit 1
               fi
+              notes_args=()
               ;;
             incomplete)
               echo "Resuming draft release ${TAG}; existing assets are kept."
@@ -266,7 +280,7 @@ jobs:
               if [ "$(jq -r '.isDraft' "${SCRATCH}/release.json")" = "true" ]; then
                 GH_TOKEN="${create_token}" gh release edit "${TAG}" \
                   --repo "${REPOSITORY}" --draft=false \
-                  --target "${SOURCE_REVISION}"
+                  --target "${SOURCE_REVISION}" "${notes_args[@]}"
               fi
               ;;
             *)
@@ -288,7 +302,7 @@ jobs:
             gh release upload "${TAG}" --repo "${REPOSITORY}" "${uploads[@]}"
             GH_TOKEN="${create_token}" gh release edit "${TAG}" \
               --repo "${REPOSITORY}" --draft=false \
-              --target "${SOURCE_REVISION}"
+              --target "${SOURCE_REVISION}" "${notes_args[@]}"
           fi
 
       - name: Verify the published release before the channel changes

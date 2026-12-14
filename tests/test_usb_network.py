@@ -446,10 +446,11 @@ class UnitTest(unittest.TestCase):
         )
         self.assertNotIn("Install", udc)
 
-    def test_ssh_session_is_key_only(self):
+    def test_ssh_session_accepts_password_or_public_key(self):
         session = unit("armada-usb-ssh@.service")["Service"]["ExecStart"]
         self.assertIn("sshd -i", session)
-        self.assertIn("PasswordAuthentication=no", session)
+        self.assertIn("PasswordAuthentication=yes", session)
+        self.assertIn("PubkeyAuthentication=yes", session)
         self.assertIn("KbdInteractiveAuthentication=no", session)
         self.assertIn("PermitRootLogin=no", session)
 
