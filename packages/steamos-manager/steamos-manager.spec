@@ -15,12 +15,13 @@ Summary:        System daemon abstracting Steam's interactions with the OS
 
 License:        MIT
 URL:            %{forgeurl}
-Source0:        %{forgeurl}/-/archive/%{commit}/%{name}-%{commit}.tar.gz
+Source0:        https://gitlab.steamos.cloud/api/v4/projects/holo%%2F%{name}/repository/archive.tar.gz?sha=%{commit}#/%{name}-%{commit}.tar.gz
 Source1:        platform.toml
 Source2:        sm8250.toml
 Source3:        sm8550.toml
 Source4:        sm8650.toml
 Source5:        sm8750.toml
+Source6:        elden.toml
 Patch1:         0001-Initial-support-for-Steam-Frame.patch
 Patch2:         0002-Factor-out-platform-profiles-into-its-own-manager.patch
 Patch3:         0003-Add-a-custom-platform-profile-mechanism.patch
@@ -35,6 +36,7 @@ Patch11:        0011-inputplumber-Only-manage-target-devices-when-configu.patch
 Patch12:        0012-wifi-Always-write-wpa_supplicant-as-the-backend.patch
 Patch13:        0013-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
 Patch14:        0014-power-Add-a-power_supply-battery-charge-limit-method.patch
+Patch15:        0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust
@@ -58,7 +60,7 @@ series for devicetree matching, devfreq GPU control and custom platform
 profiles, and ships Armada's Snapdragon device configs in place of upstream's.
 
 %prep
-%autosetup -n %{name}-%{commit} -p1
+%autosetup -n %{name}-%{commit}-%{commit} -p1
 
 %build
 make build
@@ -71,7 +73,7 @@ rm -f %{buildroot}%{_datadir}/steamos-manager/devices/*.toml
 install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/steamos-manager/platform.toml
 install -dm0755 %{buildroot}%{_datadir}/steamos-manager/devices
 install -pm0644 -t %{buildroot}%{_datadir}/steamos-manager/devices \
-    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5}
+    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6}
 
 # SteamOS-only: we run SDDM, and orca isn't installed even though libspeechd is
 rm -f %{buildroot}%{_unitdir}/sddm.service.d/reset-oneshot-boot.conf
