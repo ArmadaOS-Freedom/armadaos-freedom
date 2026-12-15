@@ -88,7 +88,7 @@ class UpdateBootPayloadTests(unittest.TestCase):
             res = boot_payload.verify_manifest(root, model, copy.deepcopy(manifest))
             self.assertEqual(res["runtime"]["path"], f"usr/share/armada/update-boot/runtimes/{model}.bin")
             rt_hashes.add(res["runtime"]["sha256"])
-        self.assertEqual(len(rt_hashes), 3)
+        self.assertEqual(len(rt_hashes), len(self.models))
         self.assertEqual(before, snap())
 
     def _unmark_runtime(self, root: Path, model: str, document: dict) -> bytes:
