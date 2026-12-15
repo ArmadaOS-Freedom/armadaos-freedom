@@ -940,7 +940,8 @@ int kshim_main(
     uint64_t manifest_size)
 {
     kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_ENTRY);
-#if KSHIM_DIAGNOSTIC_DT_ONLY || KSHIM_WUJI_PROFILE
+#if KSHIM_DIAGNOSTIC_DT_ONLY || KSHIM_WUJI_PROFILE || \
+    CONFIG_KSHIM_STORAGE_ENTRY_PROBE || CONFIG_KSHIM_UFS_SETTINGS
     /* Retain the original firmware pointer for the Android handoff. */
     const uint64_t original_fdt_address = device_tree_address;
 #endif
