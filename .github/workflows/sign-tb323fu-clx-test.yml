@@ -1,0 +1,52 @@
+name: Sign the TB323FU CLX test boot manifest
+
+on:
+  push:
+    branches: [test/tb323fu-clx-sign-b58cd2]
+    paths: [.github/workflows/sign-tb323fu-clx-test.yml]
+
+permissions: {}
+
+jobs:
+  sign:
+    if: >-
+      github.repository == 'ArmadaOS-Freedom/armadaos-freedom' &&
+      github.ref == 'refs/heads/test/tb323fu-clx-sign-b58cd2' &&
+      github.actor == 'mydanyi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v2.6.3
+      - name: Check the fixed boot manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir signed
+          printf '%s' 'QVJNQlRWMQABAAAAAgAAAACKrwQAAAAARHBoAwAAAADuKQIAAAAAAJD3D1EAJjK1XfpHtplxESth7dSAGv+VFV07RJqj4h+RRJB2PqM6NpVo4PewoVn/hYEXsBdAe1c+Jdjv1+PTutL5gmJsjdr3CRSneYojhDDllYFzTnlk4jQWYCfXiI2hBwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==' | base64 --decode >signed/manifest.bin
+          printf '%s\n' '3032b92f11e616dc7f02f07bae055853d4b9b8bb6744468984e1cfa9c6fdc9fb  signed/manifest.bin' | sha256sum --check
+          python3 -c 'import pathlib, struct; data = pathlib.Path("signed/manifest.bin").read_bytes(); assert len(data) == 160 and struct.unpack_from("<8sII", data) == (b"ARMBTV1\0", 1, 2)'
+      - name: Sign and verify the tested manifest
+        shell: bash
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${COSIGN_PRIVATE_KEY:?Missing repository signing key}"
+          : "${COSIGN_PASSWORD:?Missing repository signing password}"
+          cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false \
+            --output-signature "$RUNNER_TEMP/tb323fu-signature.b64" signed/manifest.bin
+          base64 --decode "$RUNNER_TEMP/tb323fu-signature.b64" >signed/manifest.sig
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0NCk1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRVV4TXV5TzZYcFJ0b3c0eHF5UTBmRW4ycTltSmgNCi83T2dqNFE0U2dQYStkMWgzV0pCc3pvcmhMeXBiWis1MDdkWHJmRFBIZGxFUTZGV01OYm5Ld1M0bFE9PQ0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tDQo=' | base64 --decode >"$RUNNER_TEMP/armadaos-freedom.pub"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/armadaos-freedom.pub" \
+            -signature signed/manifest.sig signed/manifest.bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: TB323FU-CLX-boot-signature
+          path: signed/
+          if-no-files-found: error
+          retention-days: 1
