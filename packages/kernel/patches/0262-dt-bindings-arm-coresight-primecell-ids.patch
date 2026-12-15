@@ -1,0 +1,31 @@
+Subject: [PATCH] dt-bindings: arm: coresight: Allow TPDM and TNOC peripheral IDs
+
+Some Kaanapali systems supply the peripheral IDs in firmware. Reading
+the ID registers during AMBA enumeration can reset those systems.
+Allow the standard PrimeCell override on the two affected bindings.
+The common PrimeCell schema checks its type.
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom,coresight-tpdm.yaml b/Documentation/devicetree/bindings/arm/qcom,coresight-tpdm.yaml
+--- a/Documentation/devicetree/bindings/arm/qcom,coresight-tpdm.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom,coresight-tpdm.yaml
+@@ -45,6 +45,8 @@
+ 
+   reg:
+     maxItems: 1
++
++  arm,primecell-periphid: true
+ 
+   qcom,dsb-element-bits:
+     description:
+diff --git a/Documentation/devicetree/bindings/arm/qcom,coresight-tnoc.yaml b/Documentation/devicetree/bindings/arm/qcom,coresight-tnoc.yaml
+--- a/Documentation/devicetree/bindings/arm/qcom,coresight-tnoc.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom,coresight-tnoc.yaml
+@@ -43,6 +43,8 @@
+ 
+   reg:
+     maxItems: 1
++
++  arm,primecell-periphid: true
+ 
+   clock-names:
+     items:

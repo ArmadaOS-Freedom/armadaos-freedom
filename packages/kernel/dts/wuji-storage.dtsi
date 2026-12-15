@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "wuji-pmic.dtsi"
+
+/* Wuji .262 pairs B LDO17 and D LDO4 with the UFS device. The
+ * QMP PHY uses G LDO4 and shares D LDO1 with USB and display.
+ */
+&apps_rsc {
+	regulators-0 {
+		wuji_ufs_vcc: ldo17 {
+			regulator-name = "wuji-ufs-vcc";
+			regulator-min-microvolt = <2504000>;
+			regulator-max-microvolt = <2504000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		wuji_ufs_vccq: ldo4 {
+			regulator-name = "wuji-ufs-vccq";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-3 {
+		compatible = "qcom,pmh0110-rpmh-regulators";
+		qcom,pmic-id = "G_E0";
+
+		wuji_ufs_vdda_phy: ldo4 {
+			regulator-name = "wuji-ufs-vdda-phy";
+			regulator-min-microvolt = <912000>;
+			regulator-max-microvolt = <912000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+};
+
+&ufs_mem_hc {
+	reset-gpios = <&tlmm 217 GPIO_ACTIVE_LOW>;
+
+	vcc-supply = <&wuji_ufs_vcc>;
+	vcc-max-microamp = <1200000>;
+	vccq-supply = <&wuji_ufs_vccq>;
+	vccq-max-microamp = <1200000>;
+
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&wuji_ufs_vdda_phy>;
+	vdda-pll-supply = <&wuji_vdda12>;
+
+	status = "okay";
+};

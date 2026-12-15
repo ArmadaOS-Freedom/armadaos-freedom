@@ -8,8 +8,8 @@
  * external fixtures. The function is a pure read-only decoder: the input blob
  * is byte-compared before and after the representative call, and the whole
  * record must be reset on every call. The only exceptions are the opt-in
- * --stock-tb323fu <dtb> and --stock-tb710fu <dtb> acceptance runs, which read
- * a caller-named blob and perform the same byte comparison.
+ * --stock-tb323fu, --stock-tb710fu and --stock-tb324zc acceptance runs, which
+ * read a caller-named DTB and perform the same byte comparison.
  */
 #include <assert.h>
 #include <stdint.h>
@@ -998,6 +998,181 @@ static void test_gen5_stock_panel_root_gating(void)
     assert(info.soc == DEVICE_SOC_UNKNOWN);
 }
 
+/* The B-slot .262 DTB #8 / DTBO #35 shape, with synthetic phandles. */
+#define WUJI_MDP_PATH  "/soc/" MDSS_MDP_GEN5
+#define WUJI_SPI_WRAPPER "qcom,qupv3_4_geni_se@1ac0000"
+#define WUJI_SPI_PATH  "/soc/" WUJI_SPI_WRAPPER "/spi@1a80000"
+#define WUJI_TOUCH_PATH WUJI_SPI_PATH "/touch@0"
+#define WUJI_LCD_NODE "qcom,mdss_dsi_wuji_default_nt36523_csot_3k_dsc_vid"
+#define WUJI_OLED_NAME "rm693a0 amoled cmd mode dsi tianma panel with DSC 10bit"
+
+static const char *const wuji_stock_compat[] = {
+    "qcom,canoe-qrd", "qcom,canoe", "qcom,canoep-cdp", "qcom,canoep", "qcom,qrd"
+};
+
+enum {
+    WUJI_PANEL_LCD = 1,
+    WUJI_PANEL_OLED_DVT2,
+    WUJI_PANEL_OLED,
+    WUJI_PANEL_BRIDGE,
+};
+
+static void *new_wuji_stock(uint32_t active_panel)
+{
+    uint32_t reference[] = { active_panel };
+    void *f = new_tree();
+    int soc, mdp, wrapper, spi, touch;
+
+    set_compat(f, wuji_stock_compat,
+               sizeof(wuji_stock_compat) / sizeof(wuji_stock_compat[0]));
+    soc = add_child(f, 0, "soc");
+    mdp = add_child(f, soc, MDSS_MDP_GEN5);
+    add_panel(f, mdp, WUJI_LCD_NODE, WUJI_PANEL_LCD, BALDUR_PANEL, 1);
+    add_panel(f, mdp, "qcom,mdss_dsi_wuji_rm693a0_tianma_dvt2_cmd",
+              WUJI_PANEL_OLED_DVT2, WUJI_OLED_NAME " dvt2", 1);
+    add_panel(f, mdp, "qcom,mdss_dsi_wuji_rm693a0_tianma_dsc_cmd",
+              WUJI_PANEL_OLED, WUJI_OLED_NAME, 1);
+    add_panel(f, mdp, "qcom,mdss_dsi_ext_bridge_1080p", WUJI_PANEL_BRIDGE,
+              "ext video mode dsi bridge", 1);
+    wrapper = add_child(f, soc, WUJI_SPI_WRAPPER);
+    spi = add_child(f, wrapper, "spi@1a80000");
+    assert(fdt_setprop_string(f, spi, "compatible", "qcom,spi-geni") == 0);
+    touch = add_child(f, spi, "touch@0");
+    assert(fdt_setprop_string(f, touch, "compatible", "gt9976n_thp") == 0);
+    add_primary(f, soc, DSI_DISPLAY, "primary", reference, 1, 1);
+    return f;
+}
+
+static void test_wuji_stock_panels(void)
+{
+    static const uint32_t panels[] = { WUJI_PANEL_LCD, WUJI_PANEL_OLED_DVT2, WUJI_PANEL_OLED };
+    static const char *const canoe[] = { "qcom,canoe" };
+    struct device_info info;
+    void *f;
+
+    for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); ++i) {
+        f = new_wuji_stock(panels[i]);
+        memcpy(g_snap, f, BYTES);
+        run(f, &info);
+        assert(info.board == DEVICE_BOARD_TB324ZC && info.soc == DEVICE_SOC_SM8850);
+        assert(memcmp(f, g_snap, BYTES) == 0);
+    }
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    set_compat(f, canoe, 1);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_TB324ZC);
+}
+
+static void test_wuji_stock_other_boards(void)
+{
+    static const char *const alor[] = { "qcom,alor-qrd", "qcom,alor", "qcom,qrd" };
+    static const char *const hdk[] = { "qcom,canoep-hdk", "qcom,canoep", "qcom,hdk" };
+    static const char *const mixed_soc[] = { "qcom,canoe", "qcom,sm8750" };
+    static const char *const named_baldur[] = { "qcom,canoe", "qcom,canoep", "lenovo,baldur" };
+    struct device_info info;
+    void *f;
+
+    /* Both Alor and the CanoeP HDK ship Goodix and Wuji panel nodes. */
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    set_compat(f, alor, 3);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_BRIDGE);
+    set_compat(f, hdk, 3);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN && info.soc == DEVICE_SOC_SM8850);
+
+    /* A Canoe QRD-compatible root with both OLEDs on standby is insufficient. */
+    run(new_wuji_stock(WUJI_PANEL_BRIDGE), &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN && info.soc == DEVICE_SOC_SM8850);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    set_compat(f, mixed_soc, 2);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN && info.soc == DEVICE_SOC_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    set_compat(f, named_baldur, 3);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN && info.soc == DEVICE_SOC_SM8850);
+}
+
+static void test_wuji_stock_malformed(void)
+{
+    static const char *const disabled[] = { WUJI_SPI_PATH, WUJI_MDP_PATH };
+    static const char multi_touch[] = "gt9976n_thp\0goodix,gt9916";
+    struct device_info info;
+    void *f;
+    int node;
+
+    for (size_t i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
+        f = new_wuji_stock(WUJI_PANEL_LCD);
+        disable_node(f, fdt_path_offset(f, disabled[i]));
+        run(f, &info);
+        assert(info.board == DEVICE_BOARD_UNKNOWN);
+    }
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    node = fdt_path_offset(f, WUJI_TOUCH_PATH);
+    assert(fdt_setprop(f, node, "compatible", multi_touch, sizeof(multi_touch)) == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    assert(fdt_del_node(f, fdt_path_offset(f, WUJI_TOUCH_PATH)) == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    node = fdt_path_offset(f, WUJI_SPI_PATH);
+    assert(fdt_setprop_string(f, node, "compatible", "qcom,i2c-geni") == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    node = fdt_path_offset(f, WUJI_MDP_PATH);
+    assert(fdt_set_name(f, node, "qcom,mdss_mdp@1") == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    node = fdt_path_offset(f, WUJI_MDP_PATH "/" WUJI_LCD_NODE);
+    assert(fdt_set_name(f, node, "qcom,mdss_dsi_other_panel") == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_wuji_stock(WUJI_PANEL_LCD);
+    node = fdt_path_offset(f, "/soc/" DSI_PRIMARY);
+    assert(fdt_setprop_u32(f, node, DSI_DEFAULT, 99) == 0);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+}
+
+static void test_wuji_linux_identity(void)
+{
+    static const char *const wuji[] = { "lenovo,wuji", "qcom,kaanapali" };
+    static const char *const incomplete[] = { "lenovo,wuji" };
+    static const char *const conflict[] = { "lenovo,wuji", "qcom,kaanapali", "lenovo,baldur" };
+    struct device_info info;
+    void *f = new_tree();
+
+    set_compat(f, wuji, 2);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_TB324ZC && info.soc == DEVICE_SOC_SM8850);
+
+    f = new_tree();
+    set_compat(f, incomplete, 1);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+
+    f = new_tree();
+    set_compat(f, conflict, 3);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN && info.soc == DEVICE_SOC_SM8850);
+}
+
 static void test_missing_properties(void)
 {
     struct device_info info;
@@ -1403,6 +1578,7 @@ static int stock_accept(const char *path, enum device_board board,
     }
     device_info_read(blob, &info);
     if (info.board != board ||
+        (board == DEVICE_BOARD_TB324ZC && !device_wuji_storage_matches(blob)) ||
         info.soc != soc || memcmp(blob, copy, size)) {
         fprintf(stderr, "stock: %s board/soc/mutation mismatch\n", path);
         free(blob);
@@ -1424,7 +1600,10 @@ int main(int argc, char **argv)
         if (argc == 3 && strcmp(argv[1], "--stock-tb710fu") == 0)
             return stock_accept(argv[2], DEVICE_BOARD_TB710FU, DEVICE_SOC_SM8650,
                                 "stock-tb710fu");
-        fprintf(stderr, "usage: %s [--stock-tb323fu <dtb> | --stock-tb710fu <dtb>]\n",
+        if (argc == 3 && strcmp(argv[1], "--stock-tb324zc") == 0)
+            return stock_accept(argv[2], DEVICE_BOARD_TB324ZC, DEVICE_SOC_SM8850,
+                                "stock-tb324zc");
+        fprintf(stderr, "usage: %s [--stock-tb323fu <dtb> | --stock-tb710fu <dtb> | --stock-tb324zc <dtb>]\n",
                 argv[0]);
         return 2;
     }
@@ -1453,6 +1632,12 @@ int main(int argc, char **argv)
     test_gen5_stock_panel_bad_reference();
     test_gen5_stock_panel_disabled();
     test_gen5_stock_panel_root_gating();
+    test_wuji_stock_panels();
+    test_wuji_stock_other_boards();
+    test_wuji_stock_malformed();
+    test_wuji_linux_identity();
+    assert(!device_wuji_storage_matches(NULL));
+    assert(!device_wuji_storage_matches(new_wuji_stock(WUJI_PANEL_LCD)));
     test_missing_properties();
     test_malformed_string_list();
     test_truncated_display();

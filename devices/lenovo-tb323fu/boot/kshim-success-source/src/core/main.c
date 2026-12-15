@@ -20,6 +20,7 @@
 #endif
 #if defined(CONFIG_KSHIM_STORAGE_ENTRY_PROBE) && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
 #include <storage_probe_io.h>
+#include <storage_ufs_dma.h>
 #include <storage_probe_export.h>
 static struct storage_probe_snapshot StorageEntrySnapshot;
 const struct storage_probe_snapshot *storage_probe_entry_snapshot(void)
@@ -66,6 +67,52 @@ static __attribute__((aligned(64))) uint64_t
     RuntimeMemorySnapshot[DT_MEMORY_SNAPSHOT_BYTES / sizeof(uint64_t)];
 static __attribute__((aligned(64))) uint64_t
     MemoryOverlay[DT_MEMORY_OVERLAY_BYTES / sizeof(uint64_t)];
+
+#define KSHIM_WUJI_PROFILE (CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || \
+                            CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC || \
+                            CONFIG_KSHIM_TB324ZC_DISK_BOOT)
+
+#if CONFIG_KSHIM_TB324ZC_DISK_BOOT && !KSHIM_DISK_BOOT
+#error Wuji disk boot requires a configured disk signing key and BearSSL
+#endif
+
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
+/* The Android diagnostic carrier has two 80-byte fields. No persistent log. */
+static void wuji_storage_report(void *fdt)
+{
+    const struct storage_probe_snapshot *s = &StorageEntrySnapshot;
+    char probe[81], detail[81];
+#if CONFIG_KSHIM_UFS_READ_PROBE
+    const struct kshim_ufs_read_report *r = storage_ufs_read_entry_report();
+    int n = snprintf(probe, sizeof(probe),
+        "wr1:%u:%d:%d:%u:%u:%u:%llu:%llu:%llu", r->stage, r->status,
+        r->release_status, r->restore_verified, r->handoff_safe, r->block_size,
+        (unsigned long long)r->block_count, (unsigned long long)r->first_lba,
+        (unsigned long long)r->last_lba);
+    int m = snprintf(detail, sizeof(detail), "wg1:%x:%x:%x:%x:%u:%u:%u:%u:%x:%x",
+        r->header_crc, r->tail_crc, r->gpt_table_crc,
+        kshim_crc32(r->partition_uuid, sizeof(r->partition_uuid)),
+        s->status, s->matching_streams, r->link_before_release.phase,
+        r->power_before_release.phase, r->hcs, r->is);
+#else
+    int n = snprintf(probe, sizeof(probe), "wp1:%u:%u:%u:%u:%u:%u:%u:%u:%llx:%d",
+        s->board, s->status, s->valid, s->entry_count, s->stream_count,
+        s->streams_scanned, s->matching_streams, s->contexts_captured,
+        (unsigned long long)s->failed_address, s->read_error);
+    /* Inspect captured values only. No new MMIO or speculative DMA. */
+    static const uint32_t off[] = {0, 0x30, 0x34, 0x58, 0x78, 0x300, 0x20};
+    uint32_t reg[7] = {0};
+    for (unsigned i = 0; i < s->entry_count; ++i)
+        for (unsigned j = 0; j < 7; ++j)
+            if (s->entries[i].address == 0x1d84000U + off[j])
+                reg[j] = s->entries[i].value;
+    int m = snprintf(detail, sizeof(detail), "wh1:%x:%x:%x:%x:%x:%x:%x",
+        reg[0], reg[1], reg[2], reg[3], reg[4], reg[5], reg[6]);
+#endif
+    if (n > 0 && n < (int)sizeof(probe) && m > 0 && m < (int)sizeof(detail))
+        (void)dt_diagnostic_report_slots(fdt, probe, detail);
+}
+#endif
 
 #define PL011_UART_BASE 0x09000000ULL
 #ifndef CONFIG_KSHIM_QEMU_PLATFORM
@@ -270,6 +317,73 @@ static bool get_manifest(uint64_t linux_base,
 
     return true;
 }
+
+#if CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+static bool wuji_diagnostic_manifest(const MANIFEST_VIEW *view, uint64_t base)
+{
+    const MANIFEST_ENTRY *system, *tree, *initrd;
+    const void *fdt;
+    const char *stage;
+    int chosen;
+    uint32_t initrd_index;
+
+    if (view->manifest->header.entry_count != 5 ||
+        view->manifest->header.default_entry > 1 ||
+        view->entries[0]->flags != (MF_ENTRY_FLAG_BASE_IMAGE | MF_ENTRY_FLAG_EXECUTABLE))
+        return false;
+    system = view->entries[1];
+    tree = view->entries[2];
+    initrd = view->entries[3];
+    if (system->type != MF_ENTRY_TYPE_LINUX ||
+        system->flags != (MF_ENTRY_FLAG_EXECUTABLE | MF_ENTRY_FLAG_HAS_DEVICE_TREE_BLOB) ||
+        system->entry_offset != 0 || system->device_tree_blob_entry != 2 ||
+        tree->type != MF_ENTRY_TYPE_DTB || tree->flags != 0 ||
+        tree->size > sizeof(HandoffDtb) ||
+        initrd->type != MF_ENTRY_TYPE_BLOB || initrd->flags != 0 || !initrd->size)
+        return false;
+
+    fdt = (const void *)(uintptr_t)(base + tree->offset);
+    if (dt_validate(fdt, (size_t)tree->size) ||
+        fdt_stringlist_count(fdt, 0, "compatible") != 2 ||
+        fdt_stringlist_search(fdt, 0, "compatible", "lenovo,wuji") != 0 ||
+        fdt_stringlist_search(fdt, 0, "compatible", "qcom,kaanapali") != 1)
+        return false;
+
+    chosen = fdt_path_offset(fdt, "/chosen");
+    if (chosen < 0)
+        return false;
+    stage = dt_string(fdt, chosen, "armada,boot-stage");
+    return stage && !strcmp(stage, "maintenance") &&
+           !dt_u32(fdt, chosen, "kshim,initrd-entry", &initrd_index) && initrd_index == 3;
+}
+#endif
+
+#if CONFIG_KSHIM_TB324ZC_DISK_BOOT
+static bool wuji_disk_manifest(const MANIFEST_VIEW *view, uint64_t base)
+{
+    if (view->manifest->header.entry_count != 4 ||
+        view->manifest->header.default_entry > 2 ||
+        view->entries[0]->flags != (MF_ENTRY_FLAG_BASE_IMAGE | MF_ENTRY_FLAG_EXECUTABLE))
+        return false;
+
+    struct kshim_disk_entry normal, diagnostic;
+    const MANIFEST_ENTRY *one = view->entries[1], *two = view->entries[2];
+    return one->type == MF_ENTRY_TYPE_DISK_LINUX && two->type == MF_ENTRY_TYPE_DISK_LINUX &&
+           !kshim_disk_entry_decode((const void *)(uintptr_t)(base + one->offset), one->size, &normal) &&
+           !kshim_disk_entry_decode((const void *)(uintptr_t)(base + two->offset), two->size, &diagnostic) &&
+           !normal.diagnostic && diagnostic.diagnostic &&
+           !memcmp(normal.boot_uuid, diagnostic.boot_uuid, sizeof(normal.boot_uuid)) &&
+           !memcmp(normal.root_uuid, diagnostic.root_uuid, sizeof(normal.root_uuid));
+}
+
+static void wuji_disk_result(void *fdt, const char *stage, int rc)
+{
+    char report[81];
+    int count = snprintf(report, sizeof(report), "wuji:disk:%s:%d", stage, rc);
+    if (count > 0 && count < (int)sizeof(report))
+        (void)dt_probe_report(fdt, report);
+}
+#endif
 
 static void sync_image_cache(uint64_t address, uint64_t size)
 {
@@ -826,12 +940,9 @@ int kshim_main(
     uint64_t manifest_size)
 {
     kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_ENTRY);
-#if KSHIM_DIAGNOSTIC_DT_ONLY
-    /* DT-only diagnostic: preserve the exact incoming DT pointer before the
-     * shared validation below can clear device_tree_address to 0.  The
-     * handoff must forward the original pointer even when the blob is not a
-     * valid FDT. */
-    const uint64_t dt_only_device_tree = device_tree_address;
+#if KSHIM_DIAGNOSTIC_DT_ONLY || KSHIM_WUJI_PROFILE
+    /* Retain the original firmware pointer for the Android handoff. */
+    const uint64_t original_fdt_address = device_tree_address;
 #endif
 #if KSHIM_DIAGNOSTIC_RESOURCES_ONLY
     /* Resource-only diagnostic: preserve the exact incoming DT pointer before
@@ -858,6 +969,20 @@ int kshim_main(
         runtime_fdt = NULL;
         device_tree_address = 0;
     }
+#if KSHIM_WUJI_PROFILE
+    struct device_info device_info = {0};
+    if (runtime_fdt)
+        device_info_read(runtime_fdt, &device_info);
+#if !KSHIM_DIAGNOSTIC_DT_ONLY
+    if (device_info.board != DEVICE_BOARD_TB324ZC) {
+        if (linux_base)
+            arm64_boot_image(linux_base + 4, original_fdt_address,
+                             kernel_arg1, kernel_arg2, kernel_arg3);
+        for (;;)
+            asm volatile("wfe");
+    }
+#endif
+#endif
     /* Freeze firmware slot and boot-lock evidence before any mutation. */
     int booted_slot_source = 0;
     int boot_lock_source = 0;
@@ -865,6 +990,7 @@ int kshim_main(
                                                         &booted_slot_source);
     const int boot_lock_state = kshim_boot_lock_read_source(runtime_fdt,
                                                             &boot_lock_source);
+#if !KSHIM_DIAGNOSTIC_DT_ONLY
     /* Turn translation on before anything else touches memory.  Up to this
      * point every fetch, load and store runs uncached and strictly ordered,
      * which on this platform costs tens of seconds before the menu appears.
@@ -880,12 +1006,32 @@ int kshim_main(
     };
     const int early_mmu_status = kshim_mmu_configure_early(&early_mmu);
     kshim_boot_metrics_set_mmu(kshim_mmu_is_enabled() ? 1U : 0U, early_mmu_status);
+#endif
+#if !KSHIM_WUJI_PROFILE
     /* Read-only device info from the already validated runtime DT, collected
      * once here and handed to the menu. A NULL runtime FDT stays all-unknown;
      * there is no extra FDT probing or validation path. */
     struct device_info device_info = {0};
     if (runtime_fdt)
         device_info_read(runtime_fdt, &device_info);
+#endif
+#if CONFIG_KSHIM_STORAGE_ENTRY_PROBE || CONFIG_KSHIM_UFS_SETTINGS
+#if (CONFIG_KSHIM_TB324ZC_ANDROID_ONLY && CONFIG_KSHIM_STORAGE_ENTRY_PROBE) || CONFIG_KSHIM_TB324ZC_DISK_BOOT
+    const bool wuji_storage_ok = booted_slot == 1 && boot_lock_state == 2 &&
+        device_info.wuji_default_panel != DEVICE_WUJI_PANEL_UNKNOWN &&
+        device_wuji_storage_matches(runtime_fdt);
+#else
+    const bool wuji_storage_ok = false;
+#endif
+    if (device_info.board == DEVICE_BOARD_TB324ZC && !wuji_storage_ok) {
+        (void)dt_diagnostic_report_slots((void *)runtime_fdt, "wuji:storage-guard", "skipped");
+        prepare_boot();
+        if (linux_base)
+            arm64_boot_image(linux_base + 4, original_fdt_address,
+                             kernel_arg1, kernel_arg2, kernel_arg3);
+        for (;;) asm volatile("wfe");
+    }
+#endif
 #if defined(CONFIG_KSHIM_STORAGE_ENTRY_PROBE) && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
 #if defined(CONFIG_KSHIM_UFS_READ_PROBE) && CONFIG_KSHIM_UFS_READ_PROBE
 #if defined(CONFIG_KSHIM_UFS_READ_SCREEN) && CONFIG_KSHIM_UFS_READ_SCREEN
@@ -911,16 +1057,23 @@ int kshim_main(
     storage_probe_native_capture(device_info.board, &StorageEntrySnapshot);
 #endif
 #endif
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
+    wuji_storage_report((void *)runtime_fdt);
+#endif
     /* Early, read-only ramoops capture from the validated runtime DT, taken
      * exactly once before the memory snapshot/console/resources work.  The
      * layout starts zeroed (valid == false) so a failed capture never leaves a
      * consumable layout behind; the returned status is preserved for the
      * normal-Linux bind decision and the recovery-only entry below. */
     tb323fu_ramoops_layout ramoops_layout = {0};
+#if CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+    int ramoops_capture_status = TB323FU_RAMOOPS_ERR_NOTIMPL;
+#else
     int ramoops_capture_status = tb323fu_ramoops_capture(
         runtime_fdt,
         runtime_fdt ? fdt_totalsize(runtime_fdt) : 0,
         &ramoops_layout);
+#endif
 #if KSHIM_RAMOOPS_RECOVERY_ONLY
     /* Recovery-only entry (compile-time): runs immediately after runtime DT
      * validation and the read-only capture and before the memory snapshot,
@@ -976,16 +1129,23 @@ int kshim_main(
                           (unsigned)fdt_totalsize(runtime_fdt),
                           memory_status, ramoops_capture_status);
         int ns = snprintf(s0_report, sizeof(s0_report),
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY
+                          "wuji1:ram=%llu:panel=%u:sl=%d:%d",
+                          (unsigned long long)device_info.dt_reported_ram_bytes,
+                          (unsigned)device_info.wuji_default_panel, booted_slot,
+                          booted_slot_source);
+#else
                           "dt1:known=%u:ram=%llu",
                           (unsigned)device_info.ram_known,
                           (unsigned long long)device_info.dt_reported_ram_bytes);
+#endif
         if (np > 0 && np < (int)sizeof(probe_report) &&
             ns > 0 && ns < (int)sizeof(s0_report))
             (void)dt_diagnostic_report_slots((void *)runtime_fdt,
                                              probe_report, s0_report);
     }
     if (linux_base)
-        arm64_boot_image(linux_base + 4, dt_only_device_tree,
+        arm64_boot_image(linux_base + 4, original_fdt_address,
                          kernel_arg1, kernel_arg2, kernel_arg3);
     for (;;)
         asm volatile("wfe");
@@ -1187,12 +1347,33 @@ int kshim_main(
             (void)dt_diagnostic_report_slots((void *)runtime_fdt, "pending",
                                              "pending");
         MANIFEST_VIEW view = {0};
-        if (!get_manifest(
-                linux_base, manifest_address, manifest_size, &view)) {
+        bool manifest_ok = get_manifest(linux_base, manifest_address, manifest_size, &view);
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY
+        manifest_ok = manifest_ok && view.manifest->header.entry_count == 2 &&
+            !(view.entries[0]->flags & MF_ENTRY_FLAG_HAS_DEVICE_TREE_BLOB);
+#elif CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+        if (booted_slot != 1 || boot_lock_state != 2) {
+            char report[81];
+            snprintf(report, sizeof(report), "wuji:guard:slot=%d:lock=%d",
+                     booted_slot, boot_lock_state);
+            dt_probe_report((void *)runtime_fdt, report);
+            manifest_ok = false;
+        } else {
+            manifest_ok = manifest_ok && wuji_diagnostic_manifest(&view, linux_base);
+        }
+#elif CONFIG_KSHIM_TB324ZC_DISK_BOOT
+        manifest_ok = manifest_ok && wuji_disk_manifest(&view, linux_base);
+#endif
+        if (!manifest_ok) {
             dt_probe_report((void *)runtime_fdt, "m14:manifest=bad");
             printf("Manifest not found, booting base image\n");
             prepare_boot();
+#if KSHIM_WUJI_PROFILE
+            arm64_boot_image(linux_base + 4, original_fdt_address,
+                             kernel_arg1, kernel_arg2, kernel_arg3);
+#else
             arm64_boot_linux(linux_base, device_tree_address, 4);
+#endif
         }
 
         uint32_t consumed_action=KSHIM_ACTION_NONE;
@@ -1263,7 +1444,9 @@ int kshim_main(
                 }
             }
         }
+#if !CONFIG_KSHIM_TB324ZC_DISK_BOOT
         kshim_platform_bind_settings(storage_settings_native_session());
+#endif
 #endif
         uint32_t boot_target=0;
         bool one_shot=false;
@@ -1279,6 +1462,14 @@ int kshim_main(
         }
 #endif
         kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_HANDOFF);
+#if KSHIM_WUJI_PROFILE
+        if (selected_index == 0) {
+            dt_probe_report((void *)runtime_fdt, "wuji:android");
+            prepare_boot();
+            arm64_boot_image(linux_base + 4, original_fdt_address,
+                             kernel_arg1, kernel_arg2, kernel_arg3);
+        }
+#endif
         const MANIFEST_ENTRY *entry = view.entries[selected_index];
 #if defined(KSHIM_DISK_BOOT) && KSHIM_DISK_BOOT
         {
@@ -1329,6 +1520,12 @@ int kshim_main(
                         __asm__ volatile("msr daifset, #0xf" ::: "memory");
                         for (;;) __asm__ volatile("wfe");
                     }
+#if CONFIG_KSHIM_TB324ZC_DISK_BOOT
+                    wuji_disk_result((void *)runtime_fdt, "stage", disk_stage_rc);
+                    prepare_boot();
+                    arm64_boot_image(linux_base + 4, original_fdt_address,
+                                     kernel_arg1, kernel_arg2, kernel_arg3);
+#endif
                     entry = view.entries[0];
                     boot_target = 1;
                     disk_boot = false;
@@ -1923,7 +2120,12 @@ int kshim_main(
                 remember_selected_boot(one_shot ? 0u : 1u,0);
 #endif
                 prepare_boot();
+#if KSHIM_WUJI_PROFILE
+                arm64_boot_image(linux_base + 4, original_fdt_address,
+                                 kernel_arg1, kernel_arg2, kernel_arg3);
+#else
                 arm64_boot_linux(linux_base, device_tree_address, 4);
+#endif
             }
         }
 #if defined(CONFIG_KSHIM_UFS_SETTINGS) && CONFIG_KSHIM_UFS_SETTINGS

@@ -404,3 +404,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
+0259-dt-bindings-arm-qcom-add-lenovo-wuji.patch
+0260-dt-bindings-clock-kaanapali-gcc-cx-domain.patch
+0261-dt-bindings-remoteproc-kaanapali-soccp-pas.patch
+0262-dt-bindings-arm-coresight-primecell-ids.patch

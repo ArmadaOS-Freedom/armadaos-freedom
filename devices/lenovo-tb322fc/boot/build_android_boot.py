@@ -270,11 +270,12 @@ def probe_report_slots():
     }
 
 
-def main():
+def main(*, default_repacker=DEFAULT_REPACKER, required_stock_sha256=None,
+         description="Offline TB322FC Android-only boot packaging driver",
+         default_source_label=""):
     global OUT, WORK, LOGS, TMP, ENV
 
-    parser = argparse.ArgumentParser(
-        description="Offline TB322FC Android-only boot packaging driver")
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--stock-boot", required=True)
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--packer", required=True)
@@ -282,7 +283,7 @@ def main():
     parser.add_argument("--avbtool", required=True)
     parser.add_argument("--repacker", default=None)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--source-label", default="")
+    parser.add_argument("--source-label", default=default_source_label)
     parser.add_argument("--dt-probe-report-slots", action="store_true")
     args = parser.parse_args()
 
@@ -293,12 +294,13 @@ def main():
         "packer": os.path.abspath(args.packer),
         "unpacker": os.path.abspath(args.unpacker),
         "avbtool": os.path.abspath(args.avbtool),
-        "repacker": os.path.abspath(args.repacker or DEFAULT_REPACKER),
+        "repacker": os.path.abspath(args.repacker or default_repacker),
     }
     OUT = os.path.abspath(args.out)
 
     try:
-        return run_driver(inputs, args.source_label, args.dt_probe_report_slots)
+        return run_driver(inputs, args.source_label, args.dt_probe_report_slots,
+                          required_stock_sha256=required_stock_sha256)
     except StageError as error:
         stage, message = error.stage, error.message
     except Exception as error:  # unexpected failure still leaves evidence
@@ -370,11 +372,16 @@ def prepare_environment(inputs):
     os.chdir(WORK)
 
 
-def run_driver(inputs, source_label, dt_probe_report_slots=False):
+def run_driver(inputs, source_label, dt_probe_report_slots=False, *,
+               required_stock_sha256=None):
     prepare_environment(inputs)
 
     set_stage("validate-inputs")
     stock_boot = read_bytes(inputs["stock_boot"], "stock boot")
+    stock_digest = sha256_bytes(stock_boot)
+    if required_stock_sha256 is not None:
+        check("stock_boot:expected-sha256", stock_digest == required_stock_sha256,
+              "actual=%s expected=%s" % (stock_digest, required_stock_sha256))
     runtime = read_bytes(inputs["runtime"], "runtime shim")
 
     check("stock_boot:size", len(stock_boot) == BOOT_SIZE,
@@ -410,7 +417,9 @@ def run_driver(inputs, source_label, dt_probe_report_slots=False):
         check("tool:%s" % key, os.path.isfile(inputs[key]), inputs[key])
 
     # Source hashes for every supplied tool plus stock and runtime.
-    source_digests = {key: sha256_file(path) for key, path in inputs.items()}
+    source_digests = {"stock_boot": stock_digest}
+    source_digests.update((key, sha256_file(path)) for key, path in inputs.items()
+                          if key != "stock_boot")
     source_sizes = {key: os.path.getsize(path) for key, path in inputs.items()}
 
     stock_path = os.path.join(WORK, "StockImage")

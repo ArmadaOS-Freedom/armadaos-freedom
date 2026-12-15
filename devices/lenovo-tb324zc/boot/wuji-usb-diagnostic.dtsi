@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "wuji-usb.dtsi"
+
+/* Keep RAM diagnostics isolated as the regular Wuji board gains peripherals. */
+&mdss {
+	status = "disabled";
+};
+
+&remoteproc_adsp {
+	status = "disabled";
+};
+
+&remoteproc_cdsp {
+	status = "disabled";
+};
+
+&remoteproc_soccp {
+	status = "disabled";
+};
+
+&ufs_mem_hc {
+	status = "disabled";
+};

@@ -834,6 +834,7 @@ static int menu_format_device_info(struct menu_selection *menu)
              info->board == DEVICE_BOARD_TB322FC ? "TB322FC" :
              info->board == DEVICE_BOARD_TB323FU ? "TB323FU" :
              info->board == DEVICE_BOARD_TB710FU ? "TB710FU" :
+             info->board == DEVICE_BOARD_TB324ZC ? "TB324ZC" :
              kshim_menu_text(KSHIM_TEXT_UNKNOWN));
     snprintf(menu->info_values[1], sizeof(menu->info_values[1]), "%s",
              info->soc == DEVICE_SOC_SM8750 ? "SM8750" :
@@ -895,6 +896,7 @@ static const char *settings_board_name(enum device_board board)
     if (board == DEVICE_BOARD_TB322FC) return kshim_menu_text(KSHIM_TEXT_BOARD_TB322FC_NAME);
     if (board == DEVICE_BOARD_TB323FU) return kshim_menu_text(KSHIM_TEXT_BOARD_TB323FU_NAME);
     if (board == DEVICE_BOARD_TB710FU) return kshim_menu_text(KSHIM_TEXT_BOARD_TB710FU_NAME);
+    if (board == DEVICE_BOARD_TB324ZC) return kshim_menu_text(KSHIM_TEXT_BOARD_TB324ZC_NAME);
     return kshim_menu_text(KSHIM_TEXT_DEVICE_UNKNOWN);
 }
 /* Localized platform code for a board. */
@@ -903,6 +905,7 @@ static const char *settings_board_code(enum device_board board)
     if (board == DEVICE_BOARD_TB322FC) return kshim_menu_text(KSHIM_TEXT_DEVICE_TB322FC_NAME);
     if (board == DEVICE_BOARD_TB323FU) return kshim_menu_text(KSHIM_TEXT_DEVICE_TB323FU_NAME);
     if (board == DEVICE_BOARD_TB710FU) return kshim_menu_text(KSHIM_TEXT_DEVICE_TB710FU_NAME);
+    if (board == DEVICE_BOARD_TB324ZC) return kshim_menu_text(KSHIM_TEXT_BOARD_TB324ZC_NAME);
     return kshim_menu_text(KSHIM_TEXT_UNKNOWN);
 }
 /* Row index of the selectable Default-page row that matches the resolved
@@ -1406,9 +1409,10 @@ static int menu_fill_settings(struct menu_selection *menu)
     }
 
     /* Device page: auto / TB322FC / TB323FU / back. The manual rows only
-     * disambiguate the two Y700 generations; on a detected TB710FU they stay
-     * in place (row indices are the stored choice) but are unavailable. */
-    const int y700_manual = !(menu->info && menu->info->board == DEVICE_BOARD_TB710FU);
+     * disambiguate the Gen4/Gen5 shared boot profile. Keep row indices
+     * stable for other identified boards. */
+    const int y700_manual = !menu->info ||
+        (menu->info->board != DEVICE_BOARD_TB710FU && menu->info->board != DEVICE_BOARD_TB324ZC);
     snprintf(menu->device_auto_name, sizeof(menu->device_auto_name),
              kshim_menu_text(KSHIM_TEXT_DEVICE_AUTO_FMT),
              settings_board_name(menu->info ? menu->info->board : DEVICE_BOARD_UNKNOWN));
@@ -2111,8 +2115,16 @@ static int platform_select(uint64_t fdt, const char *const *names,
         kshim_boot_metrics_record_once(KSHIM_BOOT_STAGE_ENTRIES);
         kshim_lvgl_set_countdown(&Lvgl, menu.timeout);
         uint64_t start = get_current_time();
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+        unsigned frames = 0;
+        bool timed_out = false;
+#endif
         for (;;) {
             menu_frame();
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+            if (frames != UINT32_MAX)
+                ++frames;
+#endif
             if (menu.timeout && kshim_lvgl_has_interacted(&Lvgl)) {
                 menu.timeout = 0;
                 kshim_lvgl_set_countdown(&Lvgl, 0);
@@ -2143,11 +2155,24 @@ static int platform_select(uint64_t fdt, const char *const *names,
             if (menu.timeout && menu_default_allowed(&menu) &&
                 get_current_time() - start >= (uint64_t)menu.timeout) {
                 *selected = menu.original_initial;
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+                timed_out = true;
+#endif
                 break;
             }
             (void)delay(5000);
         }
         if (!status) {
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+            char report[81];
+            const int n = snprintf(report, sizeof(report),
+                "wujiui:f=%u:wait=%u:w=%u:h=%u:st=%u:fmt=%u:lw=%u:lh=%u",
+                frames, (unsigned)timed_out, Framebuffer.width,
+                Framebuffer.height, Framebuffer.stride,
+                (unsigned)Framebuffer.format, Lvgl.LogicalWidth, Lvgl.LogicalHeight);
+            if (n > 0 && n < (int)sizeof(report))
+                (void)dt_probe_report_slot((void *)(uintptr_t)fdt, 0, report);
+#endif
 #if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY
             int close = kshim_platform_prepare_handoff();
             ui_probe_report((void *)(uintptr_t)fdt, close, *selected);
@@ -2171,9 +2196,14 @@ static int platform_select(uint64_t fdt, const char *const *names,
      * caller's original initial row is the Android payload. Cleanup above has
      * already succeeded, so resolve the caller's original index directly and
      * skip serial_select and its extra build_keys/poll for this case only. */
-    if (!gui_entered && info && info->board == DEVICE_BOARD_TB322FC &&
+    if (!gui_entered && info &&
+        (info->board == DEVICE_BOARD_TB322FC ||
+         info->board == DEVICE_BOARD_TB324ZC) &&
         roles && menu.initial_caller < count &&
         roles[menu.initial_caller] == KSHIM_MENU_ROLE_ANDROID) {
+#if CONFIG_KSHIM_TB324ZC_ANDROID_ONLY || CONFIG_KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+        (void)dt_probe_report_slot((void *)(uintptr_t)fdt, 0, "wujiui:no-gui");
+#endif
         *selected = menu.initial_caller;
         return 0;
     }
