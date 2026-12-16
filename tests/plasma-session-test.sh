@@ -76,12 +76,13 @@ printf '%s\n' \
 cat >"$tmp/bin/kreadconfig6" <<'KREADCONFIG'
 #!/usr/bin/env bash
 set -eu
-file= group= key=
+file= group= key= type=
 while (($#)); do
     case "$1" in
         --file) file=$2; shift 2 ;;
         --group) group=$2; shift 2 ;;
         --key) key=$2; shift 2 ;;
+        --type) type=$2; shift 2 ;;
         *) shift ;;
     esac
 done
@@ -91,12 +92,23 @@ case "$file" in
     *) path="$config_home/$file" ;;
 esac
 printf '%s %s %s\n' "$path" "$group" "$key" >>"$ARMADA_TEST_KREADCONFIG_LOG"
-[[ -f "$path" ]] || exit 0
-awk -v group="$group" -v key="$key" '
+value=$(awk -v group="$group" -v key="$key" '
     /^\[/ { section = substr($0, 2, length($0) - 2); next }
     section == group && index($0, key "=") == 1 { print substr($0, length(key) + 2); exit }
-' "$path"
+' "$path" 2>/dev/null || true)
+if [[ "$type" == bool ]]; then
+    [[ "$value" == true ]]
+else
+    printf '%s\n' "$value"
+fi
 KREADCONFIG
+cat >"$tmp/bin/udevadm" <<'UDEVADM'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == 'info --export-db --subsystem-match=input --sysname-match=event[0-9]* --initialized-match' ]]
+printf '%s\n' "$*" >>"$ARMADA_TEST_UDEV_LOG"
+cat "$ARMADA_TEST_UDEV_DB"
+UDEVADM
 chmod +x "$tmp/bin"/*
 
 session() {
@@ -118,7 +130,8 @@ session() {
         ARMADA_TEST_STARTPLASMA_ENV="$tmp/startplasma-env" \
         ARMADA_TEST_ENVMANAGER="$tmp/envmanager" ARMADA_DEVICE_ID=test-device \
         ARMADA_KREADCONFIG="$tmp/bin/kreadconfig6" ARMADA_TEST_KREADCONFIG_LOG="$tmp/kreadconfig" \
-        ARMADA_PLASMA_LOCALE_HELPER="$LOCALE_HELPER" \
+        ARMADA_PLASMA_LOCALE_HELPER="$LOCALE_HELPER" ARMADA_UDEVADM="$tmp/bin/udevadm" \
+        ARMADA_TEST_UDEV_LOG="$tmp/udev.log" ARMADA_TEST_UDEV_DB="$tmp/input.db" \
         "${extra[@]}" \
         "$SESSION" "$@"
 }
@@ -269,6 +282,67 @@ printf 'saved layout\n' >"$kwin/kwinoutputconfig.json"
 session "$home" nested desktop
 args
 [[ "${#actual[@]}" == 15 && "${actual[13]}" == "$child_env /usr/bin/plasmashell" ]]
+
+cat >"$tmp/usb-keyboard.db" <<'UDEVDB'
+P: /devices/platform/xhci/usb1/1-1/input/input1/event1
+E: ID_BUS=usb
+E: ID_INPUT_KEYBOARD=1
+UDEVDB
+cp "$tmp/usb-keyboard.db" "$tmp/input.db"
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg && ! -e "$tmp/udev.log" ]]
+
+printf '[NestedDesktop]\nPreferUsbKeyboard=false\n' >"$home/armada-plasma-sessionrc"
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg && ! -e "$tmp/udev.log" ]]
+
+printf '[NestedDesktop]\nPreferUsbKeyboard=true\n' >"$home/armada-plasma-sessionrc"
+printf '[Wayland]\nVirtualKeyboardMode=0\n' >"$home/kwinrc"
+session "$home" nested desktop
+args
+[[ "$(envval XDG_CONFIG_DIRS)" == /etc/xdg ]]
+[[ "${actual[10]}" == --inputmethod && "${actual[11]}" == /usr/bin/plasma-keyboard ]]
+[[ "$(<"$kwin/kwinrc")" == $'[Wayland]\nVirtualKeyboardMode=0' ]]
+
+# The gamepad, virtual keys and keyboard belonging to a different seat do not qualify.
+cat >"$tmp/input.db" <<'UDEVDB'
+P: /devices/platform/xhci/usb1/1-2/input/input2/event2
+E: ID_BUS=usb
+E: ID_INPUT_JOYSTICK=1
+
+P: /devices/virtual/input/input3/event3
+E: ID_BUS=usb
+E: ID_INPUT_KEYBOARD=1
+
+P: /devices/platform/xhci/usb1/1-3/input/input4/event4
+E: ID_BUS=usb
+E: ID_INPUT_KEYBOARD=1
+E: ID_SEAT=seat1
+
+P: /devices/platform/spi/input/input5/event5
+E: ID_INPUT_KEY=1
+UDEVDB
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg ]]
+
+rm "$tmp/input.db"
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg ]]
+
+cp "$tmp/usb-keyboard.db" "$tmp/input.db"
+printf 'E: ID_SEAT=seat0\n' >>"$tmp/input.db"
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /etc/xdg ]]
+
+: >"$tmp/udev.log"
+extra=(XDG_SEAT=seat1)
+session "$home" nested desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg ]]
+extra=()
+session "$home" nested mobile
+[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/test/home/.config/plasma-mobile:/etc/xdg ]]
+session "$home" bottom desktop
+[[ "$(envval XDG_CONFIG_DIRS)" == /etc/xdg && ! -s "$tmp/udev.log" ]]
 
 : >"$log"
 extra=(ARMADA_TEST_NESTED_UNITS=armada-plasma-nested-1.service)
