@@ -1,0 +1,101 @@
+From: Joonhoe Kim <26rote@gmail.com>
+Subject: [PATCH] Input: aw86927 - stop queuing effects after close
+
+Block new playback requests before synchronously draining the worker
+at input close. Drain and disable the worker before resetting the chip
+on driver cleanup or shutdown. Initialize the worker before
+registering the reset action since registration itself can fail.
+
+Adapt the posted v4 follow-up used by tb323fu-linux kernel-t71 while
+preserving the Freedom suspend failure replay and cleared resume level.
+
+Source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0222b-Input-aw86927-upgrade-0222-to-v4-open-close-guard.patch
+---
+
+diff --git a/drivers/input/misc/aw86927.c b/drivers/input/misc/aw86927.c
+--- a/drivers/input/misc/aw86927.c
++++ b/drivers/input/misc/aw86927.c
+@@ -205,6 +205,7 @@
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
+ 	bool suspended;
++	bool enabled;
+ 	u16 level;
+ };
+ 
+@@ -367,6 +368,9 @@
+ 	struct aw86927_data *haptics = input_get_drvdata(dev);
+ 	int level;
+ 
++	if (!READ_ONCE(haptics->enabled))
++		return 0;
++
+ 	level = effect->u.rumble.strong_magnitude;
+ 	if (!level)
+ 		level = effect->u.rumble.weak_magnitude;
+@@ -446,14 +450,28 @@
+ 	return 0;
+ }
+ 
++static int aw86927_open(struct input_dev *input)
++{
++	struct aw86927_data *haptics = input_get_drvdata(input);
++
++	WRITE_ONCE(haptics->enabled, true);
++
++	return 0;
++}
++
+ static void aw86927_close(struct input_dev *input)
+ {
+ 	struct aw86927_data *haptics = input_get_drvdata(input);
+ 	struct device *dev = &haptics->client->dev;
+ 	int err;
+ 
++	/* Stop the memless effect timer from queuing work during close. */
++	scoped_guard(spinlock_irq, &input->event_lock) {
++		WRITE_ONCE(haptics->enabled, false);
++		WRITE_ONCE(haptics->level, 0);
++	}
++
+ 	cancel_work_sync(&haptics->play_work);
+-	WRITE_ONCE(haptics->level, 0);
+ 
+ 	err = aw86927_stop(haptics);
+ 	if (err)
+@@ -815,6 +833,7 @@
+ {
+ 	struct aw86927_data *haptics = data;
+ 
++	disable_work_sync(&haptics->play_work);
+ 	gpiod_set_value_cansleep(haptics->reset_gpio, 1);
+ }
+ 
+@@ -845,6 +864,8 @@
+ 	if (IS_ERR(haptics->reset_gpio))
+ 		return dev_err_probe(haptics->dev, PTR_ERR(haptics->reset_gpio),
+ 				     "Failed to get reset gpio\n");
++
++	INIT_WORK(&haptics->play_work, aw86927_haptics_play_work);
+ 
+ 	err = devm_add_action_or_reset(haptics->dev, aw86927_reset, haptics);
+ 	if (err)
+@@ -887,9 +908,8 @@
+ 	if (err)
+ 		return dev_err_probe(haptics->dev, err, "Failed to request threaded irq\n");
+ 
+-	INIT_WORK(&haptics->play_work, aw86927_haptics_play_work);
+-
+ 	haptics->input_dev->name = "aw86927-haptics";
++	haptics->input_dev->open = aw86927_open;
+ 	haptics->input_dev->close = aw86927_close;
+ 
+ 	input_set_drvdata(haptics->input_dev, haptics);
+@@ -925,7 +945,6 @@
+ {
+ 	struct aw86927_data *haptics = i2c_get_clientdata(client);
+ 
+-	disable_work_sync(&haptics->play_work);
+ 	aw86927_reset(haptics);
+ }
+ 
