@@ -117,6 +117,7 @@ class AutoRotate:
         self.setting = setting
         self.default = default if default in FIXED else "normal"
         self.claimed = False
+        self.claim_requested = False
         self.present = True
         # What this service last set; None when it has not rotated the display.
         self.applied = None
@@ -126,15 +127,17 @@ class AutoRotate:
         try:
             setting = self.setting()
             if setting != AUTO:
-                # Not selected: no sensor claim, and put back what the user
-                # chose (or the device default) if this service had rotated.
-                self.release()
-                if self.applied is not None:
-                    target = setting or self.default
-                    if target != self.applied:
-                        self.rotate(target)
-                        LOG.info("Automatic rotation off, Game Mode back to %s", target)
-                    self.applied = None
+                # Restore the display before waiting for a sensor reply.
+                # Release the sensor even if Gamescope is not ready.
+                try:
+                    if self.applied is not None:
+                        target = setting or self.default
+                        if target != self.applied:
+                            self.rotate(target)
+                            LOG.info("Automatic rotation off, Game Mode back to %s", target)
+                        self.applied = None
+                finally:
+                    self.release()
                 self.last_error = None
                 return True
             # Between SensorProxy instances there is nothing to ask; the name
@@ -145,6 +148,8 @@ class AutoRotate:
             if not props.get("HasAccelerometer"):
                 return True
             if not self.claimed:
+                # SensorProxy can register the claim before its reply.
+                self.claim_requested = True
                 self.sensor.claim()
                 self.claimed = True
                 props = self.sensor.properties()
@@ -170,20 +175,25 @@ class AutoRotate:
 
     def owner_changed(self, owner):
         self.claimed = False
+        self.claim_requested = False
         self.present = bool(owner)
         if owner:
             self.refresh()
 
     def release(self):
-        if self.claimed:
+        if self.claim_requested:
+            # An unanswered release may have succeeded. Reclaim if the
+            # user selects auto again, or retry release on the next refresh.
             self.claimed = False
-            try:
-                self.sensor.release()
-            except RuntimeError:
-                pass
+            self.sensor.release()
+            self.claim_requested = False
 
     def close(self):
-        self.release()
+        try:
+            self.release()
+        except RuntimeError:
+            # SensorProxy also drops claims when this bus client exits.
+            pass
 
 
 def main(argv):

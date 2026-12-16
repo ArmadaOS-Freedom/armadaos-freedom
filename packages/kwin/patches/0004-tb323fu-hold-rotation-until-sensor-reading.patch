@@ -1,0 +1,23 @@
+Preserve the internal panel transform when the accelerometer has no sample
+
+The Y700 Next rotation helper avoids a transient flip on screen wake.
+Keep the current transform in KWin and let the next sensor sample update it.
+
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/display/rotsync/y700-keeprot.c
+
+--- a/src/outputconfigurationstore.cpp
++++ b/src/outputconfigurationstore.cpp
+@@ -125,7 +125,12 @@
+     case AccelerometerOrientation::FaceDown:
+         return;
+     case AccelerometerOrientation::Undefined:
+-        changeset->transform = changeset->manualTransform;
++        // The accelerometer subscription can briefly have no reading on wake.
++        if (outputs.size() == 1 && qgetenv("ARMADA_DEVICE_ID") == "lenovo-tb323fu") {
++            changeset->transform = (*output)->transform();
++        } else {
++            changeset->transform = changeset->manualTransform;
++        }
+         return;
+     }
+ }

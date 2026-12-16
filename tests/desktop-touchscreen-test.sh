@@ -174,6 +174,18 @@ assert_eq "$(dt_value ARMADA_DEVICE_ID 'AYN Odin 3')" ayn-odin-3 'explicit model
 write_dt_model 'Lenovo Legion Y700 Gen4'
 assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb322fc 'gen4 fallback device id'
 
+# TB323FU: either exact compatible identifies Baldur even with variant model text.
+write_dt_model 'Lenovo Legion Y700 (Gen 5)'
+write_dt_compatible 'lenovo,baldur' 'qcom,kaanapali'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb323fu 'baldur compatible device id'
+assert_eq "$(dt_value ARMADA_PRIMARY_TOUCHSCREEN)" "$TOUCHSCREEN" 'baldur touchscreen profile'
+assert_eq "$(dt_value ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION)" "$IDENTITY_CALIBRATION" 'baldur desktop calibration'
+write_dt_compatible 'qcom,kaanapali' 'lenovo,tb323fu'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb323fu 'tb323fu second compatible device id'
+assert_eq "$(dt_value ARMADA_DEVICE_ID 'AYN Odin 3')" ayn-odin-3 'explicit model over tb323fu compatible'
+write_dt_compatible 'qcom,kaanapali' 'lenovo,baldur-rev2'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" unknown 'baldur-rev2 is not an exact match'
+
 # TB710FU: the exact compatible selects its profile, also behind qcom,sm8650.
 write_dt_model 'Some Unrecognized Board'
 write_dt_compatible 'lenovo,tb710fu' 'qcom,sm8650'
@@ -215,7 +227,13 @@ printf '%s\n' \
     '#!/usr/bin/env bash' \
     'printf '\''%s\n'\'' "$*" >> "$GDBUS_LOG"' \
     'exit "${GDBUS_FAIL:-0}"' > "$stub_bin/gdbus"
-printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub_bin/kscreen-doctor"
+cat > "$stub_bin/kscreen-doctor" <<'KSCREEN'
+#!/usr/bin/env bash
+if [[ "$1" == -j ]]; then
+    printf '%s\n' '{"outputs":[{"name":"DSI-1","connected":true},{"name":"DSI-2","connected":true}]}'
+fi
+exit 0
+KSCREEN
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub_bin/dbus-update-activation-environment"
 printf '%s\n' \
     '#!/usr/bin/env bash' \
