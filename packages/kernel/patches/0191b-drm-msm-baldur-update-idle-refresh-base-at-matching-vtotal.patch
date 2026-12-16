@@ -1,0 +1,44 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] drm/msm/dpu: baldur: refresh the idle base on a matching VFP commit
+
+A userspace 60 Hz modeset can match the vtotal already programmed by
+idle refresh under a 120 Hz base. Record the new base and restart auto
+idle timing before skipping the duplicate hardware update. The next
+touch or commit can then restore the selected 60 Hz mode.
+
+Adapt the seamless mode change from Y700-Next patch 1065 for Freedom's
+idle policy and delay. The DSI guard still excludes external encoders.
+
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y28/base-patches/1065-drm-msm-dpu-baldur-idle-refresh-fixes.patch#L109-L136
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2849,16 +2849,22 @@
+ 		return;
+ 	}
+ 
+-	if (dpu_enc->phys_encs[0]->cached_mode.vtotal == mode->vtotal ||
+-	    dpu_enc->disp_info.intf_type != INTF_DSI)
+-		return;
+-	/* idle refresh: a real VFP-only mode change resets the idle base */
++	if (dpu_enc->disp_info.intf_type != INTF_DSI)
++		return;
++
++	/* An explicit mode change resets the idle base even if it is already live. */
+ 	if (dpu_enc == READ_ONCE(idle_refresh_enc)) {
+ 		drm_mode_copy(&dpu_enc->idle_refresh_base_mode, mode);
+ 		dpu_enc->idle_refresh_base_vt = mode->vtotal;
+ 		WRITE_ONCE(dpu_enc->idle_refresh_live_vt, mode->vtotal);
+ 		dpu_enc->idle_refresh_last_kick = jiffies;
+-	}
++		if (READ_ONCE(idle_refresh_policy) == 2)
++			mod_delayed_work(system_highpri_wq, &dpu_enc->idle_refresh_work,
++					 msecs_to_jiffies(idle_refresh_ms60));
++	}
++
++	if (dpu_enc->phys_encs[0]->cached_mode.vtotal == mode->vtotal)
++		return;
+ 
+ 	DPU_DEBUG_ENC(dpu_enc, "seamless vtotal %d -> %d\n",
+ 		      dpu_enc->phys_encs[0]->cached_mode.vtotal, mode->vtotal);
