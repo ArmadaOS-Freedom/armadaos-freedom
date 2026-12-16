@@ -128,11 +128,34 @@ stub_bin="$TEST_ROOT/bin"
 mkdir -p "$stub_bin"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub_bin/dbus-update-activation-environment"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub_bin/device-env"
-printf '%s\n' \
-    '#!/usr/bin/env bash' \
-    'printf '\''%s\n'\'' "$*" >> "$KSCREEN_LOG"' \
-    'if [[ "$*" == *".rotation."* && "${KSCREEN_FAIL_ROTATION:-0}" == 1 ]]; then exit 1; fi' \
-    'exit 0' > "$stub_bin/kscreen-doctor"
+cat > "$stub_bin/kscreen-doctor" <<'KSCREEN'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$KSCREEN_LOG"
+case "$1" in
+    -o)
+        # Listing succeeds as soon as any monitor appears.
+        echo 'Output: 1 DP-1'
+        ;;
+    -j)
+        query="$(grep -xc -- -j "$KSCREEN_LOG")"
+        case "$KSCREEN_DSI:$query" in
+            late:1|missing:*)
+                echo '{"outputs":[{"name":"DP-1","connected":true},{"name":"DSI-10","connected":true}]}'
+                ;;
+            late:2)
+                echo '{"outputs":[{"name":"DP-1","connected":true},{"name":"DSI-1","connected":false}]}'
+                ;;
+            *)
+                echo '{"outputs":[{"name":"DP-1","connected":true},{"name":"DSI-1","connected":true}]}'
+                echo 'trailing diagnostic'
+                ;;
+        esac
+        ;;
+    *.rotation.*) exit "$KSCREEN_FAIL_ROTATION" ;;
+esac
+exit 0
+KSCREEN
+printf '%s\n' '#!/usr/bin/env bash' 'printf '\''%s\n'\'' "$*" >> "$SLEEP_LOG"' > "$stub_bin/sleep"
 printf '%s\n' \
     '#!/usr/bin/env bash' \
     'printf '\''setup\n'\'' >> "$SETUP_LOG"' \
@@ -157,7 +180,9 @@ run_bootstrap() {
         ARMADA_SECONDARY_TOUCHSCREEN= \
         KSCREEN_LOG="$KSCREEN_LOG" \
         SETUP_LOG="$SETUP_LOG" \
+        SLEEP_LOG="$SLEEP_LOG" \
         KSCREEN_FAIL_ROTATION="${KSCREEN_FAIL_ROTATION:-0}" \
+        KSCREEN_DSI="${KSCREEN_DSI:-ready}" \
         "$BOOTSTRAP"
 }
 
@@ -165,6 +190,7 @@ e2e_config="$TEST_ROOT/e2e"
 e2e_state="$e2e_config/armada"
 KSCREEN_LOG="$TEST_ROOT/kscreen.log"
 SETUP_LOG="$TEST_ROOT/setup.log"
+SLEEP_LOG="$TEST_ROOT/sleep.log"
 : > "$KSCREEN_LOG"
 : > "$SETUP_LOG"
 KSCREEN_FAIL_ROTATION=1 run_bootstrap "$e2e_config"
@@ -182,6 +208,26 @@ kscreen_calls="$(wc -l < "$KSCREEN_LOG")"
 run_bootstrap "$e2e_config"
 assert_eq "$(wc -l < "$SETUP_LOG")" 1 'dual setup rerun count'
 assert_eq "$(wc -l < "$KSCREEN_LOG")" "$kscreen_calls" 'kscreen no-op rerun'
+
+late_config="$TEST_ROOT/late"
+: > "$KSCREEN_LOG"
+: > "$SLEEP_LOG"
+KSCREEN_DSI=late run_bootstrap "$late_config"
+assert_eq "$(<"$KSCREEN_LOG")" $'-j\n-j\n-j\noutput.DSI-1.rotation.left\noutput.DSI-1.scale.1.5' \
+    'wait for the exact connected internal output before touching settings'
+assert_eq "$(<"$SLEEP_LOG")" $'2\n2' 'delay while the internal output is missing'
+assert_file "$late_config/armada/desktop-rotation.done" 'v1|test-dual|DSI-1|left'
+assert_file "$late_config/armada/desktop-scale.done" 'v1|test-dual|DSI-1|1.5'
+
+missing_config="$TEST_ROOT/missing"
+: > "$KSCREEN_LOG"
+: > "$SLEEP_LOG"
+KSCREEN_DSI=missing run_bootstrap "$missing_config"
+assert_eq "$(<"$KSCREEN_LOG")" $'-j\n-j\n-j\n-j\n-j' 'no apply on external-only display'
+assert_eq "$(<"$SLEEP_LOG")" $'2\n2\n2\n2' 'bounded internal output wait'
+[[ ! -e "$missing_config/armada/desktop-rotation.done" ]]
+[[ ! -e "$missing_config/armada/desktop-scale.done" ]]
+[[ ! -e "$missing_config/armada/desktop-dual-screen.done" ]]
 
 bash -n "$BOOTSTRAP" "$LIB"
 
