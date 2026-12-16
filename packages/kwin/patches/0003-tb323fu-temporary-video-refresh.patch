@@ -1,0 +1,392 @@
+From: ArmadaOS Freedom contributors
+Subject: [PATCH] kwin: keep TB323FU video refresh modes session-local
+
+Apply a temporary mode only for the active fullscreen client on the
+single internal display. Keep the desktop preference intact and let
+regular output configuration take control. Release the temporary mode
+when its session-bus owner disappears. Retry rejected restorations
+while the session is active, and rearm on a genuine wake or session
+transition without overriding a newer display configuration.
+
+diff --git a/src/core/outputconfiguration.h b/src/core/outputconfiguration.h
+--- a/src/core/outputconfiguration.h
++++ b/src/core/outputconfiguration.h
+@@ -91,6 +91,7 @@
+          * when automatically adjusting the brightness of a monitor, etc.
+          */
+         System,
++        VideoPlayback,
+     };
+     Source source = Source::System;
+ 
+diff --git a/src/workspace.h b/src/workspace.h
+--- a/src/workspace.h
++++ b/src/workspace.h
+@@ -14,6 +14,7 @@
+ #pragma once
+ 
+ // kwin
++#include "core/output.h"
+ #include "options.h"
+ #include "sm.h"
+ #include "utils/common.h"
+@@ -23,12 +24,14 @@
+ #include <netwm_def.h>
+ // Qt
+ #include <QList>
++#include <QPointer>
+ #include <QStringList>
+ #include <QTimer>
+ // std
+ #include <expected>
+ #include <functional>
+ #include <memory>
++#include <optional>
+ 
+ class KConfig;
+ class KConfigGroup;
+@@ -436,6 +439,8 @@
+      * instead of Platform::applyOutputChanges().
+      */
+     std::expected<void, OutputError> applyOutputConfiguration(OutputConfiguration &config);
++    bool setVideoRefreshRate(int pid, int hz);
++    bool clearVideoRefreshRate(bool endSession);
+     void updateXwaylandScale();
+ 
+     void setActivationToken(const QString &token, UInt32Serial serial, const QString &appId);
+@@ -765,6 +770,23 @@
+     std::shared_ptr<FileDescriptor> m_sleepInhibitor;
+     bool m_sleepPending = false;
+ 
++    bool videoRefreshRestoreReady() const;
++    void scheduleVideoRefreshRestore();
++    void retryVideoRefreshRestore();
++    bool restoreVideoRefreshRate();
++
++    struct VideoRefreshMode {
++        QPointer<BackendOutput> output;
++        OutputModeline original;
++        OutputModeline applied;
++        bool restoreRequested = false;
++    };
++    std::optional<VideoRefreshMode> m_videoRefreshMode;
++    bool m_videoRefreshBlocked = false;
++    bool m_videoRefreshSession = false;
++    QTimer m_videoRefreshRestoreTimer;
++    int m_videoRefreshRestoreRetries = 0;
++
+ private:
+     friend Workspace *workspace();
+ };
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -83,6 +83,7 @@
+ #include <QCryptographicHash>
+ #include <QDBusConnection>
+ #include <QDBusPendingCall>
++#include <QFile>
+ #include <QMetaProperty>
+ #include <ranges>
+ 
+@@ -381,8 +382,13 @@
+         m_sleepPending = true;
+         requestDpmsState(DpmsState::Off);
+     });
++    m_videoRefreshRestoreTimer.setSingleShot(true);
++    connect(&m_videoRefreshRestoreTimer, &QTimer::timeout, this, &Workspace::retryVideoRefreshRestore);
++    connect(this, &Workspace::dpmsStateChanged, this, &Workspace::scheduleVideoRefreshRestore);
++    connect(kwinApp()->session(), &Session::activeChanged, this, &Workspace::scheduleVideoRefreshRestore);
+     connect(kwinApp()->session(), &Session::awoke, this, [this]() {
+         m_sleepPending = false;
++        scheduleVideoRefreshRestore();
+     });
+ 
+     m_sleepInhibitor = kwinApp()->session()->delaySleep("turning screens off");
+@@ -541,10 +547,151 @@
+     _self = nullptr;
+ }
+ 
++static bool isBaldur()
++{
++    QFile compatible(QStringLiteral("/sys/firmware/devicetree/base/compatible"));
++    return compatible.open(QIODevice::ReadOnly)
++        && compatible.readAll().split('\0').contains(QByteArrayLiteral("lenovo,baldur"));
++}
++
++bool Workspace::setVideoRefreshRate(int pid, int hz)
++{
++    if (m_videoRefreshBlocked || (hz != 60 && hz != 120) || pid <= 0
++        || m_sleepPending || m_dpms != DpmsState::On || !waylandServer()
++        || waylandServer()->isScreenLocked() || !activeWindow()
++        || !activeWindow()->isFullScreen() || activeWindow()->pid() != pid || !isBaldur()) {
++        return false;
++    }
++
++    const auto outputs = kwinApp()->outputBackend()->outputs();
++    if (outputs.size() != 1) {
++        return false;
++    }
++    BackendOutput *panel = outputs.front();
++    const auto current = panel->currentMode();
++    if (!panel->isInternal() || !panel->isEnabled() || !current
++        || panel->isNonDesktop() || panel->isPlaceholder() || panel->vrrPolicy() != VrrPolicy::Never) {
++        return false;
++    }
++
++    if (m_videoRefreshMode && (m_videoRefreshMode->output != panel
++                              || m_videoRefreshMode->applied != current->modeline())) {
++        return false;
++    }
++    const auto original = m_videoRefreshMode ? m_videoRefreshMode->original : current->modeline();
++    if (static_cast<int>((original.refreshRate() + 500) / 1000) < hz) {
++        return false;
++    }
++
++    std::shared_ptr<OutputMode> target;
++    for (const auto &mode : panel->modes()) {
++        if (mode->size() != original.size() || static_cast<int>((mode->refreshRate() + 500) / 1000) != hz
++            || mode->isRemoved() || mode->flags().testAnyFlags(OutputModeline::Flag::Custom | OutputModeline::Flag::Generated)) {
++            continue;
++        }
++        if (target) {
++            return false;
++        }
++        target = mode;
++    }
++    if (!target) {
++        return false;
++    }
++    const auto modeline = target->modeline();
++    if (current->modeline() != modeline) {
++        OutputConfiguration config;
++        config.source = OutputConfiguration::Source::VideoPlayback;
++        config.changeSet(panel)->currentMode = modeline;
++        if (!applyOutputConfiguration(config)) {
++            return false;
++        }
++        m_videoRefreshMode = VideoRefreshMode{panel, original, modeline};
++    } else if (m_videoRefreshMode) {
++        m_videoRefreshMode->restoreRequested = false;
++    }
++    m_videoRefreshRestoreTimer.stop();
++    m_videoRefreshSession = true;
++    return true;
++}
++
++bool Workspace::videoRefreshRestoreReady() const
++{
++    return m_videoRefreshMode && m_videoRefreshMode->restoreRequested
++        && !m_sleepPending && m_dpms == DpmsState::On && kwinApp()->session()->isActive();
++}
++
++void Workspace::scheduleVideoRefreshRestore()
++{
++    if (videoRefreshRestoreReady() && !m_videoRefreshRestoreTimer.isActive()) {
++        m_videoRefreshRestoreRetries = 3;
++        m_videoRefreshRestoreTimer.start(250);
++    }
++}
++
++void Workspace::retryVideoRefreshRestore()
++{
++    if (videoRefreshRestoreReady() && !restoreVideoRefreshRate() && --m_videoRefreshRestoreRetries > 0) {
++        m_videoRefreshRestoreTimer.start(250);
++    }
++}
++
++bool Workspace::restoreVideoRefreshRate()
++{
++    const auto &mode = *m_videoRefreshMode;
++    auto *panel = mode.output.data();
++    const auto outputs = kwinApp()->outputBackend()->outputs();
++    if (panel && outputs.contains(panel) && panel->isEnabled() && panel->currentMode()
++        && panel->currentMode()->modeline() == mode.applied) {
++        if (!videoRefreshRestoreReady()) {
++            return false;
++        }
++        OutputConfiguration config;
++        config.source = OutputConfiguration::Source::VideoPlayback;
++        config.changeSet(panel)->currentMode = mode.original;
++        if (!applyOutputConfiguration(config)) {
++            return false;
++        }
++    }
++    m_videoRefreshMode.reset();
++    m_videoRefreshRestoreTimer.stop();
++    return true;
++}
++
++bool Workspace::clearVideoRefreshRate(bool endSession)
++{
++    if (endSession) {
++        m_videoRefreshBlocked = false;
++        m_videoRefreshSession = false;
++    }
++    if (!m_videoRefreshMode) {
++        return true;
++    }
++
++    m_videoRefreshMode->restoreRequested = true;
++    if (restoreVideoRefreshRate()) {
++        return true;
++    }
++    scheduleVideoRefreshRestore();
++    return false;
++}
++
+ std::expected<void, OutputError> Workspace::applyOutputConfiguration(OutputConfiguration &config)
+ {
+     assignBrightnessDevices(config);
+     const auto backendOutputs = kwinApp()->outputBackend()->outputs();
++    const bool videoOnly = config.source == OutputConfiguration::Source::VideoPlayback;
++    const bool endsVideoMode = !videoOnly && (m_videoRefreshMode || (m_videoRefreshSession && config.source == OutputConfiguration::Source::User));
++    if (endsVideoMode && m_videoRefreshMode) {
++        const auto &mode = *m_videoRefreshMode;
++        auto *panel = mode.output.data();
++        if (panel && backendOutputs.contains(panel) && panel->currentMode()
++            && panel->currentMode()->modeline() == mode.applied) {
++            auto props = config.changeSet(panel);
++            if (!props->currentMode) {
++                props->currentMode = mode.original;
++            }
++        }
++    }
+     if (config.source == OutputConfiguration::Source::User) {
+         // if the user adjusted brightness setting of an output,
+         // adjust its brightness map to fit the new preference
+@@ -584,7 +731,14 @@
+         return result;
+     }
+     updateOutputs();
+-    m_outputConfigStore->storeConfig(backendOutputs, m_lidSwitchTracker->isLidClosed());
++    if (endsVideoMode) {
++        m_videoRefreshMode.reset();
++        m_videoRefreshRestoreTimer.stop();
++        m_videoRefreshBlocked = m_videoRefreshSession;
++    }
++    if (!videoOnly) {
++        m_outputConfigStore->storeConfig(backendOutputs, m_lidSwitchTracker->isLidClosed());
++    }
+     m_orientationSensor->setEnabled(m_outputConfigStore->isAutoRotateActive(backendOutputs, kwinApp()->tabletModeManager()->effectiveTabletMode()));
+     m_lightSensor->setEnabled(m_outputConfigStore->isAutoBrightnessActive(backendOutputs));
+ 
+diff --git a/src/dbusinterface.h b/src/dbusinterface.h
+--- a/src/dbusinterface.h
++++ b/src/dbusinterface.h
+@@ -11,6 +11,7 @@
+ 
+ #include <QDBusContext>
+ #include <QDBusMessage>
++#include <QDBusServiceWatcher>
+ #include <QObject>
+ 
+ #include "virtualdesktopsdbustypes.h"
+@@ -58,6 +59,7 @@
+     bool setCurrentDesktop(int desktop);
+     QString supportInformation();
+     QString activeOutputName();
++    bool setVideoRefreshRate(int pid, int hz);
+     Q_NOREPLY void showDebugConsole();
+ 
+     /**
+@@ -97,6 +99,8 @@
+ private:
+     QString m_serviceName;
+     QDBusMessage m_replyQueryWindowInfo;
++    QString m_videoRefreshOwner;
++    QDBusServiceWatcher m_videoRefreshWatcher;
+ };
+ 
+ class CompositorDBusInterface : public QObject
+diff --git a/src/dbusinterface.cpp b/src/dbusinterface.cpp
+--- a/src/dbusinterface.cpp
++++ b/src/dbusinterface.cpp
+@@ -31,6 +31,8 @@
+ 
+ // Qt
+ #include <QDBusConnection>
++#include <QDBusConnectionInterface>
++#include <QDBusReply>
+ #include <QOpenGLContext>
+ 
+ namespace KWin
+@@ -48,6 +50,15 @@
+     dbus.connect(QString(), QStringLiteral("/KWin"), QStringLiteral("org.kde.KWin"), QStringLiteral("reloadConfig"),
+                  Workspace::self(), SLOT(slotReloadConfig()));
+ 
++    m_videoRefreshWatcher.setConnection(dbus);
++    m_videoRefreshWatcher.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
++    connect(&m_videoRefreshWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &service) {
++        if (service == m_videoRefreshOwner) {
++            workspace()->clearVideoRefreshRate(true);
++            m_videoRefreshWatcher.removeWatchedService(service);
++            m_videoRefreshOwner.clear();
++        }
++    });
+     connect(Workspace::self(), &Workspace::showingDesktopChanged, this, &DBusInterface::onShowingDesktopChanged);
+ }
+ 
+@@ -64,6 +75,47 @@
+ void DBusInterface::reconfigure()
+ {
+     Workspace::self()->reconfigure();
++}
++
++bool DBusInterface::setVideoRefreshRate(int pid, int hz)
++{
++    if (!calledFromDBus() || (hz != -1 && hz != 0 && hz != 60 && hz != 120)) {
++        return false;
++    }
++    const QString caller = message().service();
++    if (caller.isEmpty() || (!m_videoRefreshOwner.isEmpty() && caller != m_videoRefreshOwner)) {
++        return false;
++    }
++
++    if (hz <= 0) {
++        if (m_videoRefreshOwner.isEmpty()) {
++            return false;
++        }
++        const bool restored = workspace()->clearVideoRefreshRate(hz == -1);
++        if (hz == -1) {
++            m_videoRefreshWatcher.removeWatchedService(caller);
++            m_videoRefreshOwner.clear();
++            // The workspace owns any deferred restoration.
++            return true;
++        }
++        return restored;
++    }
++
++    if (!m_videoRefreshOwner.isEmpty()) {
++        return workspace()->setVideoRefreshRate(pid, hz);
++    }
++    if (!workspace()->clearVideoRefreshRate(true)) {
++        return false;
++    }
++
++    m_videoRefreshWatcher.addWatchedService(caller);
++    const QDBusReply<bool> live = connection().interface()->isServiceRegistered(caller);
++    if (!live.isValid() || !live.value() || !workspace()->setVideoRefreshRate(pid, hz)) {
++        m_videoRefreshWatcher.removeWatchedService(caller);
++        return false;
++    }
++    m_videoRefreshOwner = caller;
++    return true;
+ }
+ 
+ void DBusInterface::killWindow()
+diff --git a/src/org.kde.KWin.xml b/src/org.kde.KWin.xml
+--- a/src/org.kde.KWin.xml
++++ b/src/org.kde.KWin.xml
+@@ -25,6 +25,11 @@
+         <arg type="s" direction="out"/>
+     </method>
+     <method name="showDebugConsole"/>
++    <method name="setVideoRefreshRate">
++        <arg name="pid" type="i" direction="in"/>
++        <arg name="hz" type="i" direction="in"/>
++        <arg type="b" direction="out"/>
++    </method>
+     <method name="replace"/>
+     <method name="queryWindowInfo">
+         <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
