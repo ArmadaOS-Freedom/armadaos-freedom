@@ -34,6 +34,7 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 mod.LUX_PARAM = Path(sys.argv[2])
 mod.REFRESH_SECONDS = 1
+mod.NO_LIGHT_REFRESH_SECONDS = 4
 mod.LightBridge.modprobe = staticmethod(lambda: mod.LUX_PARAM.touch())
 mod.main()
 '''
@@ -135,8 +136,8 @@ class DBusTests(unittest.TestCase):
         )
         self.connection.flush_sync(None)
 
-    def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+    def wait_for(self, condition, timeout=5):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if condition():
                 return
@@ -172,6 +173,26 @@ class DBusTests(unittest.TestCase):
         self.connection = self.start_sensor()
         self.assertNotEqual(old, self.connection.get_unique_name())
         self.wait_for(lambda: self.claims == 2 and self.reading_is(81))
+
+
+    def test_no_sensor_uses_idle_interval_and_notification_is_immediate(self):
+        self.wait_for(lambda: self.reads >= 3)
+        time.sleep(0.1)
+        before = self.reads
+        # The child uses one second for the active fallback and four for idle.
+        time.sleep(2.0)
+        self.assertEqual(self.reads, before)
+        self.assertEqual(self.claims, 0)
+        self.assertFalse(self.parameter.exists())
+        self.present = True
+        self.emit(changed=("HasAmbientLight",))
+        self.wait_for(lambda: self.reading_is(37), timeout=1)
+        self.assertEqual(self.claims, 1)
+
+    def test_idle_fallback_recovers_missed_sensor_appearance(self):
+        self.present = True
+        self.wait_for(lambda: self.reading_is(37), timeout=7)
+        self.assertEqual(self.claims, 1)
 
     def test_periodic_refresh_recovers_missed_signal(self):
         self.enable_sensor()

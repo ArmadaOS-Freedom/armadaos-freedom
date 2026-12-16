@@ -12,6 +12,7 @@ SENSOR_NAME = "net.hadess.SensorProxy"
 SENSOR_PATH = "/net/hadess/SensorProxy"
 LUX_PARAM = Path("/sys/module/als_bridge/parameters/lux")
 REFRESH_SECONDS = 5
+NO_LIGHT_REFRESH_SECONDS = 30
 CALL_TIMEOUT_MS = 5000
 
 
@@ -32,6 +33,7 @@ class LightBridge:
         self.parameter = parameter
         self.load_module = load_module or self.modprobe
         self.claimed = False
+        self.has_light = None
         self.last_error = None
 
     @staticmethod
@@ -41,14 +43,16 @@ class LightBridge:
     def refresh(self):
         try:
             props = self.sensor.properties()
-            if not props.get("HasAmbientLight"):
+            self.has_light = props.get("HasAmbientLight")
+            if not self.has_light:
                 return True
             if not self.claimed:
                 self.sensor.claim()
                 self.claimed = True
                 props = self.sensor.properties()
+                self.has_light = props.get("HasAmbientLight")
             # Units may become available only after ClaimLight starts polling.
-            if not props.get("HasAmbientLight") or props.get("LightLevelUnit") != "lux":
+            if not self.has_light or props.get("LightLevelUnit") != "lux":
                 return True
             value = lux_value(props.get("LightLevel"))
             if value is None:
@@ -59,6 +63,7 @@ class LightBridge:
             self.parameter.write_text(f"{value}\n")
             self.last_error = None
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.has_light = None
             if str(error) != self.last_error:
                 LOG.warning("Light sensor update unavailable: %s", error)
                 self.last_error = str(error)
@@ -66,8 +71,14 @@ class LightBridge:
 
     def owner_changed(self, owner):
         self.claimed = False
+        self.has_light = None
         if owner:
             self.refresh()
+
+    def refresh_interval(self):
+        if self.has_light is False and not self.claimed:
+            return NO_LIGHT_REFRESH_SECONDS
+        return REFRESH_SECONDS
 
     def close(self):
         if self.claimed:
@@ -110,6 +121,20 @@ def main():
             self.call(SENSOR_NAME, "ReleaseLight")
 
     bridge = LightBridge(SensorProxy(), parameter=LUX_PARAM)
+    timer = 0
+
+    def schedule():
+        nonlocal timer
+        if timer:
+            GLib.source_remove(timer)
+        timer = GLib.timeout_add_seconds(bridge.refresh_interval(), poll)
+
+    def poll():
+        nonlocal timer
+        timer = 0
+        bridge.refresh()
+        schedule()
+        return GLib.SOURCE_REMOVE
 
     def properties_changed(_bus, _sender, _path, _interface, _signal, params):
         interface, changed, invalidated = params.unpack()
@@ -118,10 +143,12 @@ def main():
             for key in ("HasAmbientLight", "LightLevel", "LightLevelUnit")
         ):
             bridge.refresh()
+            schedule()
 
     def owner_changed(_bus, _sender, _path, _interface, _signal, params):
         _name, _old, new = params.unpack()
         bridge.owner_changed(new)
+        schedule()
 
     bus.signal_subscribe(
         SENSOR_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
@@ -133,12 +160,14 @@ def main():
         Gio.DBusSignalFlags.NONE, owner_changed,
     )
     bridge.refresh()
-    GLib.timeout_add_seconds(REFRESH_SECONDS, bridge.refresh)
+    schedule()
     try:
         GLib.MainLoop().run()
     except KeyboardInterrupt:
         pass
     finally:
+        if timer:
+            GLib.source_remove(timer)
         bridge.close()
 
 

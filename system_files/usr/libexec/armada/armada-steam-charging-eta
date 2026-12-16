@@ -1,72 +1,114 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 import logging
+import math
 import os
-import subprocess
-import time
 from pathlib import Path
 
 LOG = logging.getLogger("armada-steam-charging-eta")
 ROOT = Path("/run/vpower")
-UP = [
-    "busctl", "--system", "get-property", "org.freedesktop.UPower",
-    "/org/freedesktop/UPower/devices/DisplayDevice",
-    "org.freedesktop.UPower.Device",
-]
-ROOT_UP = [*UP[:4], "/org/freedesktop/UPower", "org.freedesktop.UPower"]
+UPOWER = "org.freedesktop.UPower"
+MANAGER_PATH = "/org/freedesktop/UPower"
+DISPLAY_PATH = f"{MANAGER_PATH}/devices/DisplayDevice"
+DISPLAY_INTERFACE = f"{UPOWER}.Device"
+DISPLAY_PROPERTIES = ("State", "Percentage", "TimeToFull", "TimeToEmpty")
 
 
-def upower(name, root=False):
-    output = subprocess.check_output([*(ROOT_UP if root else UP), name], text=True, timeout=2)
-    return output.split(maxsplit=1)[1].strip()
-
-
-def write(name, value):
-    temporary = ROOT / f".{name}.{os.getpid()}"
-    temporary.write_text(f"{value}\n")
-    os.replace(temporary, ROOT / name)
-
-
-def publish():
-    state = int(upower("State"))
-    on_battery = upower("OnBattery", root=True) == "true"
-    percent = float(upower("Percentage"))
-    time_to_full = int(upower("TimeToFull"))
-    time_to_empty = int(upower("TimeToEmpty"))
-
+def snapshot(on_battery, state, percent, time_to_full, time_to_empty):
     charging = state == 1
     discharging = state in (2, 3, 6)
     status = (
         "Charging" if charging else "Discharging" if discharging else
         "Full" if state == 4 else "Not charging"
     )
-    # Steam uses these separate vpower files for charging and discharge ETAs.
+    # Steam uses separate vpower files for charging and discharge ETAs.
     secs_until_full = time_to_full if charging and time_to_full > 0 else -1
     secs_until_shutdown = time_to_empty if discharging and time_to_empty > 0 else -1
 
-    values = {
+    return {
         "ac_status": "Disconnected" if on_battery else "Connected",
         "battery_percent": f"{percent:.2f}",
         "battery_status": status,
         "secs_until_battery_full": secs_until_full,
         "secs_until_shutdown_request": secs_until_shutdown,
     }
-    for name, value in values.items():
-        write(name, value)
 
 
-def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+class VPower:
+    def __init__(self, root):
+        self.root = root
+        self.published = {}
+
+    def publish(self, values):
+        for name, value in values.items():
+            if self.published.get(name) == value:
+                continue
+            temporary = self.root / f".{name}.{os.getpid()}"
+            try:
+                temporary.write_text(f"{value}\n")
+                os.replace(temporary, self.root / name)
+            except OSError:
+                temporary.unlink(missing_ok=True)
+                raise
+            self.published[name] = value
+
+
+def watch(bus, root=ROOT):
+    from gi.repository import Gio, GLib
+
+    flags = Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES
+    manager = Gio.DBusProxy.new_sync(bus, flags, None, UPOWER, MANAGER_PATH, UPOWER, None)
+    display = Gio.DBusProxy.new_sync(bus, flags, None, UPOWER, DISPLAY_PATH, DISPLAY_INTERFACE, None)
+    files = VPower(root)
+    scheduled = 0
     last_error = None
-    while True:
+
+    def publish():
+        nonlocal scheduled, last_error
+        scheduled = 0
+        owner = manager.get_name_owner()
+        if not owner or owner != display.get_name_owner():
+            return GLib.SOURCE_REMOVE
+        properties = (manager.get_cached_property("OnBattery"), *(
+            display.get_cached_property(name) for name in DISPLAY_PROPERTIES
+        ))
+        if any(value is None for value in properties):
+            return GLib.SOURCE_REMOVE
+        on_battery, state, percent, time_to_full, time_to_empty = (value.unpack() for value in properties)
+        if not math.isfinite(percent):
+            return GLib.SOURCE_REMOVE
         try:
-            publish()
+            files.publish(snapshot(on_battery, state, percent, time_to_full, time_to_empty))
             last_error = None
-        except Exception as error:
+        except OSError as error:
             if str(error) != last_error:
                 LOG.warning("vpower update unavailable: %s", error)
                 last_error = str(error)
-        time.sleep(2)
+            scheduled = GLib.timeout_add_seconds(2, publish)
+        return GLib.SOURCE_REMOVE
+
+    def queue(*_args):
+        nonlocal scheduled
+        if not scheduled:
+            scheduled = GLib.idle_add(publish)
+
+    def on_properties_changed(_proxy, changes, invalidated, names):
+        changed = changes.unpack()
+        if any(name in changed or name in invalidated for name in names):
+            queue()
+
+    for proxy, names in ((manager, ("OnBattery",)), (display, DISPLAY_PROPERTIES)):
+        proxy.connect("g-properties-changed", on_properties_changed, names)
+        proxy.connect("notify::g-name-owner", queue)
+    queue()
+    GLib.MainLoop().run()
+
+
+def main():
+    from gi.repository import Gio
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    watch(Gio.bus_get_sync(Gio.BusType.SYSTEM, None))
 
 
 if __name__ == "__main__":

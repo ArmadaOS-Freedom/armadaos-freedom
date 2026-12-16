@@ -63,6 +63,29 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.parameter.read_text(), "42\n")
         self.assertEqual(self.loads, 1)
 
+    def test_explicit_absence_slows_only_unclaimed_sensor(self):
+        self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
+        self.sensor.props["HasAmbientLight"] = False
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), mod.NO_LIGHT_REFRESH_SECONDS)
+        self.sensor.props["HasAmbientLight"] = True
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
+        self.sensor.props["HasAmbientLight"] = False
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
+
+    def test_disappearing_proxy_restores_short_retry(self):
+        self.sensor.props["HasAmbientLight"] = False
+        self.bridge.refresh()
+        self.bridge.owner_changed("")
+        self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
+        self.sensor.error = "name has no owner"
+        with self.assertLogs(mod.LOG, level="WARNING"):
+            self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
+
+
     def test_initially_absent_proxy_is_retried(self):
         self.sensor.error = "name has no owner"
         with self.assertLogs(mod.LOG, level="WARNING"):
