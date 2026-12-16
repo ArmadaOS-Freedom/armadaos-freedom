@@ -10,7 +10,7 @@ tracefs=${ARMADA_CHARGE_DEBUG_TRACEFS:-/sys/kernel/tracing}
 watch_seconds=20
 
 usage() {
-    echo "Usage: armada-charge-debug [--watch SECONDS] [--ulog-only | --usb-input]"
+    echo "Usage: armada-charge-debug [--watch SECONDS] [--ulog-only | --usb-input | --supply-only]"
     echo
     echo "One-shot charging diagnostic. Run it while the problem is visible,"
     echo "with the charger attached, BEFORE rebooting or shutting down:"
@@ -18,6 +18,7 @@ usage() {
     echo
     echo "--ulog-only prints just the charger firmware log capture."
     echo "--usb-input measures VBUS and IBUS from the Y700 Gen 4 long-edge port."
+    echo "--supply-only reads power supplies and USB roles without firmware tracing."
 }
 
 require_root() {
@@ -74,6 +75,58 @@ supply_sample() {
         echo
     done
 }
+
+# Report one set of driver values, without activating firmware tracing.
+supply_snapshot() {
+    local supply name kind online
+    local sources=0 present=0 unknown=0 batteries=0
+
+    section "Power supply snapshot"
+    for supply in "$sys_root"/class/power_supply/*; do
+        [[ -d $supply ]] || continue
+        name=$(basename "$supply")
+        kind=$(read_value "$supply/type")
+        case $kind in
+            Battery)
+                ((batteries+=1))
+                printf 'battery=%s status=%s current_now_uA=%s voltage_now_uV=%s charge_counter_uAh=%s capacity_pct=%s\n' \
+                    "$name" "$(read_value "$supply/status")" "$(read_value "$supply/current_now")" \
+                    "$(read_value "$supply/voltage_now")" "$(read_value "$supply/charge_counter")" \
+                    "$(read_value "$supply/capacity")"
+                ;;
+            Mains|Wireless|USB|USB_*|UPS|BrickID)
+                ((sources+=1))
+                online=$(read_value "$supply/online")
+                case $online in
+                    1) present=1 ;;
+                    0) ;;
+                    *) unknown=1 ;;
+                esac
+                printf 'external=%s type=%s online=%s usb_type=%s input_current_limit_uA=%s current_max_uA=%s voltage_max_uV=%s\n' \
+                    "$name" "$kind" "$online" "$(read_value "$supply/usb_type")" \
+                    "$(read_value "$supply/input_current_limit")" "$(read_value "$supply/current_max")" \
+                    "$(read_value "$supply/voltage_max")"
+                ;;
+            Unknown|unavailable)
+                unknown=1
+                printf 'unclassified=%s type=%s online=%s\n' "$name" "$kind" "$(read_value "$supply/online")"
+                ;;
+        esac
+    done
+    ((batteries)) || echo 'battery=unavailable'
+    if ((present)); then
+        echo 'external_power_reported=online'
+    elif ((sources && !unknown)); then
+        echo 'external_power_reported=offline'
+    else
+        echo 'external_power_reported=unknown'
+    fi
+    echo 'battery_current=battery-side instant reading, with driver-reported sign'
+    echo 'input_limits=advertised or configured limits'
+    section "Type-C and USB role"
+    typec_report
+}
+
 
 trend_report() {
     local before=$1 after=$2 elapsed=$3
@@ -304,10 +357,16 @@ while (($#)); do
             watch_seconds=$1
             ;;
         --ulog-only)
+            [[ $mode != supply ]] || { usage >&2; exit 2; }
             mode=ulog
             ;;
         --usb-input)
+            [[ $mode != supply ]] || { usage >&2; exit 2; }
             mode=usb_input
+            ;;
+        --supply-only)
+            [[ $mode == report ]] || { usage >&2; exit 2; }
+            mode=supply
             ;;
         -h|--help|help)
             usage
@@ -324,5 +383,6 @@ done
 case $mode in
     ulog) require_root; ulog_report "$watch_seconds" ;;
     usb_input) require_root; usb_input_report ;;
+    supply) supply_snapshot ;;
     report) report ;;
 esac
