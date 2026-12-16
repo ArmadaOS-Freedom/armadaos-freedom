@@ -136,7 +136,29 @@ def _validate_entry(dep, root, expected_path, osname, allowed_bindings, label):
     return tokens, root_uuid, boot_uuid
 
 
-def read_deployment_options(*, sysroot_path, current_binding, target_binding):
+def _target_boot_payloads(dep, osname, tokens):
+    pointer = next(t.removeprefix("ostree=") for t in tokens if t.startswith("ostree="))
+    bootcsum = _OSTREE_RE.fullmatch(pointer).group(2)
+    if bootcsum != dep.get_bootcsum():
+        return None
+
+    boot_dir = f"ostree/{osname}-{bootcsum}"
+    bootcfg = dep.get_bootconfig()
+    paths = []
+    for key in ("linux", "initrd"):
+        value = bootcfg.get(key)
+        if not isinstance(value, str):
+            return None
+        relative = value.removeprefix("/boot").removeprefix("/")
+        if not (value.startswith(("/ostree/", "/boot/ostree/")) and
+                re.fullmatch(rf"{re.escape(boot_dir)}/[A-Za-z0-9][A-Za-z0-9_.+-]*", relative)):
+            return None
+        paths.append(Path(relative))
+    return tuple(paths)
+
+
+def read_deployment_options(*, sysroot_path, current_binding, target_binding,
+                            include_boot_payloads=False):
     try:
         Gio, GLib, OSTree = _gi()
     except Exception as exc:
@@ -202,13 +224,16 @@ def read_deployment_options(*, sysroot_path, current_binding, target_binding):
             normal_options = " ".join(kept)
             if len(normal_options) > _MAX_OPTIONS_BYTES:
                 raise DeploymentOptionsError("normalized options exceed 64KiB")
-            return {
+            result = {
                 "deployment": target_binding,
                 "path": tgt_path,
                 "options": normal_options,
                 "rootUuid": tgt_root,
                 "bootUuid": tgt_boot,
             }
+            if include_boot_payloads:
+                result["bootPayloads"] = _target_boot_payloads(tgt_dep, tgt_os, tgt_tokens)
+            return result
         finally:
             sysroot.unlock()
     except DeploymentOptionsError:

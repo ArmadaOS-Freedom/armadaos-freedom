@@ -1,11 +1,15 @@
 #!/usr/bin/python3
 from __future__ import annotations
 
+import base64
 import importlib.util
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import gi
 gi.require_version("OSTree", "1.0")
@@ -21,7 +25,8 @@ _spec = importlib.util.spec_from_file_location(
 _fixture = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_fixture)
 
-from updates import deployment_options  # noqa: E402
+import test_update_channel_release as release
+from updates import boot_disk_generation, boot_disk_switch, deployment_options  # noqa: E402
 
 ROOT_UUID = "11111111-1111-4111-8111-111111111111"
 BOOT_UUID = "22222222-2222-4222-8222-222222222222"
@@ -90,11 +95,12 @@ class DeploymentOptionsIntegrationTests(unittest.TestCase):
         self.assertTrue(sysroot.deployment_set_pinned(matches[0], value))
         self.assertEqual(self._dep(binding).is_pinned(), value)
 
-    def _read(self, target_binding: str, current: str | None = None):
+    def _read(self, target_binding: str, current: str | None = None, **kwargs):
         return deployment_options.read_deployment_options(
             sysroot_path=self.f.root,
             current_binding=current or self.f.initial_binding,
             target_binding=target_binding,
+            **kwargs,
         )
 
     def _target_options(self, binding: str) -> str:
@@ -147,6 +153,139 @@ class DeploymentOptionsIntegrationTests(unittest.TestCase):
     def _assert_unchanged(self, snap: dict[str, bytes]) -> None:
         self.assertEqual(self._snapshot_bootloader(), snap)
         self.f._assert_user_data_unchanged()
+
+    def test_boot_payload_paths_come_from_the_pinned_target_entry(self) -> None:
+        target = self.f._call(1)["deployment"]
+        dep = self._dep(target)
+        directory = Path("ostree") / f"default-{dep.get_bootcsum()}"
+        bootcfg = dep.get_bootconfig()
+        expected = tuple(
+            directory / Path(bootcfg.get(field)).name for field in ("linux", "initrd")
+        )
+        self.assertNotIn("bootPayloads", self._read(target))
+        self.assertEqual(self._read(target, include_boot_payloads=True)["bootPayloads"], expected)
+        for path in expected:
+            self.assertTrue((self.f.root / "boot" / path).is_file())
+
+    def _signed_prepare_fixture(self):
+        model = "TB323FU"
+        target = self.f._call(1, model=model)
+        boot = self.f.root / "boot"
+        armada = boot / "armada"
+        armada.mkdir()
+        current = self.f.initial_binding
+        pointer = next(t.removeprefix("ostree=") for t in self._target_options(current).split()
+                       if t.startswith("ostree="))
+
+        manifest_dir = Path(target["path"]) / "usr/share/armada/update-boot"
+        manifest = json.loads((manifest_dir / "manifest.json").read_text(encoding="utf-8"))
+        kernel = Path(target["path"]) / manifest["kernel"]["path"].lstrip("/")
+        initramfs = Path(target["path"]) / manifest["initramfs"]["path"].lstrip("/")
+        dtb = Path(target["path"]) / manifest["models"][model]["dtb"]["path"].lstrip("/")
+        signed_manifest = self.f.root / "test-manifest.bin"
+        subprocess.run([
+            sys.executable, str(_fixture.payload_fixture.BUILD_FILES / "boot-disk-manifest.py"),
+            "--model", model, "--kernel", str(kernel), "--initramfs", str(initramfs),
+            "--dtb", str(dtb), "--output", str(signed_manifest),
+        ], check=True, capture_output=True)
+        priv, pub = release._generate_keypair(self.f.root, "boot-test")
+        raw_manifest = signed_manifest.read_bytes()
+        capsule = {"manifest.bin": raw_manifest,
+                   "manifest.sig": base64.b64decode(release._sign_bytes(raw_manifest, priv)),
+                   "board.dtb": dtb.read_bytes()}
+        old_name = boot_disk_generation.stage_generation(
+            boot, model, kernel=kernel, initramfs=initramfs, capsule=capsule,
+            binding=boot_disk_generation.encode_binding(pointer, current), trusted_key=pub,
+        )
+        (armada / "boot").symlink_to(old_name)
+        key = target["deployment"]
+        package = {"ostreeCommit": key.split("/")[1].split(".")[0],
+                   "armadaBootCapsules": {model: {k: base64.b64encode(v) for k, v in capsule.items()}}}
+        initial = {"deployment": current, "model": model, "bootSource": "armada_boot"}
+        return boot, old_name, key, package, initial, pub
+
+    def test_prepare_reuses_target_bls_and_preserves_active_generation(self) -> None:
+        boot, old_name, key, package, initial, pub = self._signed_prepare_fixture()
+        with patch.object(boot_disk_switch, "_resolve_boot", return_value=boot):
+            plan = boot_disk_switch.prepare(self.f.root, initial, key, package, trusted_key=pub)
+        paths = self._read(key, include_boot_payloads=True)["bootPayloads"]
+        armada = boot / "armada"
+        staged = armada / plan["target"]
+        model = initial["model"]
+        self.assertEqual(plan["expected"], old_name)
+        for name, path in zip(("kernel.img", "initramfs.img"), paths):
+            self.assertTrue(os.path.samefile(staged / name, boot / path))
+            self.assertFalse(os.path.samefile(armada / old_name / name, boot / path))
+        boot_disk_generation.verify_generation(armada / old_name, model, trusted_key=pub)
+        boot_disk_generation.verify_generation(staged, model, trusted_key=pub)
+        self.assertEqual(os.readlink(armada / "boot"), old_name)
+        self.assertFalse((armada / "pending-switch.json").exists())
+
+    def test_isolated_stage_keeps_all_existing_generations(self) -> None:
+        boot, old_name, key, package, initial, pub = self._signed_prepare_fixture()
+        armada = boot / "armada"
+        previous = "gen-" + "a" * 32
+        audit = "gen-" + "b" * 32
+        for generation in (previous, audit):
+            (armada / generation).mkdir()
+            (armada / generation / "marker").write_text(generation, encoding="utf-8")
+        completed = {
+            "schemaVersion": boot_disk_switch._PENDING_SCHEMA,
+            "expected": previous,
+            "target": old_name,
+            "currentDeployment": f"default/{'a' * 64}.0",
+            "newDeployment": initial["deployment"],
+            "model": initial["model"],
+        }
+        boot_disk_switch._write_switch_durably(boot, boot_disk_switch._COMPLETED_NAME, completed)
+        with patch.object(boot_disk_switch, "_resolve_boot", return_value=boot):
+            plan = boot_disk_switch.prepare(
+                self.f.root, initial, key, package, trusted_key=pub, reclaim_abandoned=False,
+            )
+            self.assertEqual(os.readlink(armada / "boot"), old_name)
+            self.assertEqual(boot_disk_switch._read_pending(boot, completed=True), completed)
+            self.assertIsNone(boot_disk_switch._read_pending(boot))
+            for generation in (previous, audit):
+                self.assertEqual((armada / generation / "marker").read_text(), generation)
+            boot_disk_generation.verify_generation(armada / plan["target"], initial["model"], trusted_key=pub)
+            boot_disk_switch.boot_disk_selector.ensure_root_binding(self.f.root, initial["deployment"])
+            with (patch.object(boot_disk_switch, "_checkpoint_boot"),
+                  patch.object(boot_disk_switch, "_require_recovery_support")):
+                boot_disk_switch.activate(self.f.root, initial, plan, trusted_key=pub)
+                self.assertEqual(os.readlink(armada / "boot"), plan["target"])
+                self.assertEqual(os.readlink(armada / "recovery"), old_name)
+                self.assertTrue((armada / audit).is_dir())
+                self.assertTrue((armada / previous).is_dir())
+                self.assertTrue(boot_disk_switch.recover_pending(self.f.root, initial, trusted_key=pub))
+                self.assertEqual(os.readlink(armada / "boot"), old_name)
+                self.assertIsNone(boot_disk_switch._read_pending(boot))
+                for generation in (previous, audit):
+                    self.assertEqual((armada / generation / "marker").read_text(), generation)
+            default = boot_disk_switch.prepare(self.f.root, initial, key, package, trusted_key=pub)
+            self.assertFalse((armada / audit).exists())
+            self.assertTrue((armada / previous).is_dir())
+            boot_disk_generation.verify_generation(armada / default["target"], initial["model"], trusted_key=pub)
+
+    def test_isolated_stage_refuses_any_pending_transaction_before_writes(self) -> None:
+        boot, old_name, key, package, initial, pub = self._signed_prepare_fixture()
+        pending = {
+            "schemaVersion": boot_disk_switch._PENDING_SCHEMA,
+            "expected": old_name,
+            "target": "gen-" + "b" * 32,
+            "currentDeployment": initial["deployment"],
+            "newDeployment": key,
+            "model": initial["model"],
+        }
+        boot_disk_switch._write_switch_durably(boot, boot_disk_switch._PENDING_NAME, pending)
+        snap = self._snapshot_bootloader()
+        with patch.object(boot_disk_switch, "_resolve_boot", return_value=boot):
+            with patch.object(boot_disk_switch.boot_disk_selector, "ensure_root_binding") as ensure_binding:
+                with self.assertRaisesRegex(boot_disk_switch.BootDiskSwitchError, "settled ARMADA_BOOT trial"):
+                    boot_disk_switch.prepare(
+                        self.f.root, initial, key, package, trusted_key=pub, reclaim_abandoned=False,
+                    )
+                ensure_binding.assert_not_called()
+        self._assert_unchanged(snap)
 
     def test_readonly_read_success_and_pointer_resolution(self) -> None:
         target = self.f._call(1)

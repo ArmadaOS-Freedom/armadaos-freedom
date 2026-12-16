@@ -452,12 +452,17 @@ def _read_boot_active(boot):
     return link, target
 
 
-def prepare(root, initial, target, package, *, trusted_key, on_stage=None):
+def prepare(root, initial, target, package, *, trusted_key, on_stage=None,
+            reclaim_abandoned=True):
+    """Stage a signed candidate. Isolated reviews can defer directory cleanup."""
     boot, expected = _active(root, initial, trusted_key)
+    if not reclaim_abandoned and _read_pending(boot) is not None:
+        raise BootDiskSwitchError("isolated staging requires a settled ARMADA_BOOT trial")
     options = deployment_options.read_deployment_options(
         sysroot_path=root,
         current_binding=initial["deployment"],
         target_binding=target,
+        include_boot_payloads=True,
     )
     target_path = Path(options["path"])
     tgt_commit = target.split("/", 1)[1].split(".", 1)[0]
@@ -486,7 +491,13 @@ def prepare(root, initial, target, package, *, trusted_key, on_stage=None):
         for key, value in package["armadaBootCapsules"][model].items()
     }
     boot_disk_selector.ensure_root_binding(root, target)
-    _reclaim_abandoned_preparations(boot, expected, initial["deployment"], model)
+    if reclaim_abandoned:
+        _reclaim_abandoned_preparations(boot, expected, initial["deployment"], model)
+    bls_payloads = options.get("bootPayloads")
+    if bls_payloads is not None:
+        kver = verified["kernelRelease"]
+        if tuple(p.name for p in bls_payloads) != (f"vmlinuz-{kver}", f"initramfs-{kver}.img"):
+            bls_payloads = None
     staged = boot_disk_generation.stage_generation(
         boot,
         model,
@@ -496,6 +507,7 @@ def prepare(root, initial, target, package, *, trusted_key, on_stage=None):
         capsule=capsule,
         trusted_key=trusted_key,
         on_stage=on_stage,
+        bls_payloads=bls_payloads,
     )
     return {
         "expected": expected,
