@@ -1,0 +1,113 @@
+plasma-mobile: yield the bottom edge to the virtual keyboard
+
+Adapt the input-method guard from Y700 Next to the stock switcher.
+Track input panel visibility when KWin hides a still-existing window.
+Upstream application baseline: KDE Plasma Mobile v6.8.4.
+
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/gesture/taskswitcher/y700-taskswitcher.patch#L45-L106
+
+--- a/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/main.qml
++++ b/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/main.qml
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++import QtQml.Models
+ import QtQuick
+ 
+ import org.kde.kwin
+@@ -12,10 +13,77 @@
+ SceneEffect {
+     id: root
+ 
++    property bool edgeReady: false
++    property var inputMethodWindows: []
++    property bool inputMethodVisible: false
++    property bool edgeBlockedByInputMethod: false
++    property int taskSwitcherViews: 0
++
++    function refreshInputMethods(added, removed) {
++        const windows = Workspace.stackingOrder.filter(window => window && window !== removed && window.inputMethod);
++        if (added && !windows.includes(added)) {
++            windows.push(added);
++        }
++        root.inputMethodWindows = windows;
++        root.refreshKeyboardVisibility();
++    }
++
++    function refreshKeyboardVisibility() {
++        root.inputMethodVisible = root.inputMethodWindows.some(window => window && !window.hidden);
++        root.updateGestureAvailability();
++    }
++
++    function updateGestureAvailability() {
++        // Re-registering the edge while it owns a touch can lose the release.
++        if (!root.edgeReady || !taskSwitcherState || taskSwitcherState.gestureInProgress
++            || root.taskSwitcherViews > 0) {
++            return;
++        }
++        if (root.edgeBlockedByInputMethod !== root.inputMethodVisible) {
++            root.edgeBlockedByInputMethod = root.inputMethodVisible;
++        }
++    }
++
++    Connections {
++        target: Workspace
++        function onWindowAdded(window) {
++            if (window.inputMethod) {
++                root.refreshInputMethods(window, null);
++            }
++        }
++        function onWindowRemoved(window) {
++            if (window.inputMethod) {
++                root.refreshInputMethods(null, window);
++            }
++        }
++    }
++
++    Instantiator {
++        model: root.inputMethodWindows
++        delegate: Connections {
++            required property var modelData
++            target: modelData
++            function onWindowShown() { root.refreshKeyboardVisibility(); }
++            function onWindowHidden() { root.refreshKeyboardVisibility(); }
++        }
++    }
++
++    Connections {
++        target: taskSwitcherState
++        function onGestureInProgressChanged() {
++            root.updateGestureAvailability();
++        }
++    }
++
+     // Created per screen
+     delegate: TaskSwitcher {
+         id: taskSwitcher
+         state: taskSwitcherState
++        Component.onCompleted: root.taskSwitcherViews++
++        Component.onDestruction: {
++            root.taskSwitcherViews--;
++            root.updateGestureAvailability();
++        }
+     }
+ 
+     ShortcutHandler {
+@@ -30,6 +98,7 @@
+         id: taskSwitcherState
+ 
+         gestureEnabled: !ShellSettings.Settings.navigationPanelEnabled
++            && !root.edgeBlockedByInputMethod
+             && !MobileShellState.ShellDBusClient.isActionDrawerOpen
+             && !MobileShellState.ShellDBusClient.isVolumeOSDOpen
+             && !MobileShellState.ShellDBusClient.isNotificationPopupDrawerOpen
+@@ -37,6 +106,8 @@
+         Component.onCompleted: {
+             // Initialize with effect
+             taskSwitcherState.init(root);
++            root.edgeReady = true;
++            root.refreshInputMethods(null, null);
+         }
+     }
+ }
