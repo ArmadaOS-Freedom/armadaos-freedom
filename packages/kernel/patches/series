@@ -159,6 +159,12 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 # ============== Video decode ==============
 1030-media-iris-send-the-stream-POC-type.patch
 1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch
+1032-dt-bindings-media-qcom-kaanapali-iris.patch
+1033-media-iris-size-vpu4x-av1-persistent-buffer.patch
+1034-media-iris-add-kaanapali-platform-data.patch
+1035-media-iris-size-vpu4x-hevc-line-buffer.patch
+1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch
+1037-arm64-dts-qcom-add-kaanapali-iris-node.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
