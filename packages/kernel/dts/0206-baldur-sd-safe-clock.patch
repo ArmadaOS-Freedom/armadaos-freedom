@@ -1,0 +1,13 @@
+diff --git a/arch/arm64/boot/dts/qcom/baldur-storage.dtsi b/arch/arm64/boot/dts/qcom/baldur-storage.dtsi
+--- a/arch/arm64/boot/dts/qcom/baldur-storage.dtsi
++++ b/arch/arm64/boot/dts/qcom/baldur-storage.dtsi
+@@ -45,6 +45,9 @@
+ 
+ 	cd-gpios = <&tlmm 55 GPIO_ACTIVE_HIGH>;
+ 	bus-width = <4>;
++
++	/* Keep the untuned microSD link below the highest SDR104 rates. */
++	max-frequency = <100000000>;
+ 	no-sdio;
+ 	no-mmc;
+ 
