@@ -412,5 +412,6 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
+0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch
 0263-remoteproc-qcom-manage-sm8750-soccp.patch
 0264-arm64-dts-qcom-describe-sm8750-soccp.patch

@@ -1510,3 +1510,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Arms the completion deadline for a standalone native click even when no continuous loop is preserved. The hardware one-shot still stops itself; only the stale software click state is expired.
+- `patches/0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1041-ath12k-sta-ps-vif-cfg.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
