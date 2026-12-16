@@ -165,6 +165,11 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 1035-media-iris-size-vpu4x-hevc-line-buffer.patch
 1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch
 1037-arm64-dts-qcom-add-kaanapali-iris-node.patch
+1038-media-iris-avoid-waiting-for-irq-under-core-lock.patch
+1039-media-iris-vpu4x-size-opb-line-buffer-for-ten-bit-output.patch
+1040-media-iris-ignore-picture-flags-on-decoder-input.patch
+1041-media-iris-serialize-core-initialization-and-recovery.patch
+1042-media-iris-baldur-av1-clock-allowance.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
