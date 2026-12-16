@@ -1,0 +1,66 @@
+diff --git a/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml b/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml
+--- a/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml
++++ b/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml
+@@ -6,6 +6,7 @@
+ pragma ComponentBehavior: Bound
+ 
+ import QtQuick
++import QtQuick.Controls as QQC2
+ import QtQuick.Layouts
+ 
+ import org.kde.kirigami as Kirigami
+@@ -42,6 +43,11 @@
+ 
+     opacity: 1 - dragOffset / taskSwitcher.height
+ 
++    readonly property bool canTileApp: showHeader && taskSwitcherHelpers.taskDrawerOpened
++        && !taskSwitcherHelpers.openAppAnim.running && ShellSettings.Settings.convergenceModeEnabled
++        && window && window.normalWindow && window.resizeable && !window.fullScreen && !window.deleted
++        && typeof KWinComponents.Workspace.tileWindowOnSide === "function"
++
+ //BEGIN functions
+     function closeApp(): void {
+         delegate.window.closeWindow();
+@@ -52,6 +58,15 @@
+             delegate.window.setMaximize(true, true);
+         }
+         delegate.taskSwitcherHelpers.openApp(model.index);
++    }
++
++    function tileApp(left: bool): void {
++        if (!canTileApp) {
++            return;
++        }
++        const target = window;
++        taskSwitcherHelpers.openApp(currentIndex);
++        KWinComponents.Workspace.tileWindowOnSide(target, left);
+     }
+ 
+     function minimizeApp(): void {
+@@ -190,6 +205,26 @@
+                     color: "white"
+                 }
+ 
++                Repeater {
++                    model: delegate.canTileApp ? 2 : 0
++
++                    PlasmaComponents.ToolButton {
++                        required property int index
++
++                        Layout.alignment: Qt.AlignVCenter
++                        z: 99
++                        display: QQC2.AbstractButton.IconOnly
++                        text: index === 0 ? i18n("Tile Left") : i18n("Tile Right")
++                        Accessible.name: text
++                        icon.name: index === 0 ? "go-previous" : "go-next"
++                        icon.width: Kirigami.Units.iconSizes.smallMedium
++                        icon.height: Kirigami.Units.iconSizes.smallMedium
++                        QQC2.ToolTip.text: text
++                        QQC2.ToolTip.visible: hovered
++                        onClicked: delegate.tileApp(index === 0)
++                    }
++                }
++
+                 PlasmaComponents.ToolButton {
+                     Layout.alignment: Qt.AlignVCenter
+                     z: 99

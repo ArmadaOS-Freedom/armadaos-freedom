@@ -8,6 +8,14 @@ command -v nft >/dev/null 2>&1 \
     || { echo "ERROR: nft is required for armada-steam-bridge-guard" >&2; exit 1; }
 
 cp -a /ctx/system_files/. /
+
+# The task-card overlay targets the exact stock QML shipped by Fedora.
+mobile_task_card=/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml
+if [[ -f "$mobile_task_card" && ! -L "$mobile_task_card" ]] &&
+    printf '%s  %s\n' 3da9570984d778da3456185b540cbc091d5c419a8fcec6205ba403d81fcd53f0 "$mobile_task_card" |
+        sha256sum --check --status; then
+    git -C / apply /ctx/build_files/plasma-mobile-task-card-tiling.patch
+fi
 install -Dpm 0755 /packages/extest/libextest.so /usr/lib/extest/libextest.so
 
 # Upstream's thunk overlays miss the Arch guest's library dirs, so append them.
