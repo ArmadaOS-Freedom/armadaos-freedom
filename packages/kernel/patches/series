@@ -172,6 +172,7 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 1042-media-iris-baldur-av1-clock-allowance.patch
 
 # ============== System tweaks ==============
+0570-pstore-ram-baldur-buffer-boot-ecc.patch
 0500-ROCKNIX-set-boot-fanspeed.patch
 0501-ROCKNIX-fix-wifi-and-bt-mac.patch
 0503-ROCKNIX-battery-name.patch
