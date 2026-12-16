@@ -1,0 +1,53 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] wifi: ath12k: apply vif station power save on Baldur
+
+mac80211 reports station power-save changes to the vif configuration
+callback. Forward the setting to the existing firmware setup for created
+WCN7860 links on Baldur. When association and power save arrive together,
+use the full link map after processing association.
+
+Limit the change to Baldur and WCN7860 HW2.0. The upstream change was
+reverted after a WCN7850 throughput regression.
+
+Link: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1041-ath12k-sta-ps-vif-cfg.patch
+Link: https://github.com/torvalds/linux/commit/9222582ec524707fbb9d076febead5b6a07611ed
+---
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -4538,6 +4538,8 @@
+ 	return ret;
+ }
+ 
++static void ath12k_mac_vif_setup_ps(struct ath12k_link_vif *arvif);
++
+ void ath12k_mac_op_vif_cfg_changed(struct ieee80211_hw *hw,
+ 				   struct ieee80211_vif *vif,
+ 				   u64 changed)
+@@ -4607,6 +4609,26 @@
+ 			}
+ 		}
+ 	}
++	if (!(changed & BSS_CHANGED_PS) || vif->type != NL80211_IFTYPE_STATION ||
++	    !of_machine_is_compatible("lenovo,baldur"))
++		return;
++
++	/* Association handling may have removed the primary link from links. */
++	links = ahvif->links_map;
++	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
++		arvif = wiphy_dereference(hw->wiphy, ahvif->link[link_id]);
++		if (!arvif || !arvif->ar || !arvif->is_created)
++			continue;
++
++		ar = arvif->ar;
++		if (ar->ab->hw_rev != ATH12K_HW_WCN7860_HW20 ||
++		    !ar->ab->hw_params->supports_sta_ps)
++			continue;
++
++		ahvif->ps = vif->cfg.ps;
++		ath12k_mac_vif_setup_ps(arvif);
++	}
++
+ }
+ EXPORT_SYMBOL(ath12k_mac_op_vif_cfg_changed);
+ 

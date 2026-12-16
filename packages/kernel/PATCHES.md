@@ -1466,3 +1466,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.
+- `patches/0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1041-ath12k-sta-ps-vif-cfg.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
