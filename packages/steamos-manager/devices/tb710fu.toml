@@ -1,0 +1,8 @@
+[[device]]
+dt.compatible = "lenovo,tb710fu"
+device        = "lenovo-tb710fu"
+variant       = "TB710FU"
+friendly_name = "Lenovo Xiaoxin Pad Pro GT"
+
+[battery_charge_limit]
+method = "power_supply_switch"

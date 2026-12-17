@@ -1372,7 +1372,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0258-power-supply-battmgr-elden-charge-protection-switch.patch`
   source: armada
   upstream: local
-  notes: Exposes `charge_control_en` on Elden (TB322FC) and Baldur (TB323FU). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+  notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
