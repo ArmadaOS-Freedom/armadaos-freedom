@@ -82,7 +82,7 @@ _MAX_OPTIONS_BYTES = 4096
 
 
 # Models that update only through ARMADA_BOOT (models.py: disk_boot without mirrored_boot).
-_ARMADA_BOOT_ONLY_MODELS = frozenset({"TB710FU"})
+_ARMADA_BOOT_ONLY_MODELS = frozenset({"TB710FU", "TB324ZC"})
 
 
 def _require_disk_boot_signing(models, disk_boot_cosign):
@@ -1439,7 +1439,7 @@ def _produce(args):
                 runtimes[name]["path"], model_dir / "runtime/runtime.bin"
             )
             recipes[name] = {"normal": normal, "diagnostic": diagnostic}
-            if args.disk_boot_cosign and name in {"TB322FC", "TB323FU", "TB710FU"}:  # DISK_BOOT_MODELS
+            if args.disk_boot_cosign and name in {"TB322FC", "TB323FU", "TB710FU", "TB324ZC"}:  # DISK_BOOT_MODELS
                 runtime_bytes = Path(runtimes[name]["path"]).read_bytes()
                 if b"ARMDSK1" not in runtime_bytes:
                     raise RuntimeError(
@@ -1508,6 +1508,14 @@ def _produce(args):
                 ensure_root_binding(target, deployment_tokens[0].partition("=")[2])
             finally:
                 sys.path.pop(0)
+            disk_public_key = source / "system_files/etc/pki/containers/armadaos-freedom.pub"
+            wuji_key = os.environ.get("WUJI_TEST_BOOT_PUBLIC_KEY")
+            if wuji_key:
+                if set(models) != {"TB324ZC"} or set(disk_dtbs) != {"TB324ZC"}:
+                    raise RuntimeError("Wuji test key requires a Wuji-only disk boot package")
+                disk_public_key = Path(wuji_key).resolve(strict=True)
+                if not disk_public_key.is_file():
+                    raise RuntimeError("Wuji test boot public key is not a file")
             disk_installer.stage_install_boot(
                 target / "boot",
                 target / "boot" / result["image"],
@@ -1518,8 +1526,7 @@ def _produce(args):
                 lambda record: _sign_disk_record(
                     record,
                     args.disk_boot_cosign,
-                    source
-                    / "system_files/etc/pki/containers/armadaos-freedom.pub",
+                    disk_public_key,
                 ),
             )
             for name in disk_dtbs:

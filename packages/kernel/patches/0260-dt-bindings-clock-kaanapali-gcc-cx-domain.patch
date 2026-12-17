@@ -1,0 +1,25 @@
+Subject: [PATCH] dt-bindings: clock: Describe the Kaanapali GCC CX domain
+
+Kaanapali's GCC power domains are backed by the RPMh CX domain. Account
+for that single input in the binding shared with SM8750. This matches
+the CX reference in the Kaanapali SoC description.
+
+diff --git a/Documentation/devicetree/bindings/clock/qcom,sm8750-gcc.yaml b/Documentation/devicetree/bindings/clock/qcom,sm8750-gcc.yaml
+--- a/Documentation/devicetree/bindings/clock/qcom,sm8750-gcc.yaml
++++ b/Documentation/devicetree/bindings/clock/qcom,sm8750-gcc.yaml
+@@ -42,6 +42,15 @@
+ allOf:
+   - $ref: qcom,gcc.yaml#
+ 
++  - if:
++      properties:
++        compatible:
++          const: qcom,kaanapali-gcc
++    then:
++      properties:
++        power-domains:
++          maxItems: 1
++
+ unevaluatedProperties: false
+ 
+ examples:

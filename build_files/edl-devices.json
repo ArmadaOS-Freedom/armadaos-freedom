@@ -231,6 +231,54 @@
           "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn": "ce7e069492f88573229894d01db4b32048e37feff9a9eb8f55bf8d3689f4da84"
         }
       }
+    },
+    "TB324ZC": {
+      "displayName": "Lenovo Legion Y700 Wuji",
+      "compatible": {
+        "soc": "SM8850",
+        "device": "wuji"
+      },
+      "dtb": "qcom/kaanapali-lenovo-wuji-storage.dtb",
+      "required": [
+        "lenovo,wuji",
+        "qcom,kaanapali"
+      ],
+      "forbidden": [
+        "lenovo,elden",
+        "lenovo,baldur",
+        "lenovo,tb323fu",
+        "lenovo,tb710fu",
+        "qcom,sm8750",
+        "qcom,sm8650"
+      ],
+      "extraArgs": [
+        "ufshcd_core.use_mcq_mode=0",
+        "clk_ignore_unused",
+        "pd_ignore_unused",
+        "regulator_ignore_unused",
+        "systemd.unit=multi-user.target"
+      ],
+      "runtimeConfig": "configs/tb324zc_disk_defconfig",
+      "runtimeCmakeArgs": [],
+      "bootPartitionBytes": 100663296,
+      "diagnosticMode": "rd-break",
+      "bootRequirements": {
+        "earlyFirmware": [],
+        "earlyDrivers": [
+          "btrfs",
+          "ufshcd-core",
+          "ufs-qcom",
+          "phy-qcom-qmp-ufs",
+          "phy-nxp-ptn3222",
+          "dwc3",
+          "dwc3-qcom",
+          "libcomposite",
+          "usb_f_ncm",
+          "u_ether",
+          "configfs"
+        ],
+        "firmwareSha256": {}
+      }
     }
   }
 }

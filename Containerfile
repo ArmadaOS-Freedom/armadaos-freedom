@@ -168,7 +168,11 @@ COPY system_files/etc/pki/containers/armadaos-freedom.pub /runtime-source/system
 COPY build_files/update_ab_inspect.c build_files/update_ufs_boot.c build_files/update_ufs_boot.h /runtime-source/build_files/
 COPY devices/lenovo-tb323fu/boot/kshim-success-source /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source
 
-RUN bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
+RUN --mount=type=secret,id=wuji_disk_public_key \
+    if [ -f /run/secrets/wuji_disk_public_key ]; then \
+        export WUJI_TEST_BOOT_PUBLIC_KEY=/run/secrets/wuji_disk_public_key; \
+    fi; \
+    bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
 
 RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         -fPIC -fvisibility=hidden -shared -Wl,-z,relro,-z,now \

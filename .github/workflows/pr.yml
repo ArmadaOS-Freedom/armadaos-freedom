@@ -469,6 +469,42 @@ jobs:
       - name: Prepare PR kernel test artifacts
         run: mkdir -m 0755 "${RUNNER_TEMP}/pr-kernel-test"
 
+      - name: Prepare raw image tools for the Wuji test package
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends uuid-runtime
+          docker info --format '{{.ServerVersion}}'
+          sudo modprobe btrfs
+          if [[ ! -c /dev/loop-control ]]; then
+            sudo modprobe loop
+          fi
+          probe=$(mktemp -d)
+          loop_a=
+          loop_b=
+          cleanup() {
+            if [[ -n "$loop_b" ]]; then sudo losetup --detach "$loop_b"; fi
+            if [[ -n "$loop_a" ]]; then sudo losetup --detach "$loop_a"; fi
+            rm -f -- "$probe/a" "$probe/b"
+            rmdir -- "$probe"
+          }
+          trap cleanup EXIT
+          truncate -s 4096 "$probe/a" "$probe/b"
+          loop_a=$(sudo losetup --find --show --read-only "$probe/a")
+          loop_b=$(sudo losetup --find --show --read-only "$probe/b")
+          [[ "$loop_a" != "$loop_b" ]]
+          test -b "$loop_a" && test -b "$loop_b"
+
+      - name: Install cosign for the Wuji test package
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v2.6.3'
+
+      - name: Prepare the Wuji disk boot test key
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: bash build_files/ci-wuji-lab-package.sh prepare "${{ steps.version.outputs.version }}"
+
       - name: Build container image
         uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
         with:
@@ -486,6 +522,7 @@ jobs:
           extra-args: |
             --build-arg-file=${{ runner.temp }}/package-refs.env
             --secret=id=decky_releases,src=${{ runner.temp }}/decky-releases.json
+            ${{ (github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) && format('--secret=id=wuji_disk_public_key,src={0}/wuji-disk-signing/boot.pub', runner.temp) || '' }}
             --skip-unused-stages=false
             --target=chunkah
             --volume=${{ runner.temp }}:/run/src
@@ -552,7 +589,25 @@ jobs:
         with:
           tag: ${{ env.DISK_TAG }}
 
+      - name: Build Wuji test package from the validated OCI
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: bash build_files/ci-wuji-lab-package.sh package "${{ steps.version.outputs.version }}"
+
+      - name: Upload Wuji test package
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wuji-lab-edl-pr${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/wuji-lab-edl
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Remove Wuji test private key
+        if: ${{ always() && (github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: bash build_files/ci-wuji-lab-package.sh cleanup unused
+
       - name: Load the image for the disk build
+        if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           set -euxo pipefail
           # bootc-image-builder runs under sudo, so the image has to live in
@@ -561,6 +616,7 @@ jobs:
             "containers-storage:localhost/${IMAGE_NAME}:${DISK_TAG}"
 
       - name: Build disk image
+        if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           set -euxo pipefail
           JUST_BIN=$(command -v just)
@@ -570,6 +626,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" output
 
       - name: Prepare disk image
+        if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -587,6 +644,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload disk image
+        if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'feat/tb324zc-kshimc' && github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: armada-disk-pr${{ github.event.pull_request.number }}

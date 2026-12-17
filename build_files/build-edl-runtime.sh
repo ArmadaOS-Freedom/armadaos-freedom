@@ -231,13 +231,14 @@ fetch_pinned "$CRDK_REPO" "$CRDK_COMMIT" "$runtime/lib/CrDK"
 fetch_pinned "$PICOLIBC_REPO" "$PICOLIBC_COMMIT" "$runtime/lib/picolibc"
 fetch_pinned "$LVGL_REPO" "$LVGL_COMMIT" "$runtime/third_party/lvgl"
 
-if [[ -n "${selected_model_set[TB322FC]:-}" || -n "${selected_model_set[TB323FU]:-}" || -n "${selected_model_set[TB710FU]:-}" ]]; then
+if [[ -n "${selected_model_set[TB322FC]:-}" || -n "${selected_model_set[TB323FU]:-}" || -n "${selected_model_set[TB710FU]:-}" || -n "${selected_model_set[TB324ZC]:-}" ]]; then
     note "fetching pinned BearSSL and generating disk boot key header"
     fetch_pinned "$BEARSSL_REPO" "$BEARSSL_COMMIT" "$work_dir/dependency-sources/bearssl"
     bearssl="$work_dir/dependency-sources/bearssl"
     disk_boot_key="$work_dir/armada_disk_boot_key.h"
     pub="$source_dir/system_files/etc/pki/containers/armadaos-freedom.pub"
-    python3 - "$pub" "$disk_boot_key" <<'PY'
+    disk_public_key_header() {
+        python3 - "$1" "$2" <<'PY'
 import subprocess
 import sys
 
@@ -259,6 +260,12 @@ with open(out, "w", encoding="ascii") as f:
     f.write(body)
     f.write("\n};\n")
 PY
+    }
+    disk_public_key_header "$pub" "$disk_boot_key"
+    if [[ -n "${WUJI_TEST_BOOT_PUBLIC_KEY:-}" && -n "${selected_model_set[TB324ZC]:-}" ]]; then
+        wuji_boot_key="$work_dir/wuji_test_boot_key.h"
+        disk_public_key_header "$WUJI_TEST_BOOT_PUBLIC_KEY" "$wuji_boot_key"
+    fi
 fi
 
 libfdt_source="$work_dir/dependency-sources/kShimC"
@@ -327,9 +334,13 @@ build_profile() {
     fi
 
     # ARMADA_BOOT models: keep in sync with disk_boot in updates/models.py (DISK_BOOT_MODELS).
-    if [[ "$model" == "TB322FC" || "$model" == "TB323FU" || "$model" == "TB710FU" ]]; then
+    if [[ "$model" == "TB322FC" || "$model" == "TB323FU" || "$model" == "TB710FU" || "$model" == "TB324ZC" ]]; then
         profile_args+=("-DKSHIM_DISK_BOOT_BEARSSL=$bearssl")
-        profile_args+=("-DKSHIM_DISK_BOOT_KEY_HEADER=$disk_boot_key")
+        local public_header=$disk_boot_key
+        if [[ "$model" == TB324ZC && -n "${wuji_boot_key:-}" ]]; then
+            public_header=$wuji_boot_key
+        fi
+        profile_args+=("-DKSHIM_DISK_BOOT_KEY_HEADER=$public_header")
     fi
 
     cmake -S "$runtime" -B "$build_dir" -G Ninja \

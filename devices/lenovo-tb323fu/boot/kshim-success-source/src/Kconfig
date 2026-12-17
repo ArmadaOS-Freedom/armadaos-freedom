@@ -1,11 +1,11 @@
 mainmenu "kShimC $(VERSION) Configuration"
 
 config KSHIM_STORAGE_ENTRY_PROBE
-    bool "Capture read-only TB322FC/TB323FU/TB710FU UFS/SMMU entry state"
+    bool "Capture read-only TB322FC/TB323FU/TB710FU/TB324ZC UFS/SMMU entry state"
     default n
     help
         Diagnostic only. Reads a bounded register whitelist on an actual
-        TB322FC, TB323FU or TB710FU at EL1 with the early MMU enabled, then exports
+        TB322FC, TB323FU, TB710FU or TB324ZC at EL1 with the early MMU enabled, then exports
         it to the selected Linux tree. Does not initialize storage or submit
         DMA. A precise synchronous read abort can be reported; a bus lockup
         or asynchronous error still requires physical recovery.
@@ -91,6 +91,31 @@ config KSHIM_TB323FU_ANDROID_TOUCH_4M8
         Keep the original Android NVT controller at 4.8 MHz on TB323FU.
         Applies only to the detected board's original Android device tree;
         does not enable touch input in the launcher or change Linux trees.
+
+config KSHIM_TB324ZC_ANDROID_ONLY
+    bool "Restrict the TB324ZC launch profile to the stock Android image"
+    default n
+    help
+        Require the TB324ZC runtime device tree before any menu or peripheral
+        work. Forward the original firmware arguments directly to the packed
+        Android image when the identity cannot be established.
+
+config KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+    bool "Offer the Wuji Linux RAM diagnostic on unlocked slot B"
+    depends on !KSHIM_TB324ZC_ANDROID_ONLY
+    default n
+    help
+        Accept the Wuji Android and diagnostic manifest. Use the Android-only profile for a menu without the Linux diagnostic.
+
+config KSHIM_TB324ZC_DISK_BOOT
+    bool "Wuji B-slot disk boot development profile"
+    depends on !KSHIM_TB324ZC_ANDROID_ONLY && !KSHIM_TB324ZC_LINUX_DIAGNOSTIC
+    depends on KSHIM_UFS_SETTINGS
+    default n
+    help
+        Accept Android and two signed disk boot entries on the measured
+        unlocked .262 B-slot board. Keep the Android boot parameters.
+        The development profile does not persist settings or change slots.
 
 config KSHIM_BOOT_TIMING
     bool "Record boot stages in the selected Linux device tree"

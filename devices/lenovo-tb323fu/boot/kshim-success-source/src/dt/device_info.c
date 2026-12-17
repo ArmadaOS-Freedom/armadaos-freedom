@@ -63,6 +63,28 @@ static bool compatible_list_valid(const char *list, int len)
     return off == len;
 }
 
+bool device_wuji_storage_matches(const void *fdt)
+{
+    uint64_t base, bytes;
+    int len;
+    const fdt32_t *spec;
+    if (!fdt) return false;
+    const int ufs = fdt_path_offset(fdt, "/soc/ufshc@1d84000");
+    const int smmu = fdt_path_offset(fdt, "/soc/apps-smmu@15000000");
+    if (ufs < 0 || smmu < 0 || !dt_available(fdt, ufs) || !dt_available(fdt, smmu) ||
+        fdt_node_check_compatible(fdt, ufs, "qcom,ufshc") ||
+        fdt_node_check_compatible(fdt, smmu, "qcom,qsmmu-v500") ||
+        dt_raw_reg(fdt, ufs, 0, &base, &bytes) || base != 0x1d84000 || bytes != 0x3000 ||
+        dt_raw_reg(fdt, smmu, 0, &base, &bytes) || base != 0x15000000 || bytes != 0x100000)
+        return false;
+    spec = fdt_getprop(fdt, smmu, "#iommu-cells", &len);
+    if (!spec || len != 4 || fdt32_to_cpu(spec[0]) != 2) return false;
+    spec = fdt_getprop(fdt, ufs, "iommus", &len);
+    return spec && len == 12 &&
+           fdt_node_offset_by_phandle(fdt, fdt32_to_cpu(spec[0])) == smmu &&
+           fdt32_to_cpu(spec[1]) == 0x60 && fdt32_to_cpu(spec[2]) == 0;
+}
+
 /* Sum the reg sizes of every enabled root-level memory node. Any malformed
  * input, unsupported cell count, zero-sized tuple, address-end overflow, or
  * sum overflow makes the whole total unknown. Returns 0 with *total set on
@@ -119,35 +141,78 @@ static int memory_total(const void *fdt, uint64_t *total)
  * available) to resolve its single-cell nonzero qcom,dsi-default-panel, via
  * dt_reference index 0, to one unique enabled node whose name and panel name
  * match. No alternative primary and no standby panel is ever searched. */
-static bool stock_active_panel(const void *fdt, const char *node_name,
-                               const char *panel_name)
+static int stock_primary_panel(const void *fdt)
 {
-    int primary, target;
+    int primary;
     uint32_t phandle;
-    const char *name, *s;
+    const char *s;
 
     primary = fdt_path_offset(fdt, "/soc/qcom,dsi-display-primary");
     if (primary < 0 || !dt_available(fdt, primary))
-        return false;
+        return -1;
     s = dt_string(fdt, primary, "compatible");
     if (!s || strcmp(s, "qcom,dsi-display") != 0)
-        return false;
+        return -1;
     s = dt_string(fdt, primary, "label");
     if (!s || strcmp(s, "primary") != 0)
-        return false;
+        return -1;
 
     if (dt_u32(fdt, primary, "qcom,dsi-default-panel", &phandle) || !phandle)
+        return -1;
+    return dt_reference(fdt, primary, "qcom,dsi-default-panel", 0);
+}
+
+static bool panel_is(const void *fdt, int panel, const char *node_name,
+                     const char *panel_name)
+{
+    const char *name, *description;
+
+    if (panel < 0)
         return false;
-    target = dt_reference(fdt, primary, "qcom,dsi-default-panel", 0);
-    if (target < 0)
-        return false;
-    name = fdt_get_name(fdt, target, NULL);
-    if (!name || strcmp(name, node_name) != 0)
-        return false;
-    s = dt_string(fdt, target, "qcom,mdss-dsi-panel-name");
-    if (!s || strcmp(s, panel_name) != 0)
-        return false;
-    return true;
+    name = fdt_get_name(fdt, panel, NULL);
+    description = dt_string(fdt, panel, "qcom,mdss-dsi-panel-name");
+    return name && description && !strcmp(name, node_name) &&
+           !strcmp(description, panel_name);
+}
+
+static bool stock_active_panel(const void *fdt, const char *node_name,
+                               const char *panel_name)
+{
+    return panel_is(fdt, stock_primary_panel(fdt), node_name, panel_name);
+}
+
+static enum device_wuji_panel stock_wuji_panel(const void *fdt)
+{
+    const int spi = fdt_path_offset(fdt, "/soc/qcom,qupv3_4_geni_se@1ac0000/spi@1a80000");
+    const int mdp = fdt_path_offset(fdt, "/soc/qcom,mdss_mdp@9800000");
+    const char *compat;
+    int touch, panel;
+
+    if (spi < 0 || mdp < 0)
+        return DEVICE_WUJI_PANEL_UNKNOWN;
+    touch = fdt_subnode_offset(fdt, spi, "touch@0");
+    if (touch < 0 || !dt_available(fdt, touch))
+        return DEVICE_WUJI_PANEL_UNKNOWN;
+    compat = dt_string(fdt, spi, "compatible");
+    if (!compat || strcmp(compat, "qcom,spi-geni"))
+        return DEVICE_WUJI_PANEL_UNKNOWN;
+    compat = dt_string(fdt, touch, "compatible");
+    if (!compat || strcmp(compat, "gt9976n_thp"))
+        return DEVICE_WUJI_PANEL_UNKNOWN;
+    panel = stock_primary_panel(fdt);
+    if (panel < 0 || fdt_parent_offset(fdt, panel) != mdp)
+        return DEVICE_WUJI_PANEL_UNKNOWN;
+
+    if (panel_is(fdt, panel, "qcom,mdss_dsi_wuji_default_nt36523_csot_3k_dsc_vid",
+                 "nt36523 3k fhd plus 165Hz DPHY video panel"))
+        return DEVICE_WUJI_PANEL_NT36523;
+    if (panel_is(fdt, panel, "qcom,mdss_dsi_wuji_rm693a0_tianma_dsc_cmd",
+                 "rm693a0 amoled cmd mode dsi tianma panel with DSC 10bit"))
+        return DEVICE_WUJI_PANEL_RM693A0;
+    if (panel_is(fdt, panel, "qcom,mdss_dsi_wuji_rm693a0_tianma_dvt2_cmd",
+                 "rm693a0 amoled cmd mode dsi tianma panel with DSC 10bit dvt2"))
+        return DEVICE_WUJI_PANEL_RM693A0_DVT2;
+    return DEVICE_WUJI_PANEL_UNKNOWN;
 }
 
 void device_info_read(const void *validated_fdt, struct device_info *info)
@@ -155,7 +220,7 @@ void device_info_read(const void *validated_fdt, struct device_info *info)
     const char *model, *compatible;
     int compat_len, off, rc;
     size_t cap, used;
-    bool truncated, tb322, tb323, tb710, soc8750, soc8850, soc8650;
+    bool truncated, tb322, tb323, tb710, tb324, soc8750, soc8850, soc8650;
     uint64_t ram = 0;
 
     if (!info)
@@ -246,9 +311,19 @@ void device_info_read(const void *validated_fdt, struct device_info *info)
                      validated_fdt,
                      "qcom,mdss_dsi_nt36532_wqhd_dual_dsi_dsc_vid",
                      "nt36532_wqhd_dual_dsi_dsc_vid"));
-        if ((int)tb322 + (int)tb323 + (int)tb710 == 1)
+        tb324 = false;
+        if (!soc8750 && !soc8650) {
+            if (list_contains(compatible, compat_len, "qcom,canoe"))
+                info->wuji_default_panel = stock_wuji_panel(validated_fdt);
+            tb324 = info->wuji_default_panel != DEVICE_WUJI_PANEL_UNKNOWN ||
+                    (list_contains(compatible, compat_len, "lenovo,wuji") &&
+                     list_contains(compatible, compat_len, "qcom,kaanapali"));
+        }
+
+        if ((int)tb322 + (int)tb323 + (int)tb710 + (int)tb324 == 1)
             info->board = tb322 ? DEVICE_BOARD_TB322FC :
-                          tb323 ? DEVICE_BOARD_TB323FU : DEVICE_BOARD_TB710FU;
+                          tb323 ? DEVICE_BOARD_TB323FU :
+                          tb710 ? DEVICE_BOARD_TB710FU : DEVICE_BOARD_TB324ZC;
 
         if ((int)soc8750 + (int)soc8850 + (int)soc8650 == 1)
             info->soc = soc8750 ? DEVICE_SOC_SM8750 :
