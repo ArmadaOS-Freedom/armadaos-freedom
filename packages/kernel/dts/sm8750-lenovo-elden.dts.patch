@@ -108,3 +108,10 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts b/arch/arm64/boot/
  
  		vddrfacmn-supply = <&vreg_wlan_pmu_rfa_cmn>;
  		vddaon-supply = <&vreg_wlan_pmu_aon_0p59>;
+@@ -2485 +2463,6 @@
++&{/soc@0/tn@109ab000} {
++	/* The stock device tree supplies the PrimeCell ID. */
++	arm,primecell-periphid = <0x000f0c00>;
++};
++
+ &apps_smmu {
