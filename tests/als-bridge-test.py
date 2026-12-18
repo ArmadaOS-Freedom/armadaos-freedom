@@ -86,6 +86,25 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.refresh_interval(), mod.REFRESH_SECONDS)
 
 
+    def test_service_unknown_backs_off_but_transient_errors_still_retry(self):
+        def unavailable():
+            raise mod.ProxyUnavailable("not activatable")
+
+        self.sensor.properties = unavailable
+        self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), 30)
+        self.assertEqual(self.sensor.claims, 0)
+        self.assertFalse(self.parameter.exists())
+        del self.sensor.properties
+        self.sensor.error = "temporary timeout"
+        with self.assertLogs(mod.LOG, level="WARNING"):
+            self.bridge.refresh()
+        self.assertEqual(self.bridge.refresh_interval(), 5)
+        self.sensor.error = None
+        self.bridge.owner_changed(":1.34")
+        self.assertEqual(self.parameter.read_text(), "42\n")
+        self.assertEqual(self.sensor.claims, 1)
+
     def test_initially_absent_proxy_is_retried(self):
         self.sensor.error = "name has no owner"
         with self.assertLogs(mod.LOG, level="WARNING"):

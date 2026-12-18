@@ -27,6 +27,10 @@ def lux_value(value):
     return int(round(min(value, 2**31 - 1)))
 
 
+class ProxyUnavailable(RuntimeError):
+    """The bus has neither an owner nor an activation entry for SensorProxy."""
+
+
 class LightBridge:
     def __init__(self, sensor, parameter=LUX_PARAM, load_module=None):
         self.sensor = sensor
@@ -62,6 +66,9 @@ class LightBridge:
                 self.load_module()
             self.parameter.write_text(f"{value}\n")
             self.last_error = None
+        except ProxyUnavailable:
+            self.has_light = False
+            self.claimed = False
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             self.has_light = None
             if str(error) != self.last_error:
@@ -106,6 +113,8 @@ def main():
                     None, Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
                 )
             except GLib.Error as error:
+                if error.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN):
+                    raise ProxyUnavailable(str(error)) from error
                 raise RuntimeError(str(error)) from error
 
         def properties(self):

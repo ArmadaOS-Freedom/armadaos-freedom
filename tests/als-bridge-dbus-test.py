@@ -36,6 +36,14 @@ mod.LUX_PARAM = Path(sys.argv[2])
 mod.REFRESH_SECONDS = 1
 mod.NO_LIGHT_REFRESH_SECONDS = 4
 mod.LightBridge.modprobe = staticmethod(lambda: mod.LUX_PARAM.touch())
+from gi.repository import Gio
+bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+def observe(_bus, message, incoming, _data):
+    if not incoming and message.get_member() == 'GetAll' and message.get_destination() == mod.SENSOR_NAME:
+        with mod.LUX_PARAM.with_name('requests').open('ab') as log:
+            log.write(b'x')
+    return message
+bus.add_filter(observe, None)
 mod.main()
 '''
 
@@ -192,6 +200,20 @@ class DBusTests(unittest.TestCase):
     def test_idle_fallback_recovers_missed_sensor_appearance(self):
         self.present = True
         self.wait_for(lambda: self.reading_is(37), timeout=7)
+        self.assertEqual(self.claims, 1)
+
+    def test_non_activatable_proxy_backs_off_and_recovers_on_new_owner(self):
+        requests = self.parameter.with_name("requests")
+        before = requests.stat().st_size
+        self.bus_call(self.connection, "ReleaseName", GLib.Variant("(s)", (NAME,)))
+        self.wait_for(lambda: requests.stat().st_size > before, timeout=3)
+        time.sleep(2)
+        self.assertEqual(requests.stat().st_size, before + 1)
+        self.assertFalse(self.parameter.exists())
+        self.present = True
+        self.level = 78
+        self.connection = self.start_sensor()
+        self.wait_for(lambda: self.reading_is(78), timeout=1)
         self.assertEqual(self.claims, 1)
 
     def test_periodic_refresh_recovers_missed_signal(self):
