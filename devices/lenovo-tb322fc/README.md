@@ -52,8 +52,9 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 ## 已知问题与待完成项
 
 - **板载传感器：** 通过 Qualcomm SSC 读取加速度、环境光、距离和磁力计。陀螺仪可通过 `ssccli --sensor gyroscope --timeout 5` 查看三轴数据，应用接入待验证。霍尔盖合开关已加入设备树，尚需刷入新镜像后实测磁吸盖开合。
-- **测温：** 设备树描述八路原厂热敏电阻的物理读数，实际温度和休眠恢复待验证。Android 的 Lenovo 外壳温度估算需要独立适配。
-- **SoC 协处理器和调试：** SoCCP 的原厂固件加载、CoreSight TNOC/TPDA/TPDM 的绑定待新镜像实测。SPSS 仍需适配其远程处理器和 SPCom 接口。
+- **测温：** 设备树按原厂的 `cust,all-ntc-names` 接入十五路 PMK8550 ADC 热敏电阻。桌面工具复现 ZUXOS `1.5.10.259` 的 Lenovo 外壳温度估算（模型 V3、prod 1），只用于显示。物理读数、估算结果和休眠恢复待新镜像实测。
+- **SoC 协处理器和调试：** SoCCP 的原厂固件加载、CoreSight TNOC/TPDA/TPDM 的绑定待新镜像实测。SPSS 固件内存已保留，远程处理器、SPCom 和 StrongBox 仍待适配。
+- **主动手写笔：** 原厂通过 Novatek 触控控制器提供。缺少配件做实测，暂缓适配。
 
 - **蓝牙：** WCN7861 驱动与五份固件已接入正式打包流程；新镜像的冷启动、配对、重连及休眠恢复待真机验证，见[蓝牙固件与构建说明](bluetooth.md)。
 
@@ -62,6 +63,14 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 - **启动器：** 手动／自动机型选择与默认启动项仅在本次启动内生效，持久化暂缓。TF 卡启动及高级启动操作不在上述已确认范围内。
 - **手柄扩展功能：** 独立背键、IMU、震动、其它手柄模式及插拔／休眠恢复尚未完整验证。
 - **相机：** `7.2.6-y700-camera2` 实测通过内核总线初始化、双摄 RAW、后摄手动调焦和停流后的资源释放，DDR 可退出最高档锁定。默认集成版还需复测这些项目。色彩标定、AE/AWB/AF、软件 ISP、应用集成、DDR/CX/AOSS 深层驻留和精确待机瓦数仍待验证。见[相机与待机记录](camera/README.md)。
+
+## 桌面硬件状态
+
+在桌面应用菜单打开 **Armada 硬件状态**（英文菜单为 **Armada Hardware Status**）。按回车重新读取，输入 `q` 退出。终端运行 `armada-hardware-status` 可读取一次快照，附加 `--no-ssc` 可跳过 SSC 即时采样。
+
+界面显示盖合状态、SSC 传感器、各路物理温度和外壳估算，以及 ADSP、CDSP、SoCCP、SPSS 和 CoreSight 的运行状态。外壳估算只在模型所需的物理读数均可用时显示。工具无需管理员权限。
+
+原厂 Android 上的 SPSS 在 `188101c.remoteproc-spss` 绑定，固件使用 `0x9b0a0000` 起始的保留内存。Linux 的状态页可以独立确认这段保留内存、远程处理器和 SPCom 设备。移植需要验证引导程序交接、签名固件选择和 SPSS 专用的 GLINK 传输。[Android SM8750 SPSS 驱动](https://github.com/LineageOS/android_kernel_oneplus_sm8750/blob/0c7e7eb67745dfe25af521fefdaa7e384c66d00a/drivers/remoteproc/qcom_spss.c) · [GLINK SPSS 驱动](https://github.com/LineageOS/android_kernel_oneplus_sm8750/blob/0c7e7eb67745dfe25af521fefdaa7e384c66d00a/drivers/rpmsg/qcom_glink_spss.c)
 
 ## 内核与启动
 
