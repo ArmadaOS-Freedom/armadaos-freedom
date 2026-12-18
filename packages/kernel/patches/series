@@ -274,7 +274,6 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0167-input-nt36536-make-the-pen-a-tablet-libinput-accepts.patch
 0167-input-nt36536-fix-panel-suspend-and-resume.patch
 0167a-Input-nt36536-order-panel-follower-lifetime.patch
-0167b-Input-drm-add-baldur-double-tap-screen-wake.patch
 
 # ============== SM8850 Kaanapali Baldur panels (Lenovo Y700 Gen5 / TB323FU) ==============
 0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
@@ -284,6 +283,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0172-iommu-arm-smmu-qcom-kaanapali-MDSS-identity-domain.patch
 0173-drm-panel-nt36523-baldur-CSOT-60-and-30-Hz-modes.patch
 0174-drm-panel-nt36523-baldur-add-90-Hz-and-165-Hz-modes.patch
+0167b-Input-drm-add-baldur-double-tap-screen-wake.patch
 0175-drm-msm-baldur-dsc12-video.patch
 0176-arm64-baldur-cpu-idle-topology.patch
 0177-power-supply-battmgr-baldur-usb-current.patch
