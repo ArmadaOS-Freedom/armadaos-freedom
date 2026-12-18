@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+/*
+ * The stock lenovo,sys-temp device reads these eight board thermistors.
+ * Expose the physical temperatures without applying the vendor's estimated
+ * enclosure temperatures or introducing new throttling trips.
+ */
+&pm8550_gpios {
+	elden_quiet_therm_default: quiet-therm-default-state {
+		pins = "gpio4";
+		function = "normal";
+		bias-high-impedance;
+	};
+};
+
+&{/soc@0/spmi@c400000/pmic@7/gpio@8800} {
+	elden_cam_batt_therm_default: cam-batt-therm-default-state {
+		pins = "gpio16", "gpio18";
+		function = "normal";
+		bias-high-impedance;
+	};
+};
+
+&{/soc@0/spmi@c400000/pmic@0/gpio@b800} {
+	elden_panel_therm_default: panel-therm-default-state {
+		pins = "gpio2";
+		function = "normal";
+		bias-high-impedance;
+	};
+};
+
+&pmk8550 {
+	elden_adc: adc@9000 {
+		compatible = "qcom,spmi-adc5-gen3";
+		reg = <0x9000>, <0x9100>;
+		interrupts = <0x0 0x90 0x1 IRQ_TYPE_EDGE_RISING>,
+			     <0x0 0x91 0x1 IRQ_TYPE_EDGE_RISING>;
+		pinctrl-0 = <&elden_quiet_therm_default>,
+			    <&elden_cam_batt_therm_default>,
+			    <&elden_panel_therm_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		#io-channel-cells = <1>;
+		#thermal-sensor-cells = <1>;
+
+		channel@46 {
+			reg = <0x46>;
+			label = "panel_therm";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc-tm;
+		};
+
+		channel@144 {
+			reg = <0x144>;
+			label = "ap_therm";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc-tm;
+		};
+
+		channel@145 {
+			reg = <0x145>;
+			label = "flash_led_ntc";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc-tm;
+		};
+
+		channel@147 {
+			reg = <0x147>;
+			label = "usb2_conn_therm";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc-tm;
+		};
+
+		channel@14b {
+			reg = <0x14b>;
+			label = "quiet_therm";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc-tm;
+		};
+
+		channel@744 {
+			reg = <0x744>;
+			label = "batt_pack_therm";
+			qcom,ratiometric;
+			qcom,adc5-gen4;
+			qcom,adc-tm;
+		};
+
+		channel@74c {
+			reg = <0x74c>;
+			label = "batt2_pack_therm";
+			qcom,ratiometric;
+			qcom,adc5-gen4;
+			qcom,adc-tm;
+		};
+
+		channel@75e {
+			reg = <0x75e>;
+			label = "front_cam_ntc";
+			qcom,ratiometric;
+			qcom,hw-settle-time = <200>;
+			qcom,adc5-gen4;
+			qcom,adc-tm;
+		};
+	};
+};
+
+&{/thermal-zones} {
+	panel-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x46>;
+	};
+
+	ap-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x144>;
+	};
+
+	flash-led-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x145>;
+	};
+
+	usb2-conn-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x147>;
+	};
+
+	quiet-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x14b>;
+	};
+
+	batt-pack-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x744>;
+	};
+
+	batt2-pack-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x74c>;
+	};
+
+	fcam-thermal {
+		polling-delay = <0>;
+		polling-delay-passive = <0>;
+		thermal-sensors = <&elden_adc 0x75e>;
+	};
+};

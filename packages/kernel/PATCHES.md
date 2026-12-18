@@ -1373,6 +1373,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+- `patches/0263-remoteproc-qcom-manage-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Register SM8750 SoCCP through PAS ID 51 and retain its boot interconnect vote until the hardware reports D3 during suspend preparation.
+- `patches/0264-arm64-dts-qcom-describe-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Describe the SoCCP, its SMP2P edge and D-state register. The board DTS enables the nodes for Elden and the staging service supplies the firmware from the tablet's stock modem partition.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local

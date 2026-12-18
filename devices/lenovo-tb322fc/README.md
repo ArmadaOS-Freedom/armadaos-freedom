@@ -29,7 +29,7 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 
 ## Game Mode 固定横屏
 
-四代沿用五代的会话初始化方式：设备配置提供 `ARMADA_PANEL_ORIENTATION=right`，Steam 启动脚本将它作为 `ORIENTATION` 默认值；`ARMADA_GAMESCOPE_USE_ROTATION_SHADER=0` 使 Gamescope 请求 DPU 旋转，不强制合成器旋转着色器。正常启动即选择 270°，无需在启动后重开 Steam 切换方向。加速度计硬件暂不可用，当前不提供重力自动切向。
+设备配置提供 `ARMADA_PANEL_ORIENTATION=right`，Steam 启动脚本将它作为 `ORIENTATION` 默认值；`ARMADA_GAMESCOPE_USE_ROTATION_SHADER=0` 使 Gamescope 请求 DPU 旋转，不强制合成器旋转着色器。正常启动即选择 270°，无需在启动后重开 Steam 切换方向。加速度计已通过 SSC 实机验证，Game Mode 的自动切向仍待四个方向实测。
 
 显式的会话 `ORIENTATION`、`/etc/armada/display-orientation.conf` 保存的用户选择和 `FORCE_COMPOSITION_ROTATION=1` 软件回退仍有效。排查时创建的用户会话 `99-rescue-normal.conf` 会继续覆盖设备默认值；验证正常启动前需移除此临时覆盖，并保留副本便于恢复。
 
@@ -50,6 +50,10 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 按键通过独立的 InputPlumber 设备配置与 `lenovo_legion_g9` 映射接入，灯光复用 GCM HID 后端。匹配同时考虑平板型号和手柄 ID，与五代的 G9 2026（`3537:1136`）配置分开维护。
 
 ## 已知问题与待完成项
+
+- **板载传感器：** 通过 Qualcomm SSC 读取加速度、环境光、距离和磁力计。陀螺仪可通过 `ssccli --sensor gyroscope --timeout 5` 查看三轴数据，应用接入待验证。霍尔盖合开关已加入设备树，尚需刷入新镜像后实测磁吸盖开合。
+- **测温：** 设备树描述八路原厂热敏电阻的物理读数，实际温度和休眠恢复待验证。Android 的 Lenovo 外壳温度估算需要独立适配。
+- **SoC 协处理器和调试：** SoCCP 的原厂固件加载、CoreSight TNOC/TPDA/TPDM 的绑定待新镜像实测。SPSS 仍需适配其远程处理器和 SPCom 接口。
 
 - **蓝牙：** WCN7861 驱动与五份固件已接入正式打包流程；新镜像的冷启动、配对、重连及休眠恢复待真机验证，见[蓝牙固件与构建说明](bluetooth.md)。
 

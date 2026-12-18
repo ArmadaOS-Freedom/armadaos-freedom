@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+/*
+ * The stock SunP v2 DT exposes three more Trace NoCs upstream of the
+ * aggregator at 0x109ab000. Use its register windows and port assignments.
+ */
+&soc {
+	tn@10b80000 {
+		compatible = "qcom,coresight-tnoc", "arm,primecell";
+		reg = <0x0 0x10b80000 0x0 0x3400>;
+		arm,primecell-periphid = <0x000f0c00>;
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+
+		out-ports {
+			port {
+				elden_tnoc_lpass_out: endpoint {
+					remote-endpoint = <&elden_tnoc_ag_lpass>;
+				};
+			};
+		};
+	};
+
+	tn@10ba0000 {
+		compatible = "qcom,coresight-tnoc", "arm,primecell";
+		reg = <0x0 0x10ba0000 0x0 0x1000>;
+		arm,primecell-periphid = <0x000f0c00>;
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+
+		out-ports {
+			port {
+				elden_tnoc_soccp_out: endpoint {
+					remote-endpoint = <&elden_tnoc_ag_soccp>;
+				};
+			};
+		};
+	};
+
+	tn@10d00000 {
+		compatible = "qcom,coresight-tnoc", "arm,primecell";
+		reg = <0x0 0x10d00000 0x0 0x1000>;
+		arm,primecell-periphid = <0x000f0c00>;
+		clocks = <&aoss_qmp>;
+		clock-names = "apb_pclk";
+
+		out-ports {
+			port {
+				elden_tnoc_ddr_out: endpoint {
+					remote-endpoint = <&elden_tnoc_ag_ddr>;
+				};
+			};
+		};
+	};
+};
+
+&{/soc@0/tn@109ab000} {
+	arm,primecell-periphid = <0x000f0c00>;
+
+	in-ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@22 {
+			reg = <0x22>;
+			elden_tnoc_ag_ddr: endpoint {
+				remote-endpoint = <&elden_tnoc_ddr_out>;
+			};
+		};
+
+		port@23 {
+			reg = <0x23>;
+			elden_tnoc_ag_lpass: endpoint {
+				remote-endpoint = <&elden_tnoc_lpass_out>;
+			};
+		};
+
+		port@24 {
+			reg = <0x24>;
+			elden_tnoc_ag_soccp: endpoint {
+				remote-endpoint = <&elden_tnoc_soccp_out>;
+			};
+		};
+	};
+};
