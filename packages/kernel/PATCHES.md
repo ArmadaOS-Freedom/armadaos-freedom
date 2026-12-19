@@ -900,6 +900,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Adds the AW86927 fallback compatible to both AW86937 haptic controllers on Elden so the driver can probe them.
+- `dts/sm8750-lenovo-elden.cdsp.patch`
+  source: armada
+  upstream: local
+  notes: Enable Elden CDSP using the stock modem partition's split firmware. Expand the board FastRPC masks into 53 unique stream IDs for the SMMU mappings preserved by 0146. Bank 14 owns the shared 0x0c2e entry.
 - `patches/0147-power-sequencing-qcom-wcn-add-wcn7861-pmu.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323e99a4623dae73d/drivers/power/sequencing/pwrseq-qcom-wcn.c
   upstream: unknown

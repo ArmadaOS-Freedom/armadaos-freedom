@@ -158,6 +158,7 @@ systemctl disable armada-mtp.service || true
 systemctl enable armada-usb-network.service
 systemctl enable sddm.service
 systemctl enable tb322fc-soccp-prepare.service
+systemctl enable tb322fc-cdsp-prepare.service
 systemctl enable tb323fu-btaddr.service
 systemctl enable tb323fu-usb-port.service
 systemctl enable tb323fu-audio.service

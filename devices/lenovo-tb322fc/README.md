@@ -52,8 +52,10 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 ## 已知问题与待完成项
 
 - **板载传感器：** 通过 Qualcomm SSC 读取加速度、环境光、距离和磁力计。陀螺仪可通过 `ssccli --sensor gyroscope --timeout 5` 查看三轴数据，应用接入待验证。霍尔盖合开关已加入设备树，尚需刷入新镜像后实测磁吸盖开合。
+- **桌面自动旋转：** SensorProxy 使用 Elden 专用的安装矩阵校正 SSC 加速度计的 X、Y 轴。`ssccli` 仍显示 SSC 原始坐标。
 - **测温：** 设备树按原厂的 `cust,all-ntc-names` 接入十五路 PMK8550 ADC 热敏电阻。桌面工具复现 ZUXOS `1.5.10.259` 的 Lenovo 外壳温度估算（模型 V3、prod 1），只用于显示。物理读数、估算结果和休眠恢复待新镜像实测。
 - **SoC 协处理器和调试：** SoCCP 的原厂固件加载、CoreSight TNOC/TPDA/TPDM 的绑定待新镜像实测。SPSS 固件内存已保留，远程处理器、SPCom 和 StrongBox 仍待适配。
+- **CDSP：** Elden 设备树启用 CDSP 和 FastRPC。启动服务从原厂 Android `modem_a` 或 `modem_b` 分区只读获取 CDSP 固件。此版本的启动和待机恢复待新镜像实测。
 - **主动手写笔：** 原厂通过 Novatek 触控控制器提供。缺少配件做实测，暂缓适配。
 
 - **蓝牙：** WCN7861 驱动与五份固件已接入正式打包流程；新镜像的冷启动、配对、重连及休眠恢复待真机验证，见[蓝牙固件与构建说明](bluetooth.md)。
