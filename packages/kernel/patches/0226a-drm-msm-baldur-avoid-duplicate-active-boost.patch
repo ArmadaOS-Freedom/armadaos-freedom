@@ -1,0 +1,107 @@
+drm/msm: allow Baldur to avoid duplicate active boosts
+
+Adapt Next 1081 to Freedom's devfreq telemetry stack. Keep the control
+disabled by default and leave the fence boost and target paths intact.
+
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y40/patches/1081-drm-msm-y700-active-once.patch
+
+--- a/drivers/gpu/drm/msm/msm_gpu.h
++++ b/drivers/gpu/drm/msm/msm_gpu.h
+@@ -158,6 +158,8 @@
+ 	ktime_t time;
+ 	/** @idle_time: Time of last transition to idle.  */
+ 	ktime_t idle_time;
++	/** @baldur_active_boost_at: Last active boost decision, under devfreq->lock. */
++	ktime_t baldur_active_boost_at;
+ 	/**
+ 	 * @idle_work:
+ 	 * Used to delay clamping to idle freq on active->idle transition.
+--- a/drivers/gpu/drm/msm/msm_gpu_devfreq.c
++++ b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+@@ -10,8 +10,21 @@
+ #include <linux/devfreq.h>
+ #include <linux/devfreq_cooling.h>
+ #include <linux/math64.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/units.h>
++
++static bool baldur_active_boost_once;
++
++module_param(baldur_active_boost_once, bool, 0444);
++MODULE_PARM_DESC(baldur_active_boost_once,
++		 "TB323FU: avoid repeated active boosts from the same idle interval");
++
++static bool baldur_active_boost_enabled(void)
++{
++	return baldur_active_boost_once && of_machine_is_compatible("lenovo,baldur");
++}
+ 
+ /*
+  * Power Management:
+@@ -290,6 +303,12 @@
+ 	df->suspended = false;
+ 	mutex_unlock(&df->lock);
+ 
++	if (baldur_active_boost_enabled()) {
++		mutex_lock(&df->devfreq->lock);
++		df->baldur_active_boost_at = 0;
++		mutex_unlock(&df->devfreq->lock);
++	}
++
+ 	devfreq_resume_device(df->devfreq);
+ }
+ 
+@@ -345,8 +364,10 @@
+ void msm_devfreq_active(struct msm_gpu *gpu)
+ {
+ 	struct msm_gpu_devfreq *df = &gpu->devfreq;
+-	unsigned int idle_time;
++	unsigned int idle_time, poll_ms;
+ 	unsigned long target_freq;
++	ktime_t now;
++	bool boost;
+ 
+ 	if (!has_devfreq(gpu))
+ 		return;
+@@ -364,7 +385,27 @@
+ 
+ 	target_freq = df->idle_freq;
+ 
+-	idle_time = ktime_to_ms(ktime_sub(ktime_get(), df->idle_time));
++	now = ktime_get();
++	idle_time = ktime_to_ms(ktime_sub(now, df->idle_time));
++	poll_ms = READ_ONCE(msm_devfreq_profile.polling_ms);
++	boost = idle_time > poll_ms;
++
++	/*
++	 * A submission can cancel the delayed idle work before it records
++	 * a new idle transition. Keep the initial boost and skip a repeat
++	 * within its window if it refers to the same idle timestamp.
++	 * Resume clears the last decision even when a fence arms the timer.
++	 */
++	if (boost && baldur_active_boost_enabled()) {
++		if (!target_freq && df->idle_time &&
++		    hrtimer_active(&df->boost_work.timer) &&
++		    ktime_after(df->baldur_active_boost_at, df->idle_time) &&
++		    ktime_before(now, ktime_add_ms(df->baldur_active_boost_at,
++						  poll_ms)))
++			boost = false;
++		else
++			df->baldur_active_boost_at = now;
++	}
+ 
+ 	df->idle_freq = 0;
+ 
+@@ -383,9 +424,8 @@
+ 	 * interval, then we won't meet the threshold of busyness for
+ 	 * the governor to ramp up the freq.. so give some boost
+ 	 */
+-	if (idle_time > msm_devfreq_profile.polling_ms) {
++	if (boost)
+ 		msm_devfreq_boost(gpu, 2);
+-	}
+ }
+ 
+ 
