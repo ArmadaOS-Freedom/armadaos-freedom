@@ -1466,3 +1466,27 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.
+- `patches/1032-dt-bindings-media-qcom-kaanapali-iris.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0084-media-dt-bindings-qcom-kaanapali-iris-Add-kaanapali-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1033-media-iris-size-vpu4x-av1-persistent-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0085-media-iris-add-AV1-decode-buffer-size-support-for-vp.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1034-media-iris-add-kaanapali-platform-data.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0086-media-iris-Add-platform-data-for-kaanapali.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1035-media-iris-size-vpu4x-hevc-line-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0087-media-iris-add-iris4-specific-H265-line-buffer-calcu.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0088-media-iris-Release-the-MVP-NoC-low-power-request-on-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1037-arm64-dts-qcom-add-kaanapali-iris-node.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0089-arm64-dts-qcom-kaanapali-Add-iris-video-node.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
