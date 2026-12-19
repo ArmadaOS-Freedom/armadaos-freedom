@@ -903,7 +903,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8750-lenovo-elden.cdsp.patch`
   source: armada
   upstream: local
-  notes: Enable Elden CDSP using the stock modem partition's split firmware. Expand the board FastRPC masks into 53 unique stream IDs for the SMMU mappings preserved by 0146. Bank 14 owns the shared 0x0c2e entry.
+  notes: Enable the Elden cDSP with split Lenovo firmware staged by tb322fc-cdsp-prepare. Expand the SM8750 FastRPC masks into 53 unique stream IDs across 11 banks for the preserved SMMU mappings in 0146. Bank 14 owns the shared 0x0c2e entry.
 - `patches/0147-power-sequencing-qcom-wcn-add-wcn7861-pmu.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323e99a4623dae73d/drivers/power/sequencing/pwrseq-qcom-wcn.c
   upstream: unknown
