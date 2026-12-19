@@ -284,6 +284,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0174-drm-panel-nt36523-baldur-add-90-Hz-and-165-Hz-modes.patch
 0175-drm-msm-baldur-dsc12-video.patch
 0176-arm64-baldur-cpu-idle-topology.patch
+0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch
 0177-power-supply-battmgr-baldur-usb-current.patch
 0178-drm-msm-baldur-dsi-phy-runtime-pm.patch
 0179-clk-qcom-baldur-gdsc-runtime-reference.patch
