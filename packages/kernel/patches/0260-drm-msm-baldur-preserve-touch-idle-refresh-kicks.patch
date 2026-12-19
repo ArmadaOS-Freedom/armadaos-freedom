@@ -1,0 +1,81 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] drm/msm/dpu: baldur: preserve the first touch across idle refresh
+
+When a new contact arrives between selecting an idle rate and writing
+its vtotal, the input handler still sees the base rate. Queue the
+immediate worker for that contact regardless of the cached timing.
+
+Do not replace the immediate work with the worker's longer deadline or
+commit-lock retry. Keep other input handling and the current policy,
+with the suspend and encoder state checked before accepting new input.
+
+Adapt the touch-down scheduling from Y700-Next patch 1065 to Freedom's
+existing idle policy. The NT36536 touchscreen reports BTN_TOUCH.
+
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y28/base-patches/1065-drm-msm-dpu-baldur-idle-refresh-fixes.patch
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2474,7 +2474,7 @@
+ 			    unsigned long *next)
+ {
+ 	unsigned int hz = drm_mode_vrefresh(base), want = hz;
+-	unsigned long idle, t60, t30, last;
++	unsigned long idle, t60, t30, last, input;
+ 	u32 vt;
+ 
+ 	*next = 0;
+@@ -2488,8 +2488,9 @@
+ 		if (kick)
+ 			return base->vtotal;
+ 		last = e->idle_refresh_last_kick;
+-		if (idle_refresh_input && time_after(e->idle_refresh_last_input, last))
+-			last = e->idle_refresh_last_input;
++		input = READ_ONCE(e->idle_refresh_last_input);
++		if (idle_refresh_input && time_after(input, last))
++			last = input;
+ 		idle = jiffies - last;
+ 		t60 = msecs_to_jiffies(idle_refresh_ms60);
+ 		t30 = msecs_to_jiffies(max(idle_refresh_ms30, idle_refresh_ms60));
+@@ -2636,7 +2637,7 @@
+ 	lock = &priv->kms->commit_lock[drm_crtc_index(crtc)];
+ 	/* never block: a commit that disables us waits for this work */
+ 	if (!mutex_trylock(lock)) {
+-		mod_delayed_work(system_highpri_wq, &e->idle_refresh_work, msecs_to_jiffies(5));
++		queue_delayed_work(system_highpri_wq, &e->idle_refresh_work, msecs_to_jiffies(5));
+ 		return;
+ 	}
+ 	ret = idle_refresh_apply_locked(e, idle_refresh_target(e, &e->idle_refresh_base_mode, false, &next),
+@@ -2644,8 +2645,9 @@
+ 	mutex_unlock(lock);
+ 	if (ret == -EBUSY)
+ 		next = msecs_to_jiffies(5);
++	/* A touch can already have queued an immediate retry. */
+ 	if (next)
+-		mod_delayed_work(system_highpri_wq, &e->idle_refresh_work, next);
++		queue_delayed_work(system_highpri_wq, &e->idle_refresh_work, next);
+ }
+ 
+ /* back to the mode and wait for it to latch; caller holds the commit_lock */
+@@ -2668,11 +2670,15 @@
+ 			     unsigned int code, int value)
+ {
+ 	struct dpu_encoder_virt *e = READ_ONCE(idle_refresh_enc);
+-
+-	if (!e || READ_ONCE(idle_refresh_policy) != 2 || !idle_refresh_input)
+-		return;
+-	e->idle_refresh_last_input = jiffies;
+-	if (READ_ONCE(e->idle_refresh_live_vt) != e->idle_refresh_base_vt) {
++	bool touch_down = type == EV_KEY && code == BTN_TOUCH && value == 1;
++
++	if (!e || !READ_ONCE(e->enabled) || READ_ONCE(idle_refresh_suspending) ||
++	    READ_ONCE(idle_refresh_policy) != 2 || !idle_refresh_input)
++		return;
++
++	WRITE_ONCE(e->idle_refresh_last_input, jiffies);
++	/* The worker may have picked a lower rate before it updates live_vt. */
++	if (touch_down || READ_ONCE(e->idle_refresh_live_vt) != e->idle_refresh_base_vt) {
+ 		idle_refresh_cnt.input_kick++;
+ 		mod_delayed_work(system_highpri_wq, &e->idle_refresh_work, 0);
+ 	}
