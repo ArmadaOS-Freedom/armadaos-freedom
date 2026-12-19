@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "ArmadaOS-Freedom/armadaos-freedom"
@@ -76,19 +77,64 @@ class PreviewCiTests(unittest.TestCase):
             with self.assertRaises(ci.PreviewError):
                 ci.require_same_candidate(selected, changed)
 
-    def test_requires_recorded_approval_for_the_signing_environment(self):
+    def test_current_head_requires_a_maintainer_pr_approval(self):
         ci = load_ci()
-        def review(state, environment):
-            return {"state": state, "environments": [{"name": environment, "id": 55}],
-                    "user": {"id": 37, "login": "maintainer", "type": "User"}}
-        approval = [review("approved", "pr-offline-signing")]
-        ci.require_approval(approval)
-        for who in ({"author": "MAINTAINER"}, {"trigger_actor": "maintainer"}):
+
+        def review(state="APPROVED", *, commit=HEAD, login="maintainer", kind="User"):
+            return {"state": state, "commit_id": commit,
+                    "user": {"id": 37, "login": login, "type": kind}}
+
+        for permission in ("write", "maintain", "admin"):
+            with self.subTest(permission=permission):
+                self.assertEqual("maintainer", ci.require_pr_approval(
+                    [review()], head=HEAD, permission=lambda _: permission))
+        self.assertEqual("maintainer", ci.require_pr_approval(
+            [review(), review("COMMENTED")], head=HEAD, permission=lambda _: "write"))
+        for reviews, permission in (
+            ([], "write"),
+            ([review(commit="e" * 40)], "write"),
+            ([review(kind="Bot")], "write"),
+            ([review()], "read"),
+            ([review()], "triage"),
+            ([review(), review("CHANGES_REQUESTED")], "write"),
+            ([review(), review("DISMISSED")], "write"),
+        ):
+            with self.subTest(reviews=reviews, permission=permission):
+                with self.assertRaises(ci.PreviewError):
+                    ci.require_pr_approval(reviews, head=HEAD, permission=lambda _: permission)
+
+    def test_only_a_completed_pr_review_notification_can_start_the_signer(self):
+        ci = load_ci()
+        run, _, _ = fixture()
+        run.update(event="pull_request_review", path=".github/workflows/pr-offline-approval.yml")
+        ci.require_approval_run(run)
+        self.assertEqual((45, HEAD), ci.approval_identity(run, {"pr": 45, "head": HEAD}))
+        for document in (None, {}, {"pr": "45", "head": HEAD},
+                         {"pr": 45, "head": "not-a-sha"}):
+            with self.subTest(document=document):
+                with self.assertRaises(ci.PreviewError):
+                    ci.approval_identity(run, document)
+        for mutate in (
+            lambda: run.update(event="pull_request"),
+            lambda: run.update(path=".github/workflows/pr.yml"),
+            lambda: run.update(conclusion="failure"),
+            lambda: run.update(status="in_progress"),
+            lambda: run["repository"].update(full_name="other/repository"),
+            lambda: run.update(head_repository=None),
+        ):
+            original = run.copy()
+            original["repository"] = run["repository"].copy()
+            mutate()
+            with self.subTest(run=run):
+                with self.assertRaises(ci.PreviewError):
+                    ci.require_approval_run(run)
+            run.clear()
+            run.update(original)
+
+        _, pr, _ = fixture()
+        with mock.patch.object(ci, "approval_document", return_value={"pr": 45, "head": HEAD}), \
+                mock.patch.object(ci, "api", return_value=pr):
+            self.assertIs(pr, ci.pr_for_run(run))
+            pr["head"]["sha"] = "e" * 40
             with self.assertRaises(ci.PreviewError):
-                ci.require_approval(approval, **who)
-        for reviews in ([], [review("approved", "production")],
-                        [review("rejected", "pr-offline-signing")],
-                        [review("approved", "pr-offline-signing"),
-                         review("rejected", "pr-offline-signing")]):
-            with self.assertRaises(ci.PreviewError):
-                ci.require_approval(reviews)
+                ci.pr_for_run(run)

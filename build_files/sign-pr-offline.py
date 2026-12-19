@@ -87,7 +87,7 @@ def _boot_capsules(zf, members, docs, directory):
                         "--model", model, "--kernel", common["kernel"][0],
                         "--initramfs", common["initramfs"][0], "--dtb", dtb,
                         "--output", manifest], check=True, timeout=30)
-        # Structural placeholder used only before a maintainer opens the signing job.
+        # Structural placeholder replaced when the approved PR is signed.
         capsules[model] = {"board.dtb": b64(dtb.read_bytes()),
                            "manifest.bin": b64(manifest.read_bytes()),
                            "manifest.sig": b64(b"\0" * 8)}
@@ -224,7 +224,7 @@ def main():
                               run=args.run, attempt=args.attempt)
         else:
             if not os.getenv("COSIGN_PRIVATE_KEY") or not os.getenv("COSIGN_PASSWORD"):
-                raise ValueError("the protected signing environment is missing its signing credentials")
+                raise ValueError("the repository signing credentials are missing")
             sign_candidate(args.prepared, args.output, signer=cosign, public_key=PUBLIC_KEY)
     except (KeyError, OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         print(f"PR offline package: {error}", file=sys.stderr)

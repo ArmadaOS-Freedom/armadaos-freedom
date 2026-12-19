@@ -662,7 +662,7 @@ jobs:
             --origin ostree-image-signed:docker://ghcr.io/armadaos-freedom/armadaos-freedom:testing
           mv -- "${RUNNER_TEMP}/offline-build/archive/ArmadaOS-Freedom-${IMAGE_VERSION}.zip" \
             "${RUNNER_TEMP}/armada-offline-candidate-pr${PR_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}.zip"
-      - name: Upload the unsigned candidate for maintainer approval
+      - name: Upload the unsigned candidate for the approved-PR signer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ runner.temp }}/armada-offline-candidate-pr${{ github.event.pull_request.number }}-attempt${{ github.run_attempt }}.zip

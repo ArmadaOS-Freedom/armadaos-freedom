@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Bind the main-branch offline signer to one current GitHub PR artifact."""
+"""Bind the main-branch offline signer to one approved GitHub PR artifact."""
 
 import argparse
 from datetime import datetime
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import zipfile
 
 REPOSITORY = "ArmadaOS-Freedom/armadaos-freedom"
-SIGNING_ENVIRONMENT = "pr-offline-signing"
+APPROVAL_WORKFLOW = ".github/workflows/pr-offline-approval.yml"
+WRITE_PERMISSIONS = frozenset(("write", "maintain", "admin"))
 CANDIDATE = re.compile(r"armada-offline-candidate-pr([1-9][0-9]{0,9})-attempt([1-9][0-9]*)\.zip")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -88,19 +91,36 @@ def require_same_candidate(expected, current):
     require(expected == current, "PR or artifact changed after selection; approve the current build")
 
 
-def require_approval(reviews, *, trigger_actor=None, author=None):
-    excluded = {(name or "").casefold() for name in (author, trigger_actor)}
-    approved = False
+def require_pr_approval(reviews, *, head, permission):
+    """Return the maintainer whose latest verdict approves this exact PR head."""
+    latest = {}
     for review in reviews:
-        if not any(environment.get("name") == SIGNING_ENVIRONMENT
-                   for environment in review.get("environments", ())):
-            continue
-        require(review.get("state") == "approved", "signing environment has a non-approved review")
         user = review.get("user") or {}
         login = user.get("login")
-        if user.get("type") == "User" and login and login.casefold() not in excluded:
-            approved = True
-    require(approved, "a separate maintainer must approve the signing environment")
+        state = review.get("state")
+        if user.get("type") != "User" or not login:
+            continue
+        # GitHub returns submitted reviews in chronological order. Comments do
+        # not retract an approval; a later verdict from the same reviewer does.
+        if state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[login.casefold()] = (login, state, review.get("commit_id"))
+    for login, state, commit in latest.values():
+        if state == "APPROVED" and commit == head and permission(login) in WRITE_PERMISSIONS:
+            return login
+    raise PreviewError("a maintainer must approve the current PR head in a normal PR review")
+
+
+def require_approval_run(run):
+    require(run.get("event") == "pull_request_review"
+            and run.get("path") == APPROVAL_WORKFLOW
+            and run.get("status") == "completed" and run.get("conclusion") == "success",
+            "expected a completed PR review notification")
+    repo, fork = run.get("repository") or {}, run.get("head_repository") or {}
+    require(type(run.get("id")) is int and run["id"] > 0
+            and _repo(repo) == REPOSITORY.lower() and repo.get("id") and fork.get("id")
+            and isinstance(run.get("head_branch"), str) and run["head_branch"]
+            and SHA.fullmatch(run.get("head_sha") or ""),
+            "PR review notification repository or head is invalid")
 
 
 def api(path, *args):
@@ -118,6 +138,86 @@ def current_candidate(run_id, attempt):
         return None, None
     pr = api(f"pulls/{int(match[1])}")
     return bind_candidate(run, pr, artifacts, run_id=run_id, attempt=attempt), pr
+
+
+def approval_identity(run, document):
+    require_approval_run(run)
+    require(isinstance(document, dict)
+            and type(document.get("pr")) is int and document["pr"] > 0
+            and isinstance(document.get("head"), str) and SHA.fullmatch(document["head"]),
+            "PR review notification is not bound to a PR and commit")
+    return document["pr"], document["head"]
+
+
+def approval_document(run):
+    pages = api(f"actions/runs/{run['id']}/artifacts?per_page=100", "--paginate", "--slurp")
+    artifacts = [item for page in pages for item in page["artifacts"]
+                 if item.get("name") == "armada-offline-pr-approval"]
+    require(len(artifacts) == 1, "PR review notification has no unique identity artifact")
+    artifact = artifacts[0]
+    origin = artifact.get("workflow_run") or {}
+    require(artifact.get("expired") is False and origin.get("id") == run["id"]
+            and type(artifact.get("size_in_bytes")) is int
+            and 0 < artifact["size_in_bytes"] <= 65536,
+            "PR review notification artifact is invalid")
+    data = subprocess.check_output(
+        ["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"], timeout=30)
+    require(len(data) <= 65536, "PR review notification download is too large")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            require(archive.namelist() == ["approval.json"],
+                    "PR review notification archive has unexpected content")
+            document = json.loads(archive.read("approval.json"))
+    except (zipfile.BadZipFile, UnicodeDecodeError) as error:
+        raise PreviewError("PR review notification archive is invalid") from error
+    return document
+
+
+def pr_for_run(run):
+    number, approved_head = approval_identity(run, approval_document(run))
+    pr = api(f"pulls/{number}")
+    head = pr.get("head") or {}
+    require(pr.get("number") == number and pr.get("state") == "open"
+            and head.get("sha") == approved_head
+            and head.get("ref") == run["head_branch"]
+            and (head.get("repo") or {}).get("id") == run["head_repository"]["id"],
+            "approved PR head is no longer current")
+    return pr
+
+
+def latest_successful_build(pr):
+    head = (pr.get("head") or {}).get("sha")
+    require(isinstance(head, str) and SHA.fullmatch(head), "PR head is invalid")
+    response = api("actions/workflows/pr.yml/runs", "--method", "GET",
+                   "-f", "event=pull_request", "-f", f"head_sha={head}", "-f", "per_page=1")
+    runs = response.get("workflow_runs")
+    require(isinstance(runs, list), "GitHub did not return PR workflow runs")
+    if not runs or runs[0].get("status") != "completed" or runs[0].get("conclusion") != "success":
+        return None
+    return runs[0]
+
+
+def maintainer_permission(login):
+    answer = api(f"collaborators/{login}/permission")
+    permission = answer.get("permission")
+    require(isinstance(permission, str), "GitHub did not return the reviewer's repository permission")
+    return permission
+
+
+def approved_candidate(run_id, attempt, *, required=True):
+    candidate, pr = current_candidate(run_id, attempt)
+    if candidate is None:
+        return None, pr
+    pages = api(f"pulls/{candidate['pr']}/reviews?per_page=100", "--paginate", "--slurp")
+    reviews = [review for page in pages for review in page]
+    try:
+        require_pr_approval(reviews, head=candidate["head"], permission=maintainer_permission)
+    except PreviewError:
+        if required:
+            raise
+        print(f"PR #{candidate['pr']} is waiting for a maintainer to approve its current head.")
+        return None, pr
+    return candidate, pr
 
 
 def candidate_link(candidate):
@@ -140,27 +240,39 @@ def _positive(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("select", "recheck", "comment"):
+    for mode in ("select", "approved", "recheck", "comment"):
         command = modes.add_parser(mode)
-        command.add_argument("--run", type=_positive, required=True)
-        command.add_argument("--attempt", type=_positive, required=True)
-        if mode != "select":
+        if mode == "approved":
+            command.add_argument("--approval-run", type=_positive, required=True)
+        else:
+            command.add_argument("--run", type=_positive, required=True)
+            command.add_argument("--attempt", type=_positive, required=True)
+        if mode not in ("select", "approved"):
             command.add_argument("--expected", required=True)
-        if mode == "recheck":
-            command.add_argument("--signing-run", type=_positive)
         if mode == "comment":
             command.add_argument("--signing-run", type=_positive, required=True)
             command.add_argument("--artifact", type=_positive, required=True)
     args = parser.parse_args()
     try:
-        candidate, pr = current_candidate(args.run, args.attempt)
+        if args.mode == "approved":
+            approval_run = api(f"actions/runs/{args.approval_run}")
+            require(approval_run.get("id") == args.approval_run, "approval run changed")
+            pr = pr_for_run(approval_run)
+            build = latest_successful_build(pr)
+            if build is None:
+                print("The current PR head has no completed, successful build yet.")
+                return 0
+            args.run, args.attempt = build["id"], build["run_attempt"]
+            args.mode = "select"
+        candidate, pr = approved_candidate(args.run, args.attempt,
+                                           required=args.mode != "select")
         if args.mode == "select":
             if candidate is None:
                 print("No offline candidate for this PR run attempt.")
                 return 0
             step_output("candidate", json.dumps(candidate, separators=(",", ":")))
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
-                print(f"### Sign an offline preview for PR #{candidate['pr']}\n\n"
+                print(f"### Approved offline test package for PR #{candidate['pr']}\n\n"
                       f"- PR head: `{candidate['head']}`\n"
                       f"- Built merge: `{candidate['merge']}`\n"
                       f"- [Unsigned CI artifact]({candidate_link(candidate)}) (attempt {args.attempt})\n"
@@ -171,16 +283,6 @@ def main():
             print("The approved build is no longer current; not posting its link.")
             return 0
         require_same_candidate(expected, candidate)
-        if args.mode == "recheck" and args.signing_run:
-            signing_run = api(f"actions/runs/{args.signing_run}")
-            require(signing_run.get("id") == args.signing_run
-                    and signing_run.get("event") == "workflow_run"
-                    and signing_run.get("path") == ".github/workflows/sign-pr-offline.yml"
-                    and _repo(signing_run.get("repository") or {}) == REPOSITORY.lower(),
-                    "approval is not for the trusted signing workflow")
-            require_approval(api(f"actions/runs/{args.signing_run}/approvals"),
-                             author=(pr.get("user") or {}).get("login"),
-                             trigger_actor=(signing_run.get("triggering_actor") or {}).get("login"))
         if args.mode == "comment":
             marker = "<!-- armada-pr-offline-preview -->"
             prefix = f"https://github.com/{REPOSITORY}/actions/runs/{args.signing_run}"
