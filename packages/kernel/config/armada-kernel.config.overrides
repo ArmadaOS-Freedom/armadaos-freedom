@@ -209,6 +209,10 @@ CONFIG_SND_SOC_AW88461=m               # Lenovo Y700 Gen4 (TB322FC) speaker amp
 # absent snd-seq spams udev at boot — Fedora's snd-pcm modprobe rule pulls it in
 CONFIG_SND_SEQUENCER=m
 
+# Keep menu as the default while making TEO available for opt-in testing.
+CONFIG_CPU_IDLE_GOV_MENU=y
+CONFIG_CPU_IDLE_GOV_TEO=y
+
 # ============== Gaming performance (scheduler / memory / sync) ==============
 CONFIG_PROC_CHILDREN=y
 CONFIG_UCLAMP_TASK=y                         # armada-powerd sets cpu.uclamp.min per game
