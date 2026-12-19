@@ -1466,3 +1466,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.
+- `patches/0570-pstore-ram-baldur-buffer-boot-ecc.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches/1079-pstore-ram-y700-check-the-old-data-on-a-copy-in-ordinary-memory.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
