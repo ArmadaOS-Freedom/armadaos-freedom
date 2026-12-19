@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+ACTION=="remove", GOTO="armada_tb322fc_sensors_end"
+SUBSYSTEM!="misc", GOTO="armada_tb322fc_sensors_end"
+KERNEL!="fastrpc-adsp-secure", GOTO="armada_tb322fc_sensors_end"
+# The SSC X/Y axes are both inverted relative to Elden's panel.
+PROGRAM=="/usr/bin/grep -azFxq lenovo,elden /sys/firmware/devicetree/base/compatible", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light ssc-proximity ssc-compass", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tb322fc-hexagonrpcd.service iio-sensor-proxy.service"
+LABEL="armada_tb322fc_sensors_end"

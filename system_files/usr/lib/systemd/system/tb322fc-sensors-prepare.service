@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Stage Lenovo Y700 Gen 4 sensor hub files
+ConditionFirmware=device-tree-compatible(lenovo,elden)
+After=local-fs.target systemd-udev-trigger.service
+Wants=dev-disk-by\x2dpartlabel-boot_a.device dev-disk-by\x2dpartlabel-boot_b.device
+Wants=dev-disk-by\x2dpartlabel-dsp_a.device dev-disk-by\x2dpartlabel-dsp_b.device
+Wants=dev-disk-by\x2dpartlabel-super.device dev-disk-by\x2dpartlabel-persist.device
+After=dev-disk-by\x2dpartlabel-boot_a.device dev-disk-by\x2dpartlabel-boot_b.device
+After=dev-disk-by\x2dpartlabel-dsp_a.device dev-disk-by\x2dpartlabel-dsp_b.device
+After=dev-disk-by\x2dpartlabel-super.device dev-disk-by\x2dpartlabel-persist.device
+
+[Service]
+Type=oneshot
+PrivateMounts=yes
+ExecStart=/usr/libexec/tb710fu/tb710fu-sensors-prepare --elden

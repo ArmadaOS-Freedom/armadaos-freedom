@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Stage the TB710FU sensor hub files for hexagonrpcd.
+"""Stage Lenovo sensor hub files for hexagonrpcd.
 
 The ADSP sensor hub (SSC) asks hexagonrpcd for its DSP libraries, sensor
 configuration and registry. They are Lenovo's files, partly calibrated per
@@ -15,12 +15,13 @@ read-only, from the running Android slot:
 The sensor hub writes its registry, so registry/ is a writable copy that the
 hub keeps; persist itself is never written. Every partition is opened
 read-only: GPT attributes come from udev, the dynamic partition table of super
-is parsed here, ext4 is read with debugfs (no -w) and erofs with dump.erofs.
+is parsed here, ext4 is read with debugfs (no -w) and EROFS with dump.erofs.
+Elden uses a read-only loop device for its ext4 vendor extent.
 
 fw/ is extracted again when the slot, the dsp partition or the vendor sensor
 files change; a stamp records what it was made from. Every copy is checked
-against the source listing before it replaces the previous one. Exits 0
-without touching anything on every board other than lenovo,tb710fu.
+against the source listing before it replaces the previous one. Each invocation
+is restricted to its corresponding board. Elden is selected with --elden.
 """
 
 import hashlib
@@ -34,13 +35,14 @@ import sys
 import tempfile
 
 MODEL = b'lenovo,tb710fu'
+ELDEN_MODEL = b'lenovo,elden'
 DT_COMPATIBLE = os.environ.get('TB710FU_DT_COMPATIBLE',
                                '/sys/firmware/devicetree/base/compatible')
-STATE_DIR = os.environ.get('TB710FU_SENSORS_STATE', '/var/lib/tb710fu-sensors')
 PARTLABEL_DIR = os.environ.get('TB710FU_PARTLABEL_DIR', '/dev/disk/by-partlabel')
 UDEVADM = os.environ.get('TB710FU_UDEVADM', 'udevadm')
 DEBUGFS = os.environ.get('TB710FU_DEBUGFS', 'debugfs')
 DUMP_EROFS = os.environ.get('TB710FU_DUMP_EROFS', 'dump.erofs')
+LOSETUP = os.environ.get('ARMADA_SSC_LOSETUP', 'losetup')
 
 STAMP_VERSION = 2
 
@@ -69,10 +71,10 @@ def log(msg):
     print('tb710fu-sensors-prepare: ' + msg, file=sys.stderr, flush=True)
 
 
-def model_matches():
+def model_matches(model):
     try:
         with open(DT_COMPATIBLE, 'rb') as f:
-            return MODEL in f.read().split(b'\0')
+            return model in f.read().split(b'\0')
     except OSError:
         return False
 
@@ -91,6 +93,9 @@ def gpt_flags(label):
     for line in out.splitlines():
         if line.startswith('ID_PART_ENTRY_FLAGS='):
             return int(line.split('=', 1)[1], 0)
+    # udev omits the property when all GPT flags are zero.
+    if 'ID_PART_ENTRY_NAME=' + label in out.splitlines():
+        return 0
     raise PrepareError('no GPT attributes for ' + label)
 
 
@@ -227,14 +232,14 @@ def file_sha256(path):
     return h.hexdigest()
 
 
-def check_vendor_erofs(super_path, offset):
+def vendor_filesystem(super_path, offset):
     with open(super_path, 'rb') as f:
         head = pread_exact(f, 4096, offset)
     erofs_magic, = struct.unpack_from('<I', head, EROFS_SB_OFFSET)
     ext4, = struct.unpack_from('<H', head, 1080)
-    if erofs_magic != EROFS_MAGIC:
-        kind = 'ext4' if ext4 == EXT4_MAGIC else 'unknown'
-        raise PrepareError('vendor is not erofs (%s)' % kind)
+    if erofs_magic == EROFS_MAGIC:
+        return 'erofs'
+    return 'ext4' if ext4 == EXT4_MAGIC else 'unknown'
 
 
 def own_by_root(top):
@@ -354,6 +359,30 @@ def vendor_sensor_files(super_path, offset):
     return files
 
 
+def vendor_ext4_sensor_files(super_path, offset, size, state):
+    loop = subprocess.check_output(
+        [LOSETUP, '--find', '--show', '--read-only', '--offset', str(offset),
+         '--sizelimit', str(size), super_path], text=True).strip()
+    try:
+        config_root = '/etc/sensors'
+        with tempfile.TemporaryDirectory(prefix='.vendor-', dir=state) as tmp:
+            config = debugfs_rdump(loop, config_root + '/config', tmp)
+            registry_config = os.path.join(tmp, 'sns_reg.conf')
+            debugfs(loop, 'dump %s/sns_reg_config %s' % (config_root, registry_config))
+            with open(registry_config, 'rb') as source:
+                files = {'sns_reg.conf': source.read()}
+            if not files['sns_reg.conf']:
+                raise PrepareError('empty vendor file ' + config_root + '/sns_reg_config')
+            for parent, _, names in os.walk(config):
+                for name in names:
+                    path = os.path.join(parent, name)
+                    with open(path, 'rb') as source:
+                        files['config/' + os.path.relpath(path, config)] = source.read()
+            return files
+    finally:
+        subprocess.run([LOSETUP, '--detach', loop], check=True)
+
+
 def files_sha256(files):
     h = hashlib.sha256()
     for name in sorted(files):
@@ -400,13 +429,15 @@ def replace_dir(staged, target):
 
 
 def extract_fw(fw, stamp, dsp, sensor_files):
-    staged = tempfile.mkdtemp(prefix='.fw-', dir=STATE_DIR)
+    staged = tempfile.mkdtemp(prefix='.fw-', dir=os.path.dirname(fw))
     try:
         os.makedirs(os.path.join(staged, 'dsp'))
         debugfs_rdump(dsp, '/adsp', os.path.join(staged, 'dsp'))
         os.makedirs(os.path.join(staged, 'sensors/config'))
         for name, data in sensor_files.items():
-            with open(os.path.join(staged, 'sensors', name), 'wb') as f:
+            path = os.path.join(staged, 'sensors', name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
                 f.write(data)
         with open(os.path.join(staged, 'stamp.json'), 'w') as f:
             json.dump(stamp, f, sort_keys=True)
@@ -419,7 +450,7 @@ def extract_fw(fw, stamp, dsp, sensor_files):
 
 
 def copy_registry(registry, persist):
-    staged = tempfile.mkdtemp(prefix='.registry-', dir=STATE_DIR)
+    staged = tempfile.mkdtemp(prefix='.registry-', dir=os.path.dirname(registry))
     try:
         copied = debugfs_rdump(persist, '/sensors/registry', staged)
         own_by_root(copied)
@@ -428,23 +459,33 @@ def copy_registry(registry, persist):
         shutil.rmtree(staged, ignore_errors=True)
 
 
-def main():
-    if not model_matches():
-        log('skip: not lenovo,tb710fu')
+def main(args):
+    if args not in ([], ['--elden']):
+        raise PrepareError('usage: tb710fu-sensors-prepare [--elden]')
+    model = ELDEN_MODEL if args else MODEL
+    if not model_matches(model):
+        log('skip: not ' + model.decode())
         return 0
 
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    os.chmod(STATE_DIR, 0o700)
+    default_state = '/var/lib/tb322fc-sensors' if model == ELDEN_MODEL else '/var/lib/tb710fu-sensors'
+    state = os.environ.get('ARMADA_SSC_STATE', os.environ.get('TB710FU_SENSORS_STATE', default_state))
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    os.chmod(state, 0o700)
 
     slot = active_slot()
     dsp = partition('dsp_' + slot)
     super_path = partition('super')
-    vendor_offset, _ = lp_partition_extent(super_path, 'vendor_' + slot,
-                                           0 if slot == 'a' else 1)
-    check_vendor_erofs(super_path, vendor_offset)
+    vendor_offset, vendor_size = lp_partition_extent(super_path, 'vendor_' + slot,
+                                                     0 if slot == 'a' else 1)
     # The vendor sensor files are small; read them every time so the stamp
     # covers their contents, not only the image they came from.
-    sensor_files = vendor_sensor_files(super_path, vendor_offset)
+    filesystem = vendor_filesystem(super_path, vendor_offset)
+    if filesystem == 'erofs':
+        sensor_files = vendor_sensor_files(super_path, vendor_offset)
+    elif filesystem == 'ext4' and model == ELDEN_MODEL:
+        sensor_files = vendor_ext4_sensor_files(super_path, vendor_offset, vendor_size, state)
+    else:
+        raise PrepareError('vendor is not erofs (%s)' % filesystem)
     stamp = {
         'version': STAMP_VERSION,
         'slot': slot,
@@ -452,7 +493,7 @@ def main():
         'vendor_sensors_sha256': files_sha256(sensor_files),
     }
 
-    fw = os.path.join(STATE_DIR, 'fw')
+    fw = os.path.join(state, 'fw')
     recover_dir(fw)
     if fw_complete(fw) and read_stamp(fw) == stamp:
         log('sensor files of slot %s are current' % slot)
@@ -460,7 +501,7 @@ def main():
         extract_fw(fw, stamp, dsp, sensor_files)
         log('sensor files extracted from slot ' + slot)
 
-    registry = os.path.join(STATE_DIR, 'registry')
+    registry = os.path.join(state, 'registry')
     if not os.path.isdir(registry):
         copy_registry(registry, partition('persist'))
         log('sensor registry copied from persist')
@@ -469,7 +510,7 @@ def main():
 
 if __name__ == '__main__':
     try:
-        sys.exit(main())
+        sys.exit(main(sys.argv[1:]))
     except (PrepareError, OSError, subprocess.CalledProcessError) as exc:
         log('error: %s' % exc)
         sys.exit(1)
