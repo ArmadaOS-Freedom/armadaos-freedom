@@ -144,6 +144,7 @@ chmod 0755 /usr/libexec/os-session-select
 chmod 0755 /usr/libexec/tb323fu/tb323fu-usb-port
 chmod 0755 /usr/libexec/tb323fu/tb323fu-audio-prepare
 chmod 0755 /usr/libexec/tb323fu/tb323fu-cdsp-prepare
+chmod 0755 /usr/libexec/tb710fu/tb710fu-pogo-lid
 
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
@@ -163,6 +164,10 @@ systemctl enable tb323fu-audio.service
 systemctl enable tb323fu-audio-prepare.service
 systemctl enable tb323fu-cdsp-prepare.service
 systemctl enable tb323fu-bluetooth-firmware.service
+# TB710FU magnetic (pogo) keyboard; both units carry
+# ConditionFirmware=device-tree-compatible(lenovo,tb710fu).
+systemctl enable tb-pogo-power.service
+systemctl enable tb-pogo-keyboard.service
 # The user unit is enabled on every device; the helper itself exits 0 unless
 # the exact lenovo,baldur token and the exact LENOVOTB323FU card are present.
 systemctl --global enable tb323fu-speaker-gain.service
