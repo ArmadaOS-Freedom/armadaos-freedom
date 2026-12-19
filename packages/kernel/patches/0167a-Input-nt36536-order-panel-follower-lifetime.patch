@@ -1,0 +1,201 @@
+Subject: [PATCH] Input: nt36536 - order panel follower callbacks around touch setup
+
+Probe observes whether the panel is on before accessing the touch
+controller. Let the follower collect that state while touch input is
+being set up, then enable touch callbacks with the current panel
+state under the follower lock.
+
+Detach the follower before releasing touch resources on failure,
+unbind, or shutdown. Leave the IRQ GPIO to its managed owner.
+Drain pending resume work before the final IRQ
+disable on shutdown.
+
+---
+
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -779,19 +779,6 @@
+ 	return 0;
+ }
+ #endif
+-
+-/*******************************************************
+-Description:
+-	Novatek touchscreen deconfig gpio
+-
+-return:
+-	n.a.
+-*******************************************************/
+-static void nvt_gpio_deconfig(struct nvt_ts_data *ts)
+-{
+-	if (gpio_is_valid(ts->irq_gpio))
+-		gpio_free(ts->irq_gpio);
+-}
+ 
+ static uint8_t nvt_fw_recovery(uint8_t *point_data)
+ {
+@@ -1205,6 +1192,37 @@
+ 	return ret;
+ }
+ 
++static void nvt_start_panel_events(struct nvt_ts_data *data)
++{
++#if defined(CONFIG_DRM_PANEL)
++	struct drm_panel *panel = data->panel_follower.panel;
++
++	if (panel) {
++		mutex_lock(&panel->follower_lock);
++		data->panel_ready = true;
++		bTouchIsAwake = data->panel_on;
++		if (data->panel_on)
++			nvt_irq_enable(true);
++		mutex_unlock(&panel->follower_lock);
++		return;
++	}
++#endif
++	bTouchIsAwake = 1;
++	nvt_irq_enable(true);
++}
++
++static void nvt_detach_panel(struct nvt_ts_data *data)
++{
++#if defined(CONFIG_DRM_PANEL)
++	if (!data->panel_follower.panel)
++		return;
++
++	WRITE_ONCE(data->panel_ready, false);
++	drm_panel_remove_follower(&data->panel_follower);
++	data->panel_follower.panel = NULL;
++#endif
++}
++
+ static void nvt_resume_work(struct work_struct *work)
+ {
+ 	struct nvt_ts_data *ts_core = container_of(work, struct nvt_ts_data, resume_work);
+@@ -1276,10 +1294,12 @@
+ 	mutex_init(&ts->xbuf_lock);
+ 
+ #if defined(CONFIG_DRM_PANEL)
+-	/* If the device follows a DRM panel, configure panel follower */
++	/* Track panel readiness during probe, before enabling touch callbacks. */
+ 	if (drm_is_panel_follower(&client->dev)) {
+ 		ts->panel_follower.funcs = &nt36xxx_panel_follower_funcs;
+-		devm_drm_panel_add_follower(&client->dev, &ts->panel_follower);
++		ret = drm_panel_add_follower(&client->dev, &ts->panel_follower);
++		if (ret)
++			goto err_panelwait_failed;
+ 	}
+ #endif
+ 
+@@ -1289,7 +1309,7 @@
+ 	// need 10ms delay after POR(power on reset)
+ 	msleep(10);
+ 
+-	while (!ts->panel_on) {
++	while (!READ_ONCE(ts->panel_on)) {
+ 		if(retry_count > 5) {
+ 			ret = -EPROBE_DEFER;
+ 			NVT_ERR("panel wait failed, ret=%d\n", ret);
+@@ -1440,10 +1460,8 @@
+ 
+ 	INIT_WORK(&ts->resume_work, nvt_resume_work);
+ 
+-	bTouchIsAwake = 1;
++	nvt_start_panel_events(ts);
+ 	NVT_LOG("end\n");
+-
+-	nvt_irq_enable(true);
+ 
+ 	return 0;
+ 
+@@ -1480,9 +1498,9 @@
+ err_input_dev_alloc_failed:
+ err_panelwait_failed:
+ err_chipvertrim_failed:
++	nvt_detach_panel(ts);
+ 	mutex_destroy(&ts->xbuf_lock);
+ 	mutex_destroy(&ts->lock);
+-	nvt_gpio_deconfig(ts);
+ err_spi_setup:
+ err_ckeck_full_duplex:
+ 	if (ts->rbuf) {
+@@ -1513,11 +1531,11 @@
+ {
+ 	NVT_LOG("Removing driver...\n");
+ 
+-	bTouchIsAwake = 0;
+-
+-	mutex_destroy(&ts->pen_switch_lock);
++	nvt_detach_panel(ts);
+ 	destroy_workqueue(ts->event_wq);
+ 	ts->event_wq = NULL;
++	bTouchIsAwake = 0;
++	mutex_destroy(&ts->pen_switch_lock);
+ 
+ #if BOOT_UPDATE_FIRMWARE
+ 	if (nvt_fwu_wq) {
+@@ -1533,7 +1551,6 @@
+ 	mutex_destroy(&ts->xbuf_lock);
+ 	mutex_destroy(&ts->lock);
+ 
+-	nvt_gpio_deconfig(ts);
+ 
+ 	if (ts->pen_support) {
+ 		if (ts->pen_input_dev) {
+@@ -1571,11 +1588,11 @@
+ {
+ 	NVT_LOG("Shutdown driver...\n");
+ 
+-	nvt_irq_enable(false);
+-
+-	mutex_destroy(&ts->pen_switch_lock);
++	nvt_detach_panel(ts);
+ 	destroy_workqueue(ts->event_wq);
+ 	ts->event_wq = NULL;
++	nvt_irq_enable(false);
++	mutex_destroy(&ts->pen_switch_lock);
+ 
+ #if BOOT_UPDATE_FIRMWARE
+ 	if (nvt_fwu_wq) {
+@@ -1723,11 +1740,9 @@
+ {
+ 	struct nvt_ts_data *ts = container_of(follower, struct nvt_ts_data, panel_follower);
+ 
+-	ts->panel_on = true;
+-
+-	if (!ts->event_wq) {
++	WRITE_ONCE(ts->panel_on, true);
++	if (!READ_ONCE(ts->panel_ready))
+ 		return 0;
+-	}
+ 
+ 	flush_workqueue(ts->event_wq);
+ 	queue_work(ts->event_wq, &ts->resume_work);
+@@ -1739,10 +1754,11 @@
+ {
+ 	struct nvt_ts_data *ts = container_of(follower, struct nvt_ts_data, panel_follower);
+ 
+-	ts->panel_on = false;
+-
+-	if (ts->event_wq)
+-		flush_workqueue(ts->event_wq);
++	WRITE_ONCE(ts->panel_on, false);
++	if (!READ_ONCE(ts->panel_ready))
++		return 0;
++
++	flush_workqueue(ts->event_wq);
+ 	return nvt_ts_suspend(&ts->client->dev);
+ }
+ 
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.h b/drivers/input/touchscreen/nt36536/nt36xxx.h
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -123,6 +123,7 @@
+ 	int8_t phys[32];
+ #if defined(CONFIG_DRM_PANEL)
+ 	struct drm_panel_follower panel_follower;
++	bool panel_ready;
+ #endif
+ 	const char *fw_name;
+ 	uint8_t fw_ver;
