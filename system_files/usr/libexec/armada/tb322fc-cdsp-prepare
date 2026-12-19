@@ -1,0 +1,131 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The initial remoteproc probe can precede access to the stock modem partition.
+set -euo pipefail
+
+sys=${TB322FC_SYS_ROOT:-/sys}
+dt=$sys/firmware/devicetree/base
+grep -Fzxq 'lenovo,elden' "$dt/compatible" || exit 0
+grep -Fzxq 'qcom,sm8750' "$dt/compatible" || exit 0
+
+fail() { echo "tb322fc-cdsp-prepare: $*" >&2; exit 1; }
+
+relative=qcom/sm8750/lenovo/elden
+controller=$sys/bus/platform/devices/32300000.remoteproc/remoteproc
+param=$sys/module/firmware_class/parameters/path
+shopt -s nullglob
+deadline=$((SECONDS + 20))
+while :; do
+    processors=("$controller"/remoteproc*)
+    (( ${#processors[@]} <= 1 )) || fail "multiple cDSP processors"
+    if (( ${#processors[@]} == 1 )); then
+        rp=${processors[0]}
+        if [[ -r $rp/name && -r $rp/firmware && -r $rp/state ]]; then
+            break
+        fi
+    fi
+    (( SECONDS < deadline )) || fail "timed out waiting for cDSP registration"
+    sleep 0.2
+done
+[[ $(<"$rp/name") == cdsp ]] || fail "unexpected processor"
+[[ $(<"$rp/firmware") == "$relative/cdsp.mdt" ]] || fail "unexpected cDSP firmware"
+case $(<"$rp/state") in
+    running) exit 0 ;;
+    offline) ;;
+    *) fail "unexpected cDSP state" ;;
+esac
+
+root=$(<"$param")
+root=${root:-/run/armada-firmware}
+[[ $root == /* ]] || fail "invalid firmware_class path"
+dest=$root/$relative
+# The stock image has no file-backed segment 14. Publish the MDT last.
+files=(cdsp.b{00..13} cdsp.b15 cdsp_dtb.b{00..02} cdsp_dtb.mdt cdsp.mdt)
+
+# Recompute the fixed list so a truncated manifest cannot validate a subset.
+firmware_valid() (
+    [[ -s $1/.cdsp.sha256 ]] || exit 1
+    cd "$1" && sha256sum "${files[@]}" | cmp -s - .cdsp.sha256
+)
+
+stage_image() (
+    cd "$mnt/image" || exit 1
+    for file in "${files[@]}"; do
+        [[ -f $file && -s $file ]] || exit 1
+    done
+    sha256sum "${files[@]}" > "$1/.cdsp.sha256" &&
+        install -m 0644 "${files[@]}" "$1/" &&
+        firmware_valid "$1"
+)
+
+labels=/dev/disk/by-partlabel
+slot_b_active() {
+    # Qualcomm GPT bits 50 and 55 mean active and unbootable respectively.
+    local flags
+    flags=$(udevadm info --query=property --name="$labels/boot_b" \
+        --property=ID_PART_ENTRY_FLAGS --value 2>/dev/null) || return 1
+    [[ $flags =~ ^0x[0-9a-fA-F]+$ ]] && (( (flags & (1 << 50)) && !(flags & (1 << 55)) ))
+}
+
+if ! firmware_valid "$dest"; then
+    mkdir -p -m 0755 "$dest"
+    work=$(mktemp -d "$dest/.cdsp-stage.XXXXXX")
+    mnt=$work/modem
+    cleanup() {
+        if mountpoint -q "$mnt"; then
+            umount "$mnt" || return 1
+        fi
+        rm -rf -- "$work"
+    }
+    trap cleanup EXIT
+    mkdir "$mnt"
+
+    # The udev trigger can finish before either link exists. Try each present
+    # slot once and keep waiting for the other only if we still need it.
+    slots=(a b)
+    deadline=$((SECONDS + 20))
+    while :; do
+        if (( ${#slots[@]} == 2 )) && test -b "$labels/modem_b" && slot_b_active; then
+            slots=(b a)
+        fi
+
+        pending=()
+        for slot in "${slots[@]}"; do
+            partition=$labels/modem_$slot
+            if ! test -b "$partition"; then
+                pending+=("$slot")
+                continue
+            fi
+            mount -t vfat -o ro,nosuid,nodev,noexec "$partition" "$mnt" || continue
+            candidate=$work/$slot
+            mkdir "$candidate"
+            if stage_image "$candidate"; then
+                umount "$mnt"
+                break 2
+            fi
+            echo "tb322fc-cdsp-prepare: failed to stage firmware from $partition" >&2
+            umount "$mnt"
+            rm -rf -- "$candidate"
+        done
+        (( ${#pending[@]} )) || fail "no usable split cDSP firmware on modem_a or modem_b"
+        (( SECONDS < deadline )) || fail "timed out waiting for modem partition(s): ${pending[*]}"
+        slots=("${pending[@]}")
+        sleep 0.2
+    done
+
+    # The directory also holds other devices' firmware. Rename only our files
+    # on the same filesystem, with the loadable MDT last and the manifest after it.
+    if [[ -f $dest/cdsp.mdt ]]; then
+        mv -T -- "$dest/cdsp.mdt" "$work/old.mdt"
+    fi
+    for file in "${files[@]}" .cdsp.sha256; do
+        mv -fT -- "$candidate/$file" "$dest/$file"
+    done
+fi
+
+if [[ -z $(<"$param") ]]; then
+    printf '%s' "$root" > "$param"
+fi
+if [[ $(<"$rp/state") == offline ]]; then
+    echo start > "$rp/state"
+fi

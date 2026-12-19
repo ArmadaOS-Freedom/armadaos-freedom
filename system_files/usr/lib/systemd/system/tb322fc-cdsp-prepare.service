@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Prepare Lenovo Y700 Gen 4 cDSP firmware from the stock modem partition
+ConditionFirmware=device-tree-compatible(lenovo,elden)
+After=local-fs.target systemd-udev-trigger.service
+Before=vela-npu-setup.service vela-npu-boot.service plugin_loader.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+PrivateMounts=yes
+ExecStart=/usr/libexec/armada/tb322fc-cdsp-prepare
+
+[Install]
+WantedBy=multi-user.target
