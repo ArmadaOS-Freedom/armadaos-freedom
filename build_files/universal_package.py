@@ -180,7 +180,10 @@ def build_descriptor(archive_path: Path, *, release_id: str,
                      minimum_updater_version=DEFAULT_MINIMUM_UPDATER_VERSION,
                      parts_manifest: Path | None = None,
                      enable_offline_upgrade: bool = False,
-                     install_models=()) -> dict:
+                     install_models=(), pr_boot_capsules: dict | None = None) -> dict:
+    pr_offline = pr_boot_capsules is not None
+    if pr_offline and (not enable_offline_upgrade or not pr_boot_capsules):
+        raise PackageError("a PR package requires offline-upgrade and boot capsules")
     if type(enable_offline_upgrade) is not bool:
         raise PackageError("enable_offline_upgrade must be a boolean")
     if isinstance(install_models, (str, bytes)):
@@ -204,6 +207,9 @@ def build_descriptor(archive_path: Path, *, release_id: str,
                     or bundle.get("bundleId") != "armadaos-freedom"
                     or not isinstance(bundle.get("version"), str)):
                 raise PackageError("invalid bundle schema, identity, or version")
+            if (pr_offline and bundle.get("prOfflineCandidate") is not True
+                    or not pr_offline and "prOfflineCandidate" in bundle):
+                raise PackageError("PR offline candidate must use the PR package builder")
             if "offlineUpgrade" in bundle and type(bundle["offlineUpgrade"]) is not bool:
                 raise PackageError("bundle.offlineUpgrade must be a boolean")
             offline_upgrade_capable = bundle.get("offlineUpgrade") is True
@@ -242,7 +248,7 @@ def build_descriptor(archive_path: Path, *, release_id: str,
                 if (document.get("schemaVersion") != 2
                         or document.get("deviceModel") != model
                         or document.get("version") != bundle["version"]
-                        or document.get("testOnly") is not False
+                        or document.get("testOnly") is not pr_offline
                         or not isinstance(document.get("sourceCommit"), str)
                         or not isinstance(deployment, dict)
                         or deployment.get("kind") != "edl-raw-v1"
@@ -284,6 +290,11 @@ def build_descriptor(archive_path: Path, *, release_id: str,
                 models.append(model)
                 manifests[model] = manifest_path
             raw_boot_caps = bundle.get("armadaBootCapsules", {})
+            if pr_offline:
+                if ("armadaBootCapsules" in bundle or "recoveryManifests" in bundle
+                        or disk_models != set(models)):
+                    raise PackageError("invalid boot layout for a PR offline candidate")
+                raw_boot_caps = pr_boot_capsules
             if not isinstance(raw_boot_caps, dict) or set(raw_boot_caps) != disk_models:
                 raise PackageError("armadaBootCapsules must match the disk boot model recipes")
             if any(len(paths) != 1 for paths in common_paths.values()):
@@ -422,7 +433,7 @@ def build_descriptor(archive_path: Path, *, release_id: str,
             raise PackageError("raw-split archive identity does not match")
         parts = deepcopy(split["parts"])
 
-    operations = ["install"]
+    operations = [] if pr_offline else ["install"]
     if enable_offline_upgrade:
         if not offline_upgrade_capable:
             raise PackageError(
