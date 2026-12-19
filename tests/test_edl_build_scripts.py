@@ -117,8 +117,12 @@ if invokes("skopeo"):
 elif invokes("make-edl-raw-package.py"):
     if work is not None:
         archive = work / "archive"
+        existed = archive.is_dir()
         archive.mkdir(parents=True, exist_ok=True)
         (archive / ZIP_NAME).write_bytes(b"fake producer archive")
+        if not existed and "--pr-offline-candidate" in ARGS:
+            # The CI runner cannot write to a directory created by container root.
+            archive.chmod(0o555)
 elif invokes("split-package-archive.py"):
     if output is not None:
         output.mkdir(parents=True, exist_ok=True)
@@ -767,6 +771,21 @@ class WrapperArgumentTests(unittest.TestCase):
             self.assertFalse(any(_invoked(argv, "make-universal-update-descriptor.py")
                                  for argv in calls))
             self.assertTrue((fixture.work / "archive" / f"ArmadaOS-Freedom-{PACKAGE_VERSION}.zip").is_file())
+
+    @unittest.skipUnless(getattr(os, "geteuid", lambda: 0)() != 0, "requires an unprivileged runner")
+    def test_runner_can_rename_the_pr_candidate_for_upload(self):
+        with build_fixture(full_build=True) as fixture:
+            for name in ("ARMADA_BOOT_FILES", "COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"):
+                fixture.env.pop(name)
+            result = run_wrapper(fixture, base_arguments(fixture, models=("TB710FU",))
+                                 + ["--pr-offline-candidate"])
+            self.assertEqual(0, result.returncode, _diagnostics(result))
+            archive = fixture.work / "archive" / f"ArmadaOS-Freedom-{PACKAGE_VERSION}.zip"
+            upload = fixture.work.parent / "armada-offline-candidate-pr45-attempt1.zip"
+            move = subprocess.run(["mv", "--", archive, upload], capture_output=True,
+                                  text=True, timeout=TIMEOUT_SECONDS)
+            self.assertEqual(0, move.returncode, _diagnostics(move))
+            self.assertEqual(b"fake producer archive", upload.read_bytes())
 
     def test_pr_candidate_rejects_install_only_profiles(self):
         with build_fixture() as fixture:

@@ -535,6 +535,10 @@ note "using $loop_a and $loop_b for the file-backed images"
 # --- raw producer -----------------------------------------------------------
 
 mkdir -p -- "$work_dir/tmp"
+if ((pr_candidate)); then
+    # The runner must be able to rename the archive after the root producer exits.
+    mkdir -- "$work_dir/archive"
+fi
 
 note "running the real bootc/OSTree OCI protocol regression tests"
 run_container "$TASK_PREFIX-oci-protocol-$run_id" \
