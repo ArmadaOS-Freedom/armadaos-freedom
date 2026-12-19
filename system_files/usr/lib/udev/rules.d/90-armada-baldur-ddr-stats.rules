@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Opt in with armada.baldur_ddr_stats=1 to slow the host CPUCP stats poll.
 # The remote governor leaves the DDR frequency policy to firmware.
-ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="ddr", ATTR{governor}=="remote", TEST=="polling_interval", IMPORT{cmdline}="armada.baldur_ddr_stats", ENV{armada.baldur_ddr_stats}=="1", PROGRAM=="/usr/bin/grep -azFxq -e lenovo,baldur -e lenovo,tb323fu /sys/firmware/devicetree/base/compatible", ATTR{polling_interval}="10000"
+ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="ddr", ATTR{governor}=="remote", TEST=="polling_interval", PROGRAM=="/usr/libexec/armada-baldur-ddr-stats-enabled /proc/cmdline /sys/firmware/devicetree/base/compatible", ATTR{polling_interval}="10000"
