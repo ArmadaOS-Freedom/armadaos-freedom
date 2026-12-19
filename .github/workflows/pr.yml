@@ -611,7 +611,8 @@ jobs:
   offline_candidate:
     name: Prepare offline test package
     needs: image
-    if: github.base_ref == 'main'
+    # The package matrix can be skipped even when the image build succeeds.
+    if: ${{ !cancelled() && needs.image.result == 'success' && github.base_ref == 'main' }}
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
