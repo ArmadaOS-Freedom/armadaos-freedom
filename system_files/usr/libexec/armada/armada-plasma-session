@@ -55,6 +55,25 @@ start_bottom() {
     "$systemctl" --user start "$bottom_unit"
 }
 
+nested_desktop_prefers_usb_keyboard() {
+    local config="$1/armada-plasma-sessionrc"
+    local reader=${ARMADA_KREADCONFIG:-/usr/bin/kreadconfig6}
+    local udevadm=${ARMADA_UDEVADM:-/usr/bin/udevadm}
+
+    [[ "${XDG_SEAT:-seat0}" == seat0 && -f "$config" ]] || return 1
+    "$reader" --file "$config" --group NestedDesktop --key PreferUsbKeyboard --type bool 2>/dev/null || return 1
+
+    "$udevadm" info --export-db --subsystem-match=input --sysname-match='event[0-9]*' --initialized-match 2>/dev/null |
+        awk -v RS='' '
+            /(^|\n)P: \/devices\/([^/\n]+\/)*usb[0-9]+\// &&
+            !/(^|\n)P: \/devices\/virtual\// &&
+            /(^|\n)E: ID_BUS=usb(\n|$)/ &&
+            /(^|\n)E: ID_INPUT_KEYBOARD=1(\n|$)/ &&
+            (!/(^|\n)E: ID_SEAT=/ || /(^|\n)E: ID_SEAT=seat0(\n|$)/) { found = 1 }
+            END { exit !found }
+        '
+}
+
 source "${ARMADA_PLASMA_SESSION_LIB:-/usr/lib/armada/plasma-session-lib}"
 
 case "$surface" in
@@ -163,7 +182,9 @@ kwin_args=()
 first_run=()
 if [[ "$surface" == nested ]]; then
     # Mode 2 opens the keyboard for touch delivered as pointer clicks.
-    export XDG_CONFIG_DIRS="/usr/share/armada/plasma/nested:$XDG_CONFIG_DIRS"
+    if [[ "$shell" != desktop ]] || ! nested_desktop_prefers_usb_keyboard "$config_home"; then
+        export XDG_CONFIG_DIRS="/usr/share/armada/plasma/nested:$XDG_CONFIG_DIRS"
+    fi
     # Plasma Mobile sets up its own keyboard.
     [[ "$shell" == mobile ]] || kwin_args=(--inputmethod /usr/bin/plasma-keyboard)
     if [[ ! -e "$kwin_home/kwinoutputconfig.json" ]]; then
