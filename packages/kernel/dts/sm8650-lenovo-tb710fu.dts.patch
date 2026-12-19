@@ -26,23 +26,73 @@ Audio: four AW882xx amplifiers on i2c_hub_4, fed by SECONDARY_TDM_RX_0
 The amplifiers name their parameter file with firmware-name, so it does not
 collide with another board's bare aw882xx_acf.bin.
 
+Pogo keyboard: uart7 (QUP1 SE7, serial@a9c000) with the qup_uart7_default
+pinctrl, and the pogo-power node (vreg_l1b_1p8/vreg_l8b_1p8 and the tx-en
+gpio on GPIO100) for the out-of-tree pogo_power module.
+
 --- a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb710fu.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb710fu.dts
-@@ -17,6 +17,9 @@
+@@ -17,6 +17,10 @@
  #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
  #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
  #include <dt-bindings/leds/common.h>
++#include <dt-bindings/interconnect/qcom,sm8650-rpmh.h>
 +#include <dt-bindings/power/qcom,rpmhpd.h>
 +#include <dt-bindings/gpio/gpio.h>
 +#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
  #include "sm8650.dtsi"
  #include "pm8550.dtsi"
  #include "pm8550b.dtsi"
-@@ -1259,4 +1262,203 @@
+@@ -651,6 +655,30 @@
+ // Enable i2c
+ &qupv3_id_0 {
+ 	status = "okay";
++
++	/* Pogo magnetic keyboard: QUP1 SE7 two-wire UART (Android
++	 * qupv3_se7_uart@a9c000). TX = GPIO62, RX = GPIO63, both use the
++	 * qup1_se7 mux. The magnetic keyboard speaks a PPP-framed,
++	 * XOR-scrambled protocol that is decoded in userspace.
++	 */
++	uart7: serial@a9c000 {
++		compatible = "qcom,geni-uart";
++		reg = <0x0 0x00a9c000 0x0 0x4000>;
++		interrupts = <GIC_SPI 579 IRQ_TYPE_LEVEL_HIGH 0>;
++		clocks = <&gcc GCC_QUPV3_WRAP1_S7_CLK>;
++		clock-names = "se";
++		interconnects = <&clk_virt MASTER_QUP_CORE_1 QCOM_ICC_TAG_ALWAYS
++				 &clk_virt SLAVE_QUP_CORE_1 QCOM_ICC_TAG_ALWAYS>,
++				<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ACTIVE_ONLY>;
++		interconnect-names = "qup-core",
++				     "qup-config";
++		power-domains = <&rpmhpd RPMHPD_CX>;
++		operating-points-v2 = <&qup_opp_table_100mhz>;
++		pinctrl-0 = <&qup_uart7_default>;
++		pinctrl-names = "default";
++		status = "okay";
++	};
+ };
  
+ &qupv3_id_1 {
+@@ -1001,6 +1029,14 @@
+ 		};
+ 	};
+ 
++
++	qup_uart7_default: qup-uart7-state {
++		pins = "gpio62", "gpio63";
++		function = "qup1_se7";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	keyboard_sensor_default: keyboard-sensor-default-state {
+ 		wakeup-pins {
+ 			pins = "gpio137";
+@@ -1260,3 +1296,216 @@
  &xo_board {
  	clock-frequency = <76800000>;
-+};
+ };
 +
 +/*
 + * Lenovo Xiaoxin Pad Pro GT (TB710FU): board additions on top of the
@@ -63,7 +113,7 @@ collide with another board's bare aw882xx_acf.bin.
 +		format = "a8r8g8b8";
 +		status = "disabled";
 +	};
- };
++};
 +
 +/* boot-log rings of the original port's debug kernel; nothing uses them here */
 +&blackbox_a_mem {
@@ -240,5 +290,19 @@ collide with another board's bare aw882xx_acf.bin.
 +				sound-dai = <&q6apm>;
 +			};
 +		};
++	};
++};
++
++/* Pogo magnetic keyboard power gate.
++ * Driven by the out-of-tree pogo_power module until a home for it is
++ * agreed: enables ldo1 (1.8 V logic) + ldo8 (keyboard rail, PMIC tops out
++ * at 3.296 V) and holds the tx-en level shifter (GPIO100) low.
++ */
++&{/} {
++	pogo-power {
++		compatible = "tb710fu,pogo-power";
++		vdd-1p8-supply = <&vreg_l1b_1p8>;
++		vdd-3p3-supply = <&vreg_l8b_1p8>;
++		tx-en-gpios = <&tlmm 100 GPIO_ACTIVE_HIGH>;
 +	};
 +};

@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Installed as ExecStartPre= of tb-pogo-power.service, which carries
+# ConditionFirmware=device-tree-compatible(lenovo,tb710fu), so it only runs on
+# TB710FU.
+#
+# On this board GPIO81 (the hall sensor that detects the magnetic keyboard) is
+# described as SW_LID. Attaching the keyboard therefore looks like closing the
+# lid and logind would suspend the tablet. The shared
+# /usr/lib/systemd/logind.conf.d/armada-handheld.conf keeps
+# HandleLidSwitch=suspend for the other devices, so override it for this board
+# only through a runtime drop-in under /run.
+set -eu
+
+install -d -m 0755 /run/systemd/logind.conf.d
+cat > /run/systemd/logind.conf.d/zz-tb-lid.conf <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+EOF
+
+# SIGHUP makes systemd-logind re-read logind.conf and its drop-ins.
+systemctl reload systemd-logind 2>/dev/null || \
+    systemctl kill -s HUP systemd-logind 2>/dev/null || true

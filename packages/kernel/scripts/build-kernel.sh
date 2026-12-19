@@ -412,6 +412,25 @@ cp -a "${ALS_OOT_SRC}/." "${ALS_OOT_BUILD}/"
 echo "==> Building out-of-tree als-bridge module"
 make "${MAKE_ARGS[@]}" M="${ALS_OOT_BUILD}" modules
 
+# Power rails and tx-en direction control for the TB710FU magnetic (pogo)
+# keyboard. Out-of-tree because it is a board-only runtime regulator/gpio
+# helper, not a generic subsystem driver.
+POGO_OOT_SRC="${REPO_ROOT}/out-of-tree/pogo_power"
+POGO_OOT_BUILD="${WORK_DIR}/pogo_power-build"
+if [ ! -d "${POGO_OOT_SRC}" ]; then
+    echo "ERROR: out-of-tree pogo_power source missing: ${POGO_OOT_SRC}" >&2
+    exit 1
+fi
+if [ -z "${WORK_DIR}" ] || [ "${WORK_DIR}" = "/" ]; then
+    echo "ERROR: refusing to clear ${POGO_OOT_BUILD}: unsafe WORK_DIR" >&2
+    exit 1
+fi
+rm -rf "${POGO_OOT_BUILD}"
+mkdir -p "${POGO_OOT_BUILD}"
+cp -a "${POGO_OOT_SRC}/." "${POGO_OOT_BUILD}/"
+echo "==> Building out-of-tree pogo_power module"
+make "${MAKE_ARGS[@]}" M="${POGO_OOT_BUILD}" modules
+
 command -v ccache >/dev/null 2>&1 && ccache -s || true
 size vmlinux 2>/dev/null || true
 
@@ -443,6 +462,17 @@ installed_als=$(find "${STAGE}/lib/modules/${KVER}/extra/als-bridge" -maxdepth 1
     -name 'als-bridge.ko*' -print -quit || true)
 if [ -z "${installed_als}" ]; then
     echo "ERROR: als-bridge module was not installed into ${STAGE}" >&2
+    exit 1
+fi
+
+echo "==> Staging out-of-tree pogo_power module to extra/pogo_power"
+make "${MAKE_ARGS[@]}" M="${POGO_OOT_BUILD}" \
+    INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_DIR="extra/pogo_power" \
+    INSTALL_MOD_STRIP=1 modules_install
+installed_pogo=$(find "${STAGE}/lib/modules/${KVER}/extra/pogo_power" -maxdepth 1 \
+    -name 'pogo_power.ko*' -print -quit || true)
+if [ -z "${installed_pogo}" ]; then
+    echo "ERROR: pogo_power module was not installed into ${STAGE}" >&2
     exit 1
 fi
 
