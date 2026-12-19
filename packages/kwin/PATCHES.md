@@ -8,3 +8,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0002-x11-windowed-select-touch-events.patch`
   source: armada
+- `patches/0005-allow-explicit-window-quick-tiling.patch`
+  source: armada
