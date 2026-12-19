@@ -1,0 +1,152 @@
+---
+name: Sign PR offline test package
+
+on:
+  workflow_run:
+    workflows: [PR]
+    types: [completed]
+
+permissions: {}
+
+env:
+  SOURCE_RUN: ${{ github.event.workflow_run.id }}
+  SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+
+jobs:
+  prepare:
+    name: Identify the PR build for approval
+    if: >-
+      github.repository == 'ArmadaOS-Freedom/armadaos-freedom' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      candidate: ${{ steps.select.outputs.candidate }}
+    steps:
+      - name: Check out trusted tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bind the PR, merge commit, run attempt and artifact
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/pr-offline-ci.py select --run "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"
+
+  sign:
+    name: Sign offline test package for PR #${{ fromJSON(needs.prepare.outputs.candidate || '{}').pr }}
+    if: needs.prepare.outputs.candidate != ''
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: pr-offline-signing
+      url: ${{ format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.event.workflow_run.id, fromJSON(needs.prepare.outputs.candidate).artifact) }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Check out trusted tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the recorded approval and current PR before downloading
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/scripts/pr-offline-ci.py recheck --run "$SOURCE_RUN" \
+            --attempt "$SOURCE_ATTEMPT" --expected "$CANDIDATE" --signing-run "$GITHUB_RUN_ID"
+      - name: Install device tree tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends device-tree-compiler
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v2.6.3'
+      - name: Download only the approved candidate as data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "${RUNNER_TEMP}/offline-candidate"
+          id=$(jq -er '.artifact' <<<"${CANDIDATE}")
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" \
+            > "${RUNNER_TEMP}/offline-candidate/candidate.zip"
+      - name: Verify media and build offline and ARMADA_BOOT manifests without secrets
+        run: |
+          set -euo pipefail
+          mkdir "${RUNNER_TEMP}/offline-prepared" "${RUNNER_TEMP}/offline-signed"
+          python3 -B build_files/sign-pr-offline.py prepare \
+            --archive "${RUNNER_TEMP}/offline-candidate/candidate.zip" \
+            --prepared "${RUNNER_TEMP}/offline-prepared" --source "$(jq -er '.merge' <<<"${CANDIDATE}")" \
+            --bytes "$(jq -er '.bytes' <<<"${CANDIDATE}")" --digest "$(jq -er '.digest' <<<"${CANDIDATE}")" \
+            --run "${SOURCE_RUN}" --attempt "${SOURCE_ATTEMPT}"
+          rm -r -- "${RUNNER_TEMP}/offline-candidate"
+      - name: Recheck the exact approved PR build before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/scripts/pr-offline-ci.py recheck --run "$SOURCE_RUN" \
+            --attempt "$SOURCE_ATTEMPT" --expected "$CANDIDATE" --signing-run "$GITHUB_RUN_ID"
+      - name: Sign and verify both manifests
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.PR_OFFLINE_SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.PR_OFFLINE_SIGNING_PASSWORD }}
+        run: |
+          python3 -B build_files/sign-pr-offline.py sign \
+            --prepared "${RUNNER_TEMP}/offline-prepared" --output "${RUNNER_TEMP}/offline-signed"
+      - name: Confirm the PR still points to this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/scripts/pr-offline-ci.py recheck --run "$SOURCE_RUN" \
+            --attempt "$SOURCE_ATTEMPT" --expected "$CANDIDATE"
+      - name: Upload the signed offline test ZIP
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: armada-offline-test-pr${{ fromJSON(needs.prepare.outputs.candidate).pr }}-${{ fromJSON(needs.prepare.outputs.candidate).merge }}-attempt${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/offline-signed/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  link:
+    name: Link the test package on the PR
+    needs: [prepare, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: pr-offline-test-link-${{ fromJSON(needs.prepare.outputs.candidate || '{}').pr }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out trusted tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Post a link for the approved commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          SIGNED_ARTIFACT: ${{ needs.sign.outputs.artifact }}
+        run: |
+          python3 -B .github/scripts/pr-offline-ci.py comment --run "$SOURCE_RUN" \
+            --attempt "$SOURCE_ATTEMPT" --expected "$CANDIDATE" --signing-run "$GITHUB_RUN_ID" \
+            --artifact "$SIGNED_ARTIFACT"

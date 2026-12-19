@@ -4,6 +4,13 @@ inputs:
   tag:
     description: PR image tag
     required: true
+outputs:
+  ids:
+    description: Artifact IDs of the manifest and all OCI volumes
+    value: ${{ steps.artifacts.outputs.ids }}
+  attempt:
+    description: Run attempt that exported the OCI archive
+    value: ${{ steps.volumes.outputs.attempt }}
 runs:
   using: composite
   steps:
@@ -33,10 +40,12 @@ runs:
         {
           echo "archive=${archive}"
           echo "count=$(( (size + part_bytes - 1) / part_bytes ))"
+          echo "attempt=${GITHUB_RUN_ATTEMPT}"
         } >> "${GITHUB_OUTPUT}"
 
     # A single archive upload would bundle all volumes into one large ZIP.
     - name: Upload container volume 1
+      id: part1
       if: ${{ steps.volumes.outputs.count >= 1 }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -46,6 +55,7 @@ runs:
         retention-days: 7
 
     - name: Upload container volume 2
+      id: part2
       if: ${{ steps.volumes.outputs.count >= 2 }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -55,6 +65,7 @@ runs:
         retention-days: 7
 
     - name: Upload container volume 3
+      id: part3
       if: ${{ steps.volumes.outputs.count >= 3 }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -64,6 +75,7 @@ runs:
         retention-days: 7
 
     - name: Upload container volume 4
+      id: part4
       if: ${{ steps.volumes.outputs.count >= 4 }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -73,12 +85,30 @@ runs:
         retention-days: 7
 
     - name: Upload container volume manifest
+      id: manifest
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.parts.json
         archive: false
         if-no-files-found: error
         retention-days: 7
+
+    - name: Record OCI artifact IDs
+      id: artifacts
+      shell: bash
+      env:
+        PART_COUNT: ${{ steps.volumes.outputs.count }}
+        MANIFEST_ID: ${{ steps.manifest.outputs.artifact-id }}
+        PART1_ID: ${{ steps.part1.outputs.artifact-id }}
+        PART2_ID: ${{ steps.part2.outputs.artifact-id }}
+        PART3_ID: ${{ steps.part3.outputs.artifact-id }}
+        PART4_ID: ${{ steps.part4.outputs.artifact-id }}
+      run: |
+        set -euo pipefail
+        ids=("${MANIFEST_ID}" "${PART1_ID}" "${PART2_ID}" "${PART3_ID}" "${PART4_ID}")
+        selected=("${ids[@]:0:PART_COUNT+1}")
+        for id in "${selected[@]}"; do [[ ${id} =~ ^[1-9][0-9]*$ ]]; done
+        (IFS=,; echo "ids=${selected[*]}") >> "${GITHUB_OUTPUT}"
 
     - name: Show how to restore the archive
       shell: bash

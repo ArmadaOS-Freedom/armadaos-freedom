@@ -750,6 +750,33 @@ class WrapperArgumentTests(unittest.TestCase):
         producer, _ = self._run_full_build(("TB322FC", THIRD_MODEL))
         self.assertNotIn("--disk-boot-cosign", producer)
 
+    def test_pr_candidate_uses_disk_boot_models_without_signing_or_descriptor(self):
+        with build_fixture(full_build=True) as fixture:
+            fixture.env.pop("ARMADA_BOOT_FILES")
+            fixture.env.pop("COSIGN_PRIVATE_KEY")
+            fixture.env.pop("COSIGN_PASSWORD")
+            result = run_wrapper(fixture, base_arguments(fixture, models=("TB710FU",))
+                                 + ["--pr-offline-candidate"])
+            self.assertEqual(0, result.returncode, _diagnostics(result))
+            calls = read_docker_log(fixture)
+            producer, = [argv for argv in calls if _invoked(argv, "make-edl-raw-package.py")]
+            self.assertIn("--pr-offline-candidate", producer)
+            self.assertIn("--offline-upgrade", producer)
+            self.assertNotIn("--disk-boot-cosign", producer)
+            self.assertNotIn("COSIGN_PRIVATE_KEY", producer)
+            self.assertFalse(any(_invoked(argv, "make-universal-update-descriptor.py")
+                                 for argv in calls))
+            self.assertTrue((fixture.work / "archive" / f"ArmadaOS-Freedom-{PACKAGE_VERSION}.zip").is_file())
+
+    def test_pr_candidate_rejects_install_only_profiles(self):
+        with build_fixture() as fixture:
+            fixture.env.pop("ARMADA_BOOT_FILES", None)
+            result = run_wrapper(fixture, base_arguments(fixture, models=(THIRD_MODEL,))
+                                 + ["--pr-offline-candidate"])
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("PR offline candidate requires shipped ARMADA_BOOT models", result.stderr)
+            self.assertEqual([], read_docker_log(fixture))
+
     def test_custom_profile_alone_builds_an_install_only_package(self):
         producer, descriptor = self._run_full_build((THIRD_MODEL,))
         self.assertNotIn("--offline-upgrade", producer)

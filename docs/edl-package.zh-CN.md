@@ -117,6 +117,14 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 全新安装默认选择稳定版更新渠道，适用于所有来源渠道的安装包。已安装镜像保留签名来源，离线升级和系统更新保留设备原有的渠道选择。对外提供全新安装包前，应先发布并验证签名稳定版更新源；缺少稳定版清单时设备不会回退到预览版。
 
+## 在合并前离线测试 PR
+
+面向 `main` 的 PR（包括 fork）在成功构建系统镜像后，会上传一个**未签名候选包**。不要在安装助手中选这个候选包。维护者在 **Sign PR offline test package** 的运行摘要核对 PR、合并提交和构建产物，再批准部署签名。PR 更新后，要为新构建重新批准。
+
+签名成功后，PR 评论会给出 `armada-offline-test-pr…` 的 ZIP 下载链接。登录 GitHub 下载后，在最新版 Windows 安装助手的「离线升级」中打开 ZIP。测试包适用于已采用 `ARMADA_BOOT` 启动布局、更新器至少为 `0.8.2` 的支持机型。它不能用来首次安装，不会创建 Release 或修改正式更新渠道；只在测试设备上使用。
+
+仓库维护者启用此流程时，须先创建 **`pr-offline-signing`** GitHub Environment，仅允许 `main` 部署，设维护者为必需审核者、禁止自审和管理员绕过。将 `PR_OFFLINE_SIGNING_SECRET` 与 `PR_OFFLINE_SIGNING_PASSWORD` 配置为该环境专用 Secret（发行公钥对应的签名凭据），不要设为仓库级或组织级 Secret。未配置环境、没有有效审批记录或构建与当前 PR 不匹配时，工作流不会签名。
+
 ## 发布更新渠道
 
 镜像自带 `/etc/armada/updates/channels.json`，把每个渠道指向 `update-channels` 分支上的签名文档：`https://raw.githubusercontent.com/ArmadaOS-Freedom/armadaos-freedom/update-channels/<渠道>.json` 及其 `.json.sig`。三个渠道都会列出，但只有运维人员真正发布后渠道才可用：设备拉取该文档并校验签名，不会回退到其它渠道或来源。

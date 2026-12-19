@@ -74,6 +74,7 @@ Options:
   --boot-uuid GUID          boot filesystem UUID (default: generated)
   --root-uuid GUID          root filesystem UUID (default: generated)
   --root-image-gib 32|48    root image size in GiB (default: 32)
+  --pr-offline-candidate    prepare an unsigned ARMADA_BOOT test bundle in WORK/archive
   --runtime MODEL=ABS_FILE  optional exact-match cross-check runtime for a
                               selected profile; when given, provide exactly one
                               for every selected profile; never overrides the
@@ -99,6 +100,7 @@ boot_uuid=""
 root_uuid=""
 root_image_gib=32
 origin_arg=""
+pr_candidate=0
 runtime_args=()
 model_ids=()
 selected_models=()
@@ -130,6 +132,7 @@ while (($# > 0)); do
         --boot-uuid) need_value "$@"; record_once --boot-uuid; boot_uuid="$2"; shift 2 ;;
         --root-uuid) need_value "$@"; record_once --root-uuid; root_uuid="$2"; shift 2 ;;
         --root-image-gib) need_value "$@"; record_once --root-image-gib; root_image_gib="$2"; shift 2 ;;
+        --pr-offline-candidate) record_once --pr-offline-candidate; pr_candidate=1; shift ;;
         --runtime) need_value "$@"; runtime_args+=("$2"); shift 2 ;;
         -*) die "unknown option: $1" ;;
         *) die "unexpected argument: $1" ;;
@@ -252,13 +255,19 @@ upgrade_enabled=0
 if ((${#upgrade_eligible_models[@]} > 0)) && ((${#install_only_models[@]} == 0)); then
     upgrade_enabled=1
 fi
+if ((pr_candidate)); then
+    ((upgrade_enabled)) || die "PR offline candidate requires shipped ARMADA_BOOT models"
+    [[ "${ARMADA_BOOT_FILES:-}" != "1" && -z "${COSIGN_PRIVATE_KEY:-}" && -z "${COSIGN_PASSWORD:-}" ]] \
+        || die "PR offline candidate cannot receive signing configuration"
+fi
 armada_boot_only_selected=0
 for model_id in "${selected_models[@]}"; do
     case " $ARMADA_BOOT_ONLY_MODELS " in
         *" $model_id "*)
             armada_boot_only_selected=1
-            [[ "${ARMADA_BOOT_FILES:-}" == "1" ]] \
-                || die "$model_id updates only through ARMADA_BOOT: a bundle with it requires ARMADA_BOOT_FILES=1 (the signed disk boot)" ;;
+            if ((!pr_candidate)) && [[ "${ARMADA_BOOT_FILES:-}" != "1" ]]; then
+                die "$model_id updates only through ARMADA_BOOT: a bundle with it requires ARMADA_BOOT_FILES=1 (the signed disk boot)"
+            fi ;;
     esac
 done
 
@@ -557,6 +566,9 @@ producer_args=(
 if ((upgrade_enabled)); then
     producer_args+=(--offline-upgrade)
 fi
+if ((pr_candidate)); then
+    producer_args+=(--pr-offline-candidate)
+fi
 for model_id in "${selected_models[@]}"; do
     producer_args+=(--model "$model_id")
 done
@@ -614,6 +626,10 @@ run_container "$TASK_PREFIX-producer-$run_id" \
 zip_name="ArmadaOS-Freedom-$version.zip"
 [[ -f $work_dir/archive/$zip_name ]] \
     || die "the producer did not write $work_dir/archive/$zip_name"
+if ((pr_candidate)); then
+    note "unsigned PR candidate: $work_dir/archive/$zip_name"
+    exit 0
+fi
 
 # --- split ------------------------------------------------------------------
 
