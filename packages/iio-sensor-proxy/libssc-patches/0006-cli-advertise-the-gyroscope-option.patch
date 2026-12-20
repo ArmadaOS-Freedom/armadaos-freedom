@@ -1,0 +1,13 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] cli: advertise the gyroscope option
+
+The pinned CLI already handles gyroscope readings, but --help omits the
+sensor name.
+
+--- a/src/libssc-cli.c
++++ b/src/libssc-cli.c
+@@ -171 +171,3 @@
+-		{ "sensor", 0, 0, G_OPTION_ARG_STRING, &sensor_str, "Enable a sensor. Supported sensors: 'proximity', 'light', 'accelerometer', 'magnetometer', 'compass'", NULL },
++		{ "sensor", 0, 0, G_OPTION_ARG_STRING, &sensor_str,
++		  "Enable a sensor. Supported sensors: 'proximity', 'light', 'accelerometer', "
++		  "'magnetometer', 'compass', 'gyroscope'", NULL },

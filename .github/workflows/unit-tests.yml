@@ -46,7 +46,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc g++ libfdt-dev device-tree-compiler cpio dracut-core \
-            btrfs-progs e2fsprogs util-linux patch \
+            btrfs-progs e2fsprogs util-linux patch openssl \
             python3-websocket python3-gi gir1.2-glib-2.0 \
             gir1.2-ostree-1.0 ostree dbus
 

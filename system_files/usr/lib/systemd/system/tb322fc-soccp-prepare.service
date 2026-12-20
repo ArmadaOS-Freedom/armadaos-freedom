@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Load Lenovo Y700 Gen 4 SoCCP firmware
+ConditionFirmware=device-tree-compatible(lenovo,elden)
+ConditionPathExists=/sys/firmware/devicetree/base/remoteproc-soccp/firmware-name
+After=local-fs.target systemd-udev-trigger.service
+Before=tb322fc-cdsp-prepare.service
+
+[Service]
+Type=oneshot
+PrivateMounts=yes
+ExecStart=/usr/libexec/armada/tb322fc-soccp-prepare
+
+[Install]
+WantedBy=multi-user.target

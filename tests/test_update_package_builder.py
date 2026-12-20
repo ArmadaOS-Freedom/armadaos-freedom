@@ -1,3 +1,4 @@
+import base64
 import gzip
 import hashlib
 import importlib.util
@@ -185,6 +186,39 @@ class UpdatePackageBuilderTests(unittest.TestCase):
                 members[f"{pkg_dir}/package.json"] = json.dumps(model_docs[model]).encode("utf-8")
 
         return _write_stored_zip(directory / archive_name, members)
+
+    def test_pr_candidate_descriptor_is_upgrade_only_and_uses_supplied_capsules(self):
+        def candidate(bundle, models, members):
+            bundle["offlineUpgrade"] = True
+            bundle["prOfflineCandidate"] = True
+            models["TB323FU"]["testOnly"] = True
+            models["TB323FU"]["bootRecipe"] = {"linuxBootSource": "armada-boot-v1"}
+            members["pr-offline-boot/TB323FU.dtb"] = b"disk-mode DTB"
+
+        capsule = {"TB323FU": {
+            key: base64.b64encode(value).decode("ascii")
+            for key, value in {"board.dtb": b"disk-mode DTB", "manifest.bin": b"M" * 160,
+                               "manifest.sig": b"S" * 70}.items()
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._make_bundle(Path(tmp), models=("TB323FU",), mutate=candidate)
+            descriptor = build_descriptor(archive, release_id="pr-45-ci-652.2",
+                                          enable_offline_upgrade=True, pr_boot_capsules=capsule)
+            self.assertEqual(["offline-upgrade"], descriptor["operations"])
+            self.assertEqual(capsule, descriptor["armadaBootCapsules"])
+            require_operation(descriptor, "TB323FU", "offline-upgrade", updater_version="1.0.0")
+            with self.assertRaises(PackageError):
+                require_operation(descriptor, "TB323FU", "install", installer_version="1.0.0")
+            with self.assertRaises(PackageError):
+                build_descriptor(archive, release_id="not-a-test-package", enable_offline_upgrade=True)
+            with self.assertRaises(PackageError):
+                build_descriptor(archive, release_id="pr-45-ci-652.2",
+                                 enable_offline_upgrade=True, pr_boot_capsules={})
+
+            normal = self._make_bundle(Path(tmp), models=("TB323FU",), archive_name="normal.zip")
+            with self.assertRaises(PackageError):
+                build_descriptor(normal, release_id="pr-45-ci-652.2",
+                                 enable_offline_upgrade=True, pr_boot_capsules=capsule)
 
     def test_two_and_three_model_success_and_archive_unchanged(self):
         for models in (("TB322FC", "TB323FU"), ("TB322FC", "TB323FU", "TB710FU")):

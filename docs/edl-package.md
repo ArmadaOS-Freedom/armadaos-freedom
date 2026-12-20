@@ -232,6 +232,32 @@ selected channel. Before distributing a fresh-install package, publish and
 verify the signed stable channel; a missing stable index does not fall back
 to testing.
 
+## Test a PR before merging
+
+A PR against `main`, including a fork PR, uploads an **unsigned candidate**
+after its system image builds. Do not open that candidate in the installer.
+Once a maintainer approves the current head in a normal PR review, CI signs the
+offline test package automatically; there is no separate signing deployment to
+approve. Approval before the build finishes and approval after it finishes both
+start the signer.
+
+The approval must name the current PR head and its reviewer must have repository
+write permission. A PR update needs a new build and approval of its new head.
+Before signing and before posting the link, the workflow queries the PR,
+reviews and candidate again, so an approval of an old head cannot sign a new one.
+
+The PR comment links the signed `armada-offline-test-pr…` ZIP. Sign in to
+GitHub to download it and open it in **Offline upgrade** in an up-to-date
+Windows Freedom Installer. Use a supported `ARMADA_BOOT` test device already
+running updater `0.8.2` or newer. The package is not for first installation;
+this workflow does not create a release or change any update channel.
+
+This flow uses the repository's existing `SIGNING_SECRET` and
+`SIGNING_PASSWORD`, the same key as official packages. It needs no new signing
+environment or credentials. The signer checks out tooling only from `main` and
+treats the PR candidate as data; it never runs PR code in the job holding the
+key.
+
 ## Publish an update channel
 
 The image ships `/etc/armada/updates/channels.json`, which points every channel

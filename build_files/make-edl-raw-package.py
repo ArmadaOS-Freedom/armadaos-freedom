@@ -83,6 +83,7 @@ _MAX_OPTIONS_BYTES = 4096
 
 # Models that update only through ARMADA_BOOT (models.py: disk_boot without mirrored_boot).
 _ARMADA_BOOT_ONLY_MODELS = frozenset({"TB710FU"})
+_DISK_BOOT_MODELS = frozenset({"TB322FC", "TB323FU", "TB710FU"})
 
 
 def _require_disk_boot_signing(models, disk_boot_cosign):
@@ -1283,6 +1284,9 @@ def _produce(args):
             raise ValueError(f"source file is missing: {path}")
     configuration = _device_config_module().load_configuration(args.devices_config)
     models = tuple(_device_config_module().select_models(configuration, args.model))
+    if args.pr_offline_candidate and (not args.offline_upgrade or args.disk_boot_cosign
+                                      or not set(models) <= _DISK_BOOT_MODELS):
+        raise ValueError("PR offline candidate requires shipped ARMADA_BOOT models and no signer")
     profiles = {name: configuration["profiles"][name] for name in models}
     if args.runtime:
         external_runtimes = _parse_runtimes(args.runtime, profiles)
@@ -1373,8 +1377,8 @@ def _produce(args):
         _verify_frozen_overlay(source, deployment)
         if args.offline_upgrade:
             _verify_normal_updater(deployment)
-        # The resolved set (every configured profile without --model), install-only bundles included.
-        _require_disk_boot_signing(models, args.disk_boot_cosign)
+        if not args.pr_offline_candidate:
+            _require_disk_boot_signing(models, args.disk_boot_cosign)
         _verify_plasma_packages(deployment)
         _verify_model_boot_requirements(
             source,
@@ -1409,6 +1413,8 @@ def _produce(args):
         )
         kshim = _prepare_dtb_module(source, work)
         disk_dtbs = {}
+        if args.pr_offline_candidate:
+            (staging / "pr-offline-boot").mkdir()
         for name in models:
             profile = profiles[name]
             model_dir = staging / "models" / name
@@ -1439,7 +1445,7 @@ def _produce(args):
                 runtimes[name]["path"], model_dir / "runtime/runtime.bin"
             )
             recipes[name] = {"normal": normal, "diagnostic": diagnostic}
-            if args.disk_boot_cosign and name in {"TB322FC", "TB323FU", "TB710FU"}:  # DISK_BOOT_MODELS
+            if (args.disk_boot_cosign or args.pr_offline_candidate) and name in _DISK_BOOT_MODELS:
                 runtime_bytes = Path(runtimes[name]["path"]).read_bytes()
                 if b"ARMDSK1" not in runtime_bytes:
                     raise RuntimeError(
@@ -1456,7 +1462,8 @@ def _produce(args):
                     }:
                         static.append(token)
                 static_args = " ".join(static)
-                disk_dtb = work / f"{name}-armada-boot.dtb"
+                disk_dtb = (staging / "pr-offline-boot" / f"{name}.dtb" if args.pr_offline_candidate
+                            else work / f"{name}-armada-boot.dtb")
                 _build_dtb(
                     kshim,
                     dtb,
@@ -1468,7 +1475,7 @@ def _produce(args):
                 _run(["fdtput", "-t", "s", str(disk_dtb), "/chosen",
                       "armada,release-commit", result["deployment_checksum"]])
                 disk_dtbs[name] = disk_dtb
-        if disk_dtbs:
+        if disk_dtbs and not args.pr_offline_candidate:
             helper_path = (
                 source
                 / "system_files/usr/lib/armada/updates/boot_disk_binding.py"
@@ -1611,7 +1618,7 @@ def _produce(args):
             "deviceModel": name,
             "compatible": dict(profiles[name]["compatible"]),
             "sourceCommit": build["sourceCommit"],
-            "testOnly": False,
+            "testOnly": args.pr_offline_candidate,
             "installTargets": ["internal"],
             "bootCompatibility": _boot_compatibility(profiles[name]),
             "toolsCompatibility": {"installerProtocol": 2, "bootBuilderProtocol": 1},
@@ -1651,6 +1658,7 @@ def _produce(args):
             "bundleId": "armadaos-freedom",
             "version": args.version,
             "offlineUpgrade": bool(args.offline_upgrade),
+            **({"prOfflineCandidate": True} if args.pr_offline_candidate else {}),
             **({"armadaBootCapsules": armada_boot_capsules} if armada_boot_capsules else {}),
             "packages": [
                 {
@@ -1717,6 +1725,7 @@ def main(argv=None):
         ),
     )
     parser.add_argument("--disk-boot-cosign", default=None)
+    parser.add_argument("--pr-offline-candidate", action="store_true")
     parser.add_argument("--boot-uuid", required=True)
     parser.add_argument("--root-uuid", required=True)
     parser.add_argument(

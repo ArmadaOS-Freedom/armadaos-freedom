@@ -45,7 +45,7 @@ upstream and dropped out.
   notes: Adds the opt-in `power_supply` method for class-device symlinks and maps the reset value to a 100% end threshold. Tablet profiles remain unchanged until firmware writes are verified.
 - `patches/0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch`
   source: armada
-  notes: Elden and Baldur use the separate firmware switch introduced in #277. Steam reads the active limit and toggles protection without changing the firmware thresholds.
+  notes: Elden, Baldur and TB710FU use the separate firmware switch introduced in #277. Steam reads the active limit and toggles protection without changing the firmware thresholds.
 - `patches/0016-power-Set-Elden-battery-charge-end-threshold.patch`
   source: armada
   notes: Elden opts into the Steam stop threshold with a five percentage point gap before charging resumes. Disabling the protection switch preserves the firmware thresholds.
