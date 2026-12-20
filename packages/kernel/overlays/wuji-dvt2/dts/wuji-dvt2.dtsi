@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* For the RM693A0 DVT2 panel only. Leave the normal Wuji DT on simpledrm. */
+#include "wuji-pmic.dtsi"
+
+&apps_rsc {
+	regulators-0 {
+		wuji_dsi_vddio: ldo8 {
+			regulator-name = "wuji-dsi-vddio";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		wuji_dsi_vci: ldo13 {
+			regulator-name = "wuji-dsi-vci";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		wuji_dsi_vdds: ldo3 {
+			regulator-name = "wuji-dsi-vdds";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	vdda-supply = <&wuji_vdda12>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "lenovo,wuji-rm693a0-dvt2";
+		reg = <0>;
+
+		pinctrl-0 = <&wuji_te_default &wuji_reset_default>;
+		pinctrl-names = "default";
+		reset-gpios = <&pmh0110_f_e0_gpios 10 GPIO_ACTIVE_LOW>;
+		vddio-supply = <&wuji_dsi_vddio>;
+		vci-supply = <&wuji_dsi_vci>;
+		rotation = <270>;
+
+		port {
+			wuji_panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&wuji_panel_in>;
+	data-lanes = <0 1 2 3>;
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&wuji_dsi_vdds>;
+	status = "okay";
+};
+
+&pmh0110_f_e0_gpios {
+	wuji_reset_default: panel-reset-state {
+		pins = "gpio10";
+		function = "paired";
+		input-disable;
+		output-enable;
+		power-source = <1>;
+	};
+};
+
+&tlmm {
+	wuji_te_default: panel-te-state {
+		pins = "gpio86";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};

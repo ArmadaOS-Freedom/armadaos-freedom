@@ -41,15 +41,13 @@ case "$model" in
     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
     "Lenovo Legion Tab Y700 5th Gen"|"Lenovo Legion Y700 Gen 5 (TB323FU)"|"Lenovo Legion Tab Y700 (TB323FU)") profile=lenovo-tb323fu ;;
     "Lenovo Legion Y700 Gen4") profile=lenovo-tb322fc ;;
+    "Lenovo Legion Y700 Wuji"|"Lenovo Wuji (TB324ZC)") profile=lenovo-tb324zc ;;
     "Lenovo Xiaoxin Pad Pro GT (TB710FU)") profile=lenovo-tb710fu ;;
     *) profile= ;;
 esac
 
-# An exact NUL-separated "lenovo,elden" (Gen4) or "lenovo,tb710fu"
-# compatible token identifies the board even when its model string is
-# unrecognized, and takes precedence over a conflicting model. An explicit
-# nonempty ARMADA_MODEL stays the top-priority override, so the compatible is
-# only consulted for a detected model.
+# An exact compatible token takes priority over auto-detected model strings.
+# An explicit ARMADA_MODEL overrides the device tree.
 if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
     while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
         if [[ "$entry" == "lenovo,elden" ]]; then
@@ -58,6 +56,10 @@ if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
         fi
         if [[ "$entry" == "lenovo,tb710fu" ]]; then
             profile=lenovo-tb710fu
+            break
+        fi
+        if [[ "$entry" == "lenovo,wuji" ]]; then
+            profile=lenovo-tb324zc
             break
         fi
     done <"$dt_root/compatible"

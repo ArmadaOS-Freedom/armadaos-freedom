@@ -217,7 +217,8 @@ void storage_ufs_read_native_capture(enum device_board actual_board,
     fresh->status = STORAGE_PROBE_ENV_UNAVAILABLE;
 
     if (actual_board != DEVICE_BOARD_TB322FC &&
-        actual_board != DEVICE_BOARD_TB323FU) {
+        actual_board != DEVICE_BOARD_TB323FU &&
+        actual_board != DEVICE_BOARD_TB324ZC) {
         ReadReport.status = KSHIM_UFS_UNSUPPORTED;
         fresh->status = STORAGE_PROBE_BOARD_UNSUPPORTED;
 #if KSHIM_UFS_SCREEN

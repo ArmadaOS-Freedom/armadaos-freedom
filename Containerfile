@@ -168,7 +168,11 @@ COPY system_files/etc/pki/containers/armadaos-freedom.pub /runtime-source/system
 COPY build_files/update_ab_inspect.c build_files/update_ufs_boot.c build_files/update_ufs_boot.h /runtime-source/build_files/
 COPY devices/lenovo-tb323fu/boot/kshim-success-source /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source
 
-RUN bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
+RUN --mount=type=secret,id=wuji_disk_public_key \
+    if [ -f /run/secrets/wuji_disk_public_key ]; then \
+        export WUJI_TEST_BOOT_PUBLIC_KEY=/run/secrets/wuji_disk_public_key; \
+    fi; \
+    bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
 
 RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         -fPIC -fvisibility=hidden -shared -Wl,-z,relro,-z,now \
@@ -184,6 +188,11 @@ COPY build_files /build_files/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
+RUN --mount=type=secret,id=wuji_touch_decoder \
+    if [ -f /run/secrets/wuji_touch_decoder ]; then \
+        printf '%s  %s\n' 42327d09cc8d65c019abddce1fa348a21b6fcfde415cba1dac5df6fc19169fcc /run/secrets/wuji_touch_decoder | sha256sum -c - && \
+        install -m 0555 /run/secrets/wuji_touch_decoder /system_files/usr/libexec/armada/wuji-touch/decoder-stream; \
+    fi
 COPY --from=update-boot-tool / /system_files/
 COPY --from=update-runtime /runtime-build/libarmada-update-ab.so /system_files/usr/libexec/armada/libarmada-update-ab.so
 COPY --chmod=0755 system_files/usr/bin/armada-reboot-edl /system_files/usr/bin/armada-reboot-edl

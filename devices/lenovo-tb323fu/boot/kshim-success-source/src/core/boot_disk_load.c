@@ -2,6 +2,7 @@
 #include "boot_disk_load.h"
 #include "boot_disk_manifest.h"
 #include "boot_ext4.h"
+#include "device_info.h"
 
 #include <bearssl_hash.h>
 #include <string.h>
@@ -9,10 +10,6 @@
 #include <stddef.h>
 
 #define KSHIM_MANIFEST_SIG_MAX  72u
-
-#define KSHIM_BOARD_TB322FC     1u
-#define KSHIM_BOARD_TB323FU     2u
-#define KSHIM_BOARD_TB710FU     3u
 
 struct kshim_board_paths {
     uint32_t board;
@@ -23,43 +20,55 @@ struct kshim_board_paths {
 
 static const struct kshim_board_paths kshim_board_table[] = {
     {
-        KSHIM_BOARD_TB322FC,
+        DEVICE_BOARD_TB322FC,
         "/armada/boot/TB322FC/manifest.bin",
         "/armada/boot/TB322FC/manifest.sig",
         "/armada/boot/TB322FC/board.dtb",
     },
     {
-        KSHIM_BOARD_TB323FU,
+        DEVICE_BOARD_TB323FU,
         "/armada/boot/TB323FU/manifest.bin",
         "/armada/boot/TB323FU/manifest.sig",
         "/armada/boot/TB323FU/board.dtb",
     },
     {
-        KSHIM_BOARD_TB710FU,
+        DEVICE_BOARD_TB710FU,
         "/armada/boot/TB710FU/manifest.bin",
         "/armada/boot/TB710FU/manifest.sig",
         "/armada/boot/TB710FU/board.dtb",
+    },
+    {
+        DEVICE_BOARD_TB324ZC,
+        "/armada/boot/TB324ZC/manifest.bin",
+        "/armada/boot/TB324ZC/manifest.sig",
+        "/armada/boot/TB324ZC/board.dtb",
     },
 };
 
 static const struct kshim_board_paths kshim_board_table_recovery[] = {
     {
-        KSHIM_BOARD_TB322FC,
+        DEVICE_BOARD_TB322FC,
         "/armada/recovery/TB322FC/manifest.bin",
         "/armada/recovery/TB322FC/manifest.sig",
         "/armada/recovery/TB322FC/board.dtb",
     },
     {
-        KSHIM_BOARD_TB323FU,
+        DEVICE_BOARD_TB323FU,
         "/armada/recovery/TB323FU/manifest.bin",
         "/armada/recovery/TB323FU/manifest.sig",
         "/armada/recovery/TB323FU/board.dtb",
     },
     {
-        KSHIM_BOARD_TB710FU,
+        DEVICE_BOARD_TB710FU,
         "/armada/recovery/TB710FU/manifest.bin",
         "/armada/recovery/TB710FU/manifest.sig",
         "/armada/recovery/TB710FU/board.dtb",
+    },
+    {
+        DEVICE_BOARD_TB324ZC,
+        "/armada/recovery/TB324ZC/manifest.bin",
+        "/armada/recovery/TB324ZC/manifest.sig",
+        "/armada/recovery/TB324ZC/board.dtb",
     },
 };
 

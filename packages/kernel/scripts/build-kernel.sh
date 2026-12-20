@@ -19,6 +19,8 @@ KCONFIG_OVERRIDES="${REPO_ROOT}/config/armada-kernel.config.overrides"
 # top of the shared tree. Empty by default: the default build is unchanged.
 KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
 OVERLAY_DIRS=()
+WUJI_MODULE_SOURCE=
+WUJI_MODULE_BUILD=
 for overlay in ${KERNEL_OVERLAYS}; do
     if [ ! -d "${REPO_ROOT}/overlays/${overlay}" ]; then
         echo "ERROR: unknown kernel overlay: ${overlay}" >&2
@@ -26,6 +28,13 @@ for overlay in ${KERNEL_OVERLAYS}; do
     fi
     OVERLAY_DIRS+=("${REPO_ROOT}/overlays/${overlay}")
 done
+
+if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
+   [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
+    : "${WUJI_STOCK_DTB:?Set WUJI_STOCK_DTB to the merged stock DVT2 device tree}"
+    WUJI_STOCK_DTB="$(realpath -e -- "${WUJI_STOCK_DTB}")"
+    WUJI_MODULE_SOURCE="${REPO_ROOT}/overlays/wuji-dvt2/modules"
+fi
 
 # ---------- Host arch / cross-compile setup ----------
 HOST_ARCH=$(uname -m)
@@ -412,6 +421,16 @@ cp -a "${ALS_OOT_SRC}/." "${ALS_OOT_BUILD}/"
 echo "==> Building out-of-tree als-bridge module"
 make "${MAKE_ARGS[@]}" M="${ALS_OOT_BUILD}" modules
 
+if [[ -n "${WUJI_MODULE_SOURCE:-}" ]]; then
+    WUJI_MODULE_BUILD="$(mktemp -d "${WORK_DIR}/wuji-dvt2-modules.XXXXXXXX")"
+    trap 'rm -rf -- "${WUJI_MODULE_BUILD}"' EXIT
+    cp -a "${WUJI_MODULE_SOURCE}/." "${WUJI_MODULE_BUILD}/"
+    python3 -B "${WUJI_MODULE_BUILD}/extract_dvt2.py" "${WUJI_STOCK_DTB}" \
+        "${WUJI_MODULE_BUILD}/wuji-dvt2.h"
+    echo "==> Building Wuji DVT2 panel and touchscreen modules"
+    make "${MAKE_ARGS[@]}" M="${WUJI_MODULE_BUILD}" modules
+fi
+
 command -v ccache >/dev/null 2>&1 && ccache -s || true
 size vmlinux 2>/dev/null || true
 
@@ -447,6 +466,11 @@ if [ -z "${installed_als}" ]; then
 fi
 
 rm -f "${STAGE}/lib/modules/${KVER}/build" "${STAGE}/lib/modules/${KVER}/source"
+
+if [[ -n "${WUJI_MODULE_BUILD:-}" ]]; then
+    make "${MAKE_ARGS[@]}" M="${WUJI_MODULE_BUILD}" \
+        INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_DIR=extra/wuji INSTALL_MOD_STRIP=1 modules_install
+fi
 
 # Regenerate the stage index after the out-of-tree installs. A missing depmod
 # is a hard failure, not a silent skip.

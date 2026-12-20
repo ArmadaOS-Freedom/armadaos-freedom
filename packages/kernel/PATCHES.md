@@ -1377,6 +1377,19 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+- `patches/0259-dt-bindings-arm-qcom-add-lenovo-wuji.patch`
+  source: armada
+  upstream: local
+- `patches/0260-dt-bindings-clock-kaanapali-gcc-cx-domain.patch`
+  source: armada
+  upstream: local
+- `patches/0261-dt-bindings-remoteproc-kaanapali-soccp-pas.patch`
+  source: https://git.kernel.org/torvalds/c/8b54bacadc0c17e735ea8cb45e78ff360803a302
+  upstream: https://lore.kernel.org/r/20260623-knp-soccp-v7-3-1ec7bb5c9fec@oss.qualcomm.com
+  notes: Adapts the pong interrupt and SMP2P properties to the 7.2.6 PAS bindings.
+- `patches/0262-dt-bindings-arm-coresight-primecell-ids.patch`
+  source: armada
+  upstream: local
 - `patches/0263-remoteproc-qcom-manage-sm8750-soccp.patch`
   source: armada
   upstream: https://github.com/armada-os/armada/pull/723

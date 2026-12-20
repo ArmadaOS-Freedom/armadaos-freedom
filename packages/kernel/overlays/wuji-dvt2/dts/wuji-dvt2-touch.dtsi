@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+
+&apps_rsc {
+	regulators-0 {
+		wuji_touch_iovdd: ldo4 {
+			regulator-name = "wuji-touch-iovdd";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&pmh0110_f_e0_gpios {
+	wuji_touch_avdd_on: touch-avdd-on-state {
+		pins = "gpio8";
+		function = "normal";
+		power-source = <1>;
+		bias-disable;
+		input-disable;
+		output-high;
+	};
+
+	wuji_touch_avdd_off: touch-avdd-off-state {
+		pins = "gpio8";
+		function = "normal";
+		power-source = <1>;
+		bias-disable;
+		input-disable;
+		output-disable;
+	};
+};
+
+&spi19 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "lenovo,tb324zc-gt9976n-thp";
+		reg = <0>;
+		spi-max-frequency = <30000000>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <158 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 7 GPIO_ACTIVE_LOW>;
+		iovdd-supply = <&wuji_touch_iovdd>;
+		pinctrl-names = "avdd-on", "avdd-off";
+		pinctrl-0 = <&wuji_touch_avdd_on>;
+		pinctrl-1 = <&wuji_touch_avdd_off>;
+	};
+};

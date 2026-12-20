@@ -604,11 +604,10 @@ class UpdatePackageBuilderTests(unittest.TestCase):
             self.assertEqual(validate_package(desc), desc)
 
     def test_full_configuration_descriptor_declares_install_and_upgrade(self):
-        # The universal package is the single release artifact: every
-        # registered model installs and every registered model upgrades.
+        # The combined package installs all profiles and upgrades dual-slot models.
         models = tuple(json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["profiles"])
         self.assertEqual(set(models), set(AUTHORIZED_MODELS))
-        self.assertEqual(set(models), set(OFFLINE_UPGRADE_MODELS))
+        self.assertEqual(set(models) - set(OFFLINE_UPGRADE_MODELS), {"TB324ZC"})
 
         def offline_capable(bundle, docs, members):
             bundle["offlineUpgrade"] = True
@@ -628,8 +627,11 @@ class UpdatePackageBuilderTests(unittest.TestCase):
             for model in models:
                 require_operation(desc, model, "install",
                                   installer_version="0.10.0")
-            for model in models:
+            for model in OFFLINE_UPGRADE_MODELS:
                 require_operation(desc, model, "offline-upgrade",
+                                  updater_version="0.10.0")
+            with self.assertRaisesRegex(PackageError, "dual-slot support"):
+                require_operation(desc, "TB324ZC", "offline-upgrade",
                                   updater_version="0.10.0")
 
 

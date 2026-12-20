@@ -117,11 +117,10 @@ class BuildEntrypointDescriptorTests(unittest.TestCase):
         )
 
     def test_full_configuration_descriptor_declares_install_and_upgrade(self):
-        # The single universal package covers every registered model, and
-        # every registered model (TB710FU included) has the dual-slot backend.
+        # A combined package advertises offline upgrade for its dual-slot models.
         models = tuple(json.loads(
             fixture.CONFIG_PATH.read_text(encoding="utf-8"))["profiles"])
-        self.assertEqual(set(models), set(fixture.OFFLINE_UPGRADE_MODELS))
+        self.assertEqual(set(models) - set(fixture.OFFLINE_UPGRADE_MODELS), {"TB324ZC"})
         document = self._run_descriptor(models, ("--offline-upgrade",))
         self.assertEqual(document["operations"], ["install", "offline-upgrade"])
         self.assertEqual(document["recoveryManifests"], {})
@@ -141,17 +140,20 @@ class BuildEntrypointDescriptorTests(unittest.TestCase):
         for model in models:
             fixture.require_operation(document, model, "install",
                                       installer_version="0.10.0")
-        for model in models:
-            # The installed unified runtime accepts every model's upgrade.
+        for model in fixture.OFFLINE_UPGRADE_MODELS:
+            # The installed runtime accepts upgrades on the dual-slot models.
             fixture.require_operation(document, model, "offline-upgrade",
                                       updater_version=system_manager.UPDATER_VERSION)
-        for model in models:
+        for model in fixture.OFFLINE_UPGRADE_MODELS:
             # An updater exactly at the shipped floor is accepted.
             fixture.require_operation(
                 document, model, "offline-upgrade",
                 updater_version=DEFAULT_MINIMUM_UPDATER_VERSION,
             )
-        for model in models:
+        with self.assertRaisesRegex(fixture.PackageError, "dual-slot support"):
+            fixture.require_operation(document, "TB324ZC", "offline-upgrade",
+                                      updater_version=system_manager.UPDATER_VERSION)
+        for model in fixture.OFFLINE_UPGRADE_MODELS:
             # The pre-unification 0.8.0 updater is too old for this package.
             with self.assertRaisesRegex(
                     fixture.PackageError, "older than minimumUpdaterVersion"):
