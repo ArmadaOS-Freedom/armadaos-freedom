@@ -13,6 +13,7 @@ Source0:        %{forgeurl}/archive/%{commit}.tar.gz#/%{name}-%{commit}.tar.gz
 Patch1:         0003-sensor-release-the-client-reference-taken-in-open-and-close.patch
 Patch2:         0004-sensor-fail-an-open-that-is-never-confirmed.patch
 Patch3:         0005-sensor-log-a-failed-disable-before-handing-its-error-to-the-task.patch
+Patch4:         0006-cli-advertise-the-gyroscope-option.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson

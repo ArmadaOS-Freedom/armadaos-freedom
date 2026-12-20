@@ -23,6 +23,7 @@ RULE = SYSTEM / 'usr/lib/udev/rules.d/81-armada-tb710fu-sensors.rules'
 DTS_PATCH = REPO / 'packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch'
 
 TB710FU = b'lenovo,tb710fu\0qcom,sm8650\0'
+ELDEN = b'lenovo,elden\0qcom,sm8750\0'
 OTHER = b'lenovo,baldur\0qcom,kaanapali\0'
 ACTIVE = (1 << 50) | (1 << 54) | (3 << 48)
 INACTIVE = (1 << 55)
@@ -75,7 +76,8 @@ FAKE_UDEVADM = textwrap.dedent('''\
     name = [a for a in sys.argv if a.startswith('--name=')][0][7:]
     flags = json.load(open(os.environ['FAKE_FLAGS']))
     print('ID_PART_ENTRY_NAME=' + os.path.basename(name))
-    print('ID_PART_ENTRY_FLAGS=0x%x' % flags[os.path.basename(name)])
+    if flags[os.path.basename(name)]:
+        print('ID_PART_ENTRY_FLAGS=0x%x' % flags[os.path.basename(name)])
 ''')
 
 # Device files hold the path of the fixture tree they stand for.
@@ -106,8 +108,11 @@ FAKE_DEBUGFS = textwrap.dedent('''\
                 print('/4/100644/0/0/%s/%d/' % (name, os.path.getsize(path)))
         sys.exit(0)
     verb, source, dest = words
-    assert verb == 'rdump'
     src = os.path.join(root, source.lstrip('/'))
+    if verb == 'dump':
+        shutil.copyfile(src, dest)
+        sys.exit(0)
+    assert verb == 'rdump'
     if not os.path.isdir(src):
         print(source + ': File not found by ext2_lookup', file=sys.stderr)
         sys.exit(0)
@@ -121,6 +126,19 @@ FAKE_DEBUGFS = textwrap.dedent('''\
               file=sys.stderr)
         sys.exit(0)
     shutil.copytree(src, target)
+''')
+
+FAKE_LOSETUP = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import os, sys
+    with open(os.environ['FAKE_LOG'], 'a') as log:
+        log.write('losetup ' + ' '.join(sys.argv[1:]) + '\\n')
+    if sys.argv[1] == '--detach':
+        assert sys.argv[2] == os.environ['FAKE_LOOP']
+    else:
+        assert sys.argv[1:8] == ['--find', '--show', '--read-only', '--offset',
+                                 os.environ['FAKE_VENDOR_OFFSET'], '--sizelimit', '8192']
+        print(os.environ['FAKE_LOOP'])
 ''')
 
 FAKE_DUMP_EROFS = textwrap.dedent('''\
@@ -160,7 +178,7 @@ class HelperTest(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         for name, body in (('udevadm', FAKE_UDEVADM), ('debugfs', FAKE_DEBUGFS),
-                           ('dump.erofs', FAKE_DUMP_EROFS)):
+                           ('dump.erofs', FAKE_DUMP_EROFS), ('losetup', FAKE_LOSETUP)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
         self.compatible = self.root / 'compatible'
@@ -213,7 +231,7 @@ class HelperTest(unittest.TestCase):
             partitions['vendor_' + slot] = [(len(image) // SECTOR, VENDOR_SECTOR)]
         lp_super(self.super, partitions, image)
 
-    def run_helper(self, compatible=None, **extra):
+    def run_helper(self, compatible=None, args=(), **extra):
         Path(self.root / 'flags.json').write_text(json.dumps(self.flags))
         env = dict(os.environ,
                    TB710FU_DT_COMPATIBLE=str(compatible or self.compatible),
@@ -222,11 +240,12 @@ class HelperTest(unittest.TestCase):
                    TB710FU_UDEVADM=str(self.bin / 'udevadm'),
                    TB710FU_DEBUGFS=str(self.bin / 'debugfs'),
                    TB710FU_DUMP_EROFS=str(self.bin / 'dump.erofs'),
+                   ARMADA_SSC_LOSETUP=str(self.bin / 'losetup'),
                    FAKE_FLAGS=str(self.root / 'flags.json'),
                    FAKE_LOG=str(self.log),
                    FAKE_VENDOR=str(self.vendor),
                    FAKE_VENDOR_OFFSET=str(VENDOR_SECTOR * SECTOR), **extra)
-        return subprocess.run(['python3', '-I', str(HELPER)], env=env,
+        return subprocess.run(['python3', '-I', str(HELPER), *args], env=env,
                               capture_output=True, text=True)
 
     def partition_hashes(self):
@@ -425,6 +444,22 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('not erofs', result.stderr)
 
+    def test_elden_reads_ext4_vendor_without_writing_stock_partitions(self):
+        self.compatible.write_bytes(ELDEN)
+        self.flags['boot_b'] = 0
+        image = bytearray(16 * SECTOR)
+        struct.pack_into('<H', image, 1080, 0xEF53)
+        lp_super(self.super, {'vendor_a': [(16, VENDOR_SECTOR)]}, image)
+        loop = self.root / 'loop'
+        loop.write_text(str(self.vendor))
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--elden'], FAKE_LOOP=str(loop)))
+        self.assertEqual((self.state / 'fw/sensors/sns_reg.conf').read_text(), 'reg config')
+        self.assertTrue((self.state / 'fw/sensors/config/json.lst').is_file())
+        self.assertTrue((self.state / 'registry/sns_reg_version').is_file())
+        self.assertEqual(self.partition_hashes(), before)
+        self.assertIn('losetup --detach ' + str(loop), self.log.read_text())
+
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
         self.write_super(tag=b'build-2')
@@ -511,6 +546,10 @@ class RealToolsTest(HelperTest):
 
     @unittest.skip('needs the fake dump.erofs that fails part-way')
     def test_partial_vendor_read_rejected(self):
+        pass
+
+    @unittest.skip('Elden loop-device contract is exercised with the fake losetup')
+    def test_elden_reads_ext4_vendor_without_writing_stock_partitions(self):
         pass
 
     def test_failed_extraction_keeps_previous_files(self):
@@ -613,6 +652,9 @@ class IntegrationTest(unittest.TestCase):
         for line in ('Restart=always', 'RestartSec=5', 'StartLimitIntervalSec=0',
                      'After=tb710fu-hexagonrpcd.service', 'TimeoutStopSec=3'):
             self.assertIn(line + '\n', dropin)
+        elden = self.run_generator(ELDEN)
+        self.assertEqual(list(elden), ['iio-sensor-proxy.service.d/50-tb322fc-ssc.conf'])
+        self.assertIn('After=tb322fc-hexagonrpcd.service\n', next(iter(elden.values())))
 
     def run_sleep_hook(self, compatible, phases, state, start_ok=True, run_dir=None,
                        queued=False):
@@ -649,6 +691,8 @@ class IntegrationTest(unittest.TestCase):
         start = 'start --no-block iio-sensor-proxy.service'
         self.assertEqual(self.run_sleep_hook(OTHER, ['pre', 'post'], 'active'), ([], False))
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'active'),
+                         ([show, stop, start], False))
+        self.assertEqual(self.run_sleep_hook(ELDEN, ['pre', 'post'], 'active'),
                          ([show, stop, start], False))
         # A pending Restart= shows as activating: stop it and resume it.
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'activating'),

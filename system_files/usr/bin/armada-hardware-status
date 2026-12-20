@@ -1,0 +1,258 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Armada Hardware Status
+
+import argparse
+from datetime import datetime
+from pathlib import Path
+import shutil
+import subprocess
+
+
+SYS = Path('/sys')
+DEV = Path('/dev')
+ELDEN_THERMALS = (
+    ('面板', 'panel-thermal'),
+    ('主板 AP', 'ap-thermal'),
+    ('闪光灯', 'flash-led-thermal'),
+    ('USB-C 1', 'usb1-conn-thermal'),
+    ('USB-C 2', 'usb2-conn-thermal'),
+    ('主板静区', 'quiet-thermal'),
+    ('电池组 1', 'batt-pack-thermal'),
+    ('电池组 2', 'batt2-pack-thermal'),
+    ('前置相机', 'fcam-thermal'),
+    ('后置相机', 'rear-cam-thermal'),
+    ('Wi-Fi', 'wlan-thermal'),
+    ('晶振 XO', 'xo-thermal'),
+    ('UFS', 'ufs-thermal'),
+    ('快充', 'fast-chg-thermal'),
+    ('顶部充电', 'top-chg-thermal'),
+)
+ELDEN_MODEL_INPUTS = (
+    'fcam-thermal', 'quiet-thermal', 'usb2-conn-thermal', 'flash-led-thermal',
+    'batt-pack-thermal', 'batt2-pack-thermal', 'ap-thermal',
+)
+SSC_SENSORS = (
+    ('加速度计', 'accelerometer', 'Accelerometer sensor measurement: '),
+    ('陀螺仪', 'gyroscope', 'Gyroscope sensor measurement: '),
+    ('磁力计', 'magnetometer', 'Magnetometer sensor measurement: '),
+    ('环境光', 'light', 'Light sensor measurement: '),
+    ('距离传感器', 'proximity', 'Proximity sensor measurement: '),
+)
+REMOTE_PROCESSORS = (
+    ('ADSP', 'adsp'),
+    ('CDSP', 'cdsp'),
+    ('SoCCP', 'soccp'),
+    ('SPSS', 'spss'),
+)
+ELDEN_TNOC = (
+    ('汇聚', '109ab000'),
+    ('DDR', '10d00000'),
+    ('LPASS', '10b80000'),
+    ('SoCCP', '10ba0000'),
+)
+
+
+def read(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        return None
+
+
+def command(args, timeout=4):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, errors='replace',
+                              timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def show(rows):
+    for name, value in rows:
+        print(f'  {name}  {value}')
+
+
+def lid_state():
+    for switches in (SYS / 'class/input').glob('input*/capabilities/sw'):
+        flags = (read(switches) or '0').split()
+        try:
+            if not int(flags[-1], 16) & 1:  # SW_LID is bit zero.
+                continue
+        except ValueError:
+            continue
+        result = command(['busctl', '--system', 'get-property',
+                          'org.freedesktop.login1', '/org/freedesktop/login1',
+                          'org.freedesktop.login1.Manager', 'LidClosed'])
+        if result is not None and result.returncode == 0:
+            return {'b true': '闭合', 'b false': '打开'}.get(
+                result.stdout.strip(), '已枚举，状态不可读')
+        return '已枚举，状态不可读'
+    return '未注册盖合输入设备'
+
+
+def service_state(unit):
+    states = {'active': '运行中', 'inactive': '未运行', 'failed': '启动失败',
+              'activating': '启动中', 'deactivating': '停止中'}
+    result = command(['systemctl', 'show', '--property=ActiveState', '--value', unit])
+    if result is None or result.returncode:
+        return '状态不可读'
+    return states.get(result.stdout.strip(), '状态不可读')
+
+
+def ssc_readings(include_samples):
+    print('\n板载传感器')
+    show([('霍尔盖合', lid_state())])
+    show([('SensorProxy', service_state('iio-sensor-proxy.service')),
+          ('SSC FastRPC', service_state('tb322fc-hexagonrpcd.service'))])
+    if not include_samples:
+        return
+    tool = shutil.which('ssccli')
+    if tool is None:
+        show([('SSC', '当前系统没有 ssccli')])
+        return
+    daemon = command(['pgrep', '-x', 'hexagonrpcd'])
+    if daemon is not None and daemon.returncode == 1:
+        show([(name, 'SSC FastRPC 未运行') for name, _, _ in SSC_SENSORS])
+        return
+    for name, sensor, prefix in SSC_SENSORS:
+        result = command([tool, '--sensor', sensor, '--timeout', '1'])
+        data = (result.stdout if result is not None else '').splitlines()
+        samples = [line.removeprefix(prefix).strip() for line in data if line.startswith(prefix)]
+        value = samples[-1] if samples else '当前没有读数'
+        if samples and sensor == 'gyroscope':
+            # Older libssc prints a linear-velocity suffix for the angular data.
+            value = value.removesuffix(' m/s')
+        show([(name, value)])
+
+
+def thermal_value(raw):
+    try:
+        return f'{int(raw) / 1000:.1f} °C'
+    except (TypeError, ValueError):
+        return '已枚举，温度不可读'
+
+
+def surface_estimates(zones):
+    # Model V=3, prod=1 from stock ZUXOS 1.5.10.259, lenovo_sys_temp.ko.
+    # The listener also samples the panel NTC, which has zero weight here.
+    try:
+        inputs = [int(zones[name]) for name in ELDEN_MODEL_INPUTS]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    def estimate(weights, intercept, offset):
+        total = intercept + sum(value * weight for value, weight in zip(inputs, weights))
+        # The stock integer division truncates toward zero.
+        return offset + (total // 1000 if total >= 0 else -(-total // 1000))
+
+    front = estimate((228, 543, 15, 183, -38, 68, -136), 0x512ce6, 1700)
+    back = estimate((-119, 1083, 16, -152, 26, 0, 0), 0x47ab8e, 1500)
+    user_front = estimate((-117, 352, 1191, -354, -18, 0, 0), 0xb31e9, 180)
+    user_back_left = estimate((167, -51, 265, 304, 180, 0, 0), 0x30539e, 0)
+    user_back_right = estimate((81, 299, -105, 367, 215, 0, 0), 0x32fc0e, 215)
+    user_back = max(user_back_left, user_back_right)
+    return front, max(front, back), max(user_front, user_back), user_front, user_back
+
+
+def temperatures(is_elden):
+    print('\n温度')
+    zones = {}
+    for zone in sorted((SYS / 'class/thermal').glob('thermal_zone*')):
+        name = read(zone / 'type')
+        if name:
+            zones[name] = zone / 'temp'
+    board_zones = (('电池', 'battery'),) + (ELDEN_THERMALS if is_elden else ())
+    board_values = {name: read(zones[name]) for _, name in board_zones if name in zones}
+    show([(label, thermal_value(board_values[name]) if name in board_values else '未枚举')
+          for label, name in board_zones])
+    for label, prefix in (('CPU 最高', 'cpu'), ('GPU 最高', 'gpu')):
+        samples = []
+        for name, path in zones.items():
+            if name.lower().startswith(prefix):
+                try:
+                    samples.append(int(read(path)))
+                except (TypeError, ValueError):
+                    pass
+        if samples:
+            show([(label, thermal_value(max(samples)))])
+    if is_elden:
+        print('\nLenovo 外壳温度估算')
+        estimates = surface_estimates(board_values)
+        names = ('front_temp', 'back_temp', 'user_temp', 'user_front_temp', 'user_back_temp')
+        if estimates is None:
+            show([(name, '缺少热敏电阻读数') for name in names])
+        else:
+            show([(name, thermal_value(value)) for name, value in zip(names, estimates)])
+
+
+def remoteproc(is_elden):
+    print('\n协处理器')
+    devices = []
+    for device in sorted((SYS / 'class/remoteproc').glob('remoteproc*')):
+        name = read(device / 'name') or ''
+        firmware = read(device / 'firmware') or ''
+        state = read(device / 'state') or '状态不可读'
+        devices.append((f'{name} {firmware} {device.resolve()}'.lower(), state))
+    for label, token in REMOTE_PROCESSORS:
+        state = next((status for identity, status in devices if token in identity), '未枚举')
+        show([(label, state)])
+    if is_elden:
+        reservations = SYS / 'firmware/devicetree/base/reserved-memory'
+        show([('SPSS 固件内存', '已保留' if any(reservations.glob('spss@*')) else '未枚举'),
+              ('SPCom', '已注册' if (DEV / 'spcom').exists() else '未注册'),
+              ('SPSS Utils', '已注册' if (DEV / 'spss_utils').exists() else '未注册')])
+
+
+def coresight(is_elden):
+    print('\nCoreSight')
+    amba = SYS / 'bus/amba/devices'
+    if is_elden:
+        for label, address in ELDEN_TNOC:
+            device = next(amba.glob(address + '.*'), None)
+            state = '未枚举'
+            if device is not None:
+                driver = device / 'driver'
+                state = driver.resolve().name if driver.is_symlink() else '已枚举，未绑定驱动'
+            show([(f'{label} TNOC', state)])
+    entries = list((SYS / 'bus/coresight/devices').glob('*'))
+    show([('CoreSight 设备', len(entries)),
+          ('TPDA 已注册', sum('tpda' in device.name.lower() for device in entries)),
+          ('TPDM 已注册', sum('tpdm' in device.name.lower() for device in entries))])
+
+
+def snapshot(include_samples):
+    dt = SYS / 'firmware/devicetree/base'
+    model = (read(dt / 'model') or 'ArmadaOS').rstrip('\0')
+    compatible = (read(dt / 'compatible') or '').split('\0')
+    is_elden = 'lenovo,elden' in compatible
+    print(model)
+    show([('采样时间', datetime.now().astimezone().isoformat(sep=' ', timespec='seconds'))])
+    kernel = read(Path('/proc/sys/kernel/osrelease'))
+    if kernel:
+        show([('内核', kernel)])
+    if is_elden:
+        ssc_readings(include_samples)
+    temperatures(is_elden)
+    remoteproc(is_elden)
+    coresight(is_elden)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='查看 ArmadaOS 的板载传感器和驱动状态')
+    parser.add_argument('--interactive', action='store_true', help='按回车刷新快照')
+    parser.add_argument('--no-ssc', action='store_true', help='跳过 Qualcomm SSC 即时采样')
+    args = parser.parse_args()
+    try:
+        while True:
+            snapshot(not args.no_ssc)
+            if not args.interactive or input('\n按回车刷新，输入 q 退出。 ').strip().lower() == 'q':
+                return 0
+            print()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

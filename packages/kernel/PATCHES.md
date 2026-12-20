@@ -900,6 +900,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Adds the AW86927 fallback compatible to both AW86937 haptic controllers on Elden so the driver can probe them.
+- `dts/sm8750-lenovo-elden.cdsp.patch`
+  source: armada
+  upstream: local
+  notes: Enable the Elden cDSP with split Lenovo firmware staged by tb322fc-cdsp-prepare. Expand the SM8750 FastRPC masks into 53 unique stream IDs across 11 banks for the preserved SMMU mappings in 0146. Bank 14 owns the shared 0x0c2e entry.
 - `patches/0147-power-sequencing-qcom-wcn-add-wcn7861-pmu.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323e99a4623dae73d/drivers/power/sequencing/pwrseq-qcom-wcn.c
   upstream: unknown
@@ -1373,6 +1377,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+- `patches/0263-remoteproc-qcom-manage-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Register SM8750 SoCCP through PAS ID 51 and retain its boot interconnect vote until the hardware reports D3 during suspend preparation.
+- `patches/0264-arm64-dts-qcom-describe-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Describe the SoCCP, its SMP2P edge and D-state register. The board DTS enables the nodes for Elden and the staging service supplies the firmware from the tablet's stock modem partition.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local

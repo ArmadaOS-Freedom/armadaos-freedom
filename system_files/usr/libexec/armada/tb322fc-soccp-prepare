@@ -1,0 +1,88 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+
+firmware=qcom/sm8750/lenovo/elden/soccp.mbn
+param=/sys/module/firmware_class/parameters/path
+requested=/sys/firmware/devicetree/base/remoteproc-soccp/firmware-name
+
+fail() {
+    echo "tb322fc-soccp-prepare: $*" >&2
+    exit 1
+}
+
+grep -Fzxq "$firmware" "$requested" || fail "unexpected SoCCP firmware name"
+
+root=$(<"$param")
+root=${root:-/run/armada-firmware}
+dest=$root/$firmware
+temp=
+mountpoint=
+mounted=false
+cleanup() {
+    if "$mounted"; then
+        umount "$mountpoint"
+    fi
+    if [[ -n $mountpoint ]]; then
+        rmdir "$mountpoint"
+    fi
+    if [[ -n $temp ]]; then
+        rm -f -- "$temp"
+    fi
+}
+trap cleanup EXIT
+
+# Use the installed firmware if present. Otherwise use the active Android
+# slot first and try the other stock modem partition if the image is absent.
+if [[ ! -s $dest && ! -s /usr/lib/firmware/$firmware &&
+      ! -s /usr/lib/firmware/$firmware.zst && ! -s /usr/lib/firmware/$firmware.xz ]]; then
+    slots=(a b)
+    flags=$(udevadm info --query=property --name=/dev/disk/by-partlabel/boot_b \
+        --property=ID_PART_ENTRY_FLAGS --value 2>/dev/null || true)
+    if [[ $flags =~ ^0x[0-9a-fA-F]+$ ]] && (( (flags & (1 << 50)) && !(flags & (1 << 55)) )); then
+        slots=(b a)
+    fi
+    mountpoint=$(mktemp -d /run/tb322fc-soccp.XXXXXX)
+    for slot in "${slots[@]}"; do
+        partition=/dev/disk/by-partlabel/modem_$slot
+        [[ -b $partition ]] || continue
+        mount -t vfat -o ro,nosuid,nodev,noexec "$partition" "$mountpoint" || continue
+        mounted=true
+        if [[ -s $mountpoint/image/soccp.mbn ]]; then
+            install -d -m 0755 "${dest%/*}"
+            temp=$(mktemp "${dest%/*}/.soccp.mbn.XXXXXX")
+            install -m 0644 "$mountpoint/image/soccp.mbn" "$temp"
+            mv -fT -- "$temp" "$dest"
+            temp=
+        fi
+        umount "$mountpoint"
+        mounted=false
+        [[ ! -s $dest ]] || break
+    done
+    [[ -s $dest ]] || fail "SoCCP firmware missing from modem_a and modem_b"
+fi
+
+if [[ -s $dest && -z $(<"$param") ]]; then
+    printf '%s' "$root" > "$param"
+fi
+
+# The remoteproc module may already have tried to load before /run was ready.
+shopt -s nullglob
+deadline=$((SECONDS + 20))
+while (( SECONDS < deadline )); do
+    for rp in /sys/class/remoteproc/remoteproc*; do
+        [[ -r $rp/firmware && $(<"$rp/firmware") == "$firmware" ]] || continue
+        case $(<"$rp/state") in
+            running) exit 0 ;;
+            offline)
+                if echo start > "$rp/state" || [[ $(<"$rp/state") == running ]]; then
+                    exit 0
+                fi
+                fail "could not start the SoCCP"
+                ;;
+            *) fail "unexpected SoCCP remoteproc state" ;;
+        esac
+    done
+    sleep 0.2
+done
+fail "timed out waiting for SoCCP registration"
