@@ -443,6 +443,18 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch`
   source: https://github.com/armada-os/armada/blob/b35cabd277ff98c40a1ac4057c55384722de7600/packages/kernel/patches/1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch
   upstream: local
+- `patches/1038-media-iris-avoid-waiting-for-irq-under-core-lock.patch`
+  source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/329
+  upstream: unknown
+  notes: Shared Iris fix for the IRQ thread and core lock deadlock on power-off, including the SM8750 VPU 3.5 used by TB322FC.
+- `patches/1040-media-iris-ignore-picture-flags-on-decoder-input.patch`
+  source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/329
+  upstream: unknown
+  notes: Clear stale HFI Gen2 picture flags on consumed decoder input buffers. Keep reporting firmware picture flags for decoded frames.
+- `patches/1041-media-iris-serialize-core-initialization-and-recovery.patch`
+  source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/329
+  upstream: unknown
+  notes: Serialize Iris initialization, timeout cleanup, fatal-error recovery and removal. Requires 1038 for draining the IRQ thread.
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0500-ROCKNIX-set-boot-fanspeed.patch
   upstream: unknown

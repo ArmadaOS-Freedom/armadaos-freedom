@@ -159,6 +159,9 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 # ============== Video decode ==============
 1030-media-iris-send-the-stream-POC-type.patch
 1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch
+1038-media-iris-avoid-waiting-for-irq-under-core-lock.patch
+1040-media-iris-ignore-picture-flags-on-decoder-input.patch
+1041-media-iris-serialize-core-initialization-and-recovery.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
