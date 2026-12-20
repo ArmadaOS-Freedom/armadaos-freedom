@@ -406,3 +406,5 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
 0263-remoteproc-qcom-manage-sm8750-soccp.patch
 0264-arm64-dts-qcom-describe-sm8750-soccp.patch
+0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch
+0266-clk-qcom-elden-power-off-pcie-gdscs.patch

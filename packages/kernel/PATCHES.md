@@ -1385,6 +1385,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: https://github.com/armada-os/armada/pull/723
   notes: Describe the SoCCP, its SMP2P edge and D-state register. The board DTS enables the nodes for Elden and the staging service supplies the firmware from the tablet's stock modem partition.
+- `patches/0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch`
+  source: https://github.com/armada-os/armada/pull/723
+  upstream: local
+  notes: Drops Elden's PCIe DDR/LLCC suspend vote after link teardown and confirmed SoCCP D3. Retains the suspend operating point when either condition is unavailable.
+- `patches/0266-clk-qcom-elden-power-off-pcie-gdscs.patch`
+  source: https://github.com/armada-os/armada/pull/723
+  upstream: local
+  notes: Allows the Elden PCIe controller and PHY domains to power off during suspend so they do not require the suspend vote to exit retention. Other SM8750 boards retain their current domain states.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local

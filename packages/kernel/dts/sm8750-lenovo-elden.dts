@@ -1814,6 +1814,8 @@
 };
 
 &pcie0 {
+	qcom,soccp = <&remoteproc_soccp>;
+
 	vdda-supply = <&vreg_l1f_0p88>;
 	vddpe-3v3-supply = <&vreg_l3g_1p2>;
 
