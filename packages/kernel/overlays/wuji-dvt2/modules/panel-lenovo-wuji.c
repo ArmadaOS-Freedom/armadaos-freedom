@@ -10,6 +10,7 @@
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/drm_bridge.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
@@ -25,7 +26,15 @@ struct wuji_packet {
 
 #include "wuji-dvt2.h"
 
+struct wuji_mode {
+	struct drm_display_mode mode;
+	const struct wuji_packet *on;
+	size_t on_count;
+};
+
 struct wuji {
+	struct drm_bridge *panel_bridge;
+	const struct wuji_mode *mode;
 	struct drm_panel panel;
 	struct backlight_device *backlight;
 	struct mipi_dsi_device *dsi;
@@ -38,17 +47,84 @@ struct wuji {
 	bool ready;
 };
 
-static const struct drm_display_mode wuji_60hz = {
-	.clock = 524160,
-	.hdisplay = 1600,
-	.hsync_start = 1600 + 32,
-	.hsync_end = 1600 + 32 + 16,
-	.htotal = 1600 + 32 + 16 + 16,
-	.vdisplay = 2560,
-	.vsync_start = 2560 + 2664,
-	.vsync_end = 2560 + 2664 + 2,
-	.vtotal = 2560 + 2664 + 2 + 24,
-	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+struct wuji_mode_bridge {
+	struct drm_bridge bridge;
+	struct wuji *panel;
+};
+
+#define WUJI_MODE(hz, hfp, hs, hbp, vfp, preferred) {			\
+	.mode = {							\
+		.clock = (((1600 + (hfp) + (hs) + (hbp)) *	\
+					   (2560 + (vfp) + 2 + 24) * (hz) + 500) / 1000), \
+		.hdisplay = 1600,					\
+		.hsync_start = 1600 + (hfp),				\
+		.hsync_end = 1600 + (hfp) + (hs),				\
+		.htotal = 1600 + (hfp) + (hs) + (hbp),			\
+		.vdisplay = 2560,					\
+		.vsync_start = 2560 + (vfp),				\
+		.vsync_end = 2560 + (vfp) + 2,				\
+		.vtotal = 2560 + (vfp) + 2 + 24,				\
+		.type = DRM_MODE_TYPE_DRIVER | (preferred),		\
+	},								\
+	.on = wuji_on_##hz,						\
+	.on_count = ARRAY_SIZE(wuji_on_##hz),				\
+}
+
+/*
+ * The command-mode MSM host treats horizontal blanking as DSC transfer
+ * overhead. Keep the vendor's vertical timing, and limit the 165 Hz link
+ * to 1.475 Gbps per lane with 24 pixels of horizontal overhead. Using the
+ * vendor's video-style porches would request 1.605 Gbps on this host,
+ * above the stock 1.489 Gbps link clock.
+ */
+static const struct wuji_mode wuji_modes[] = {
+	WUJI_MODE(120, 32, 16, 16,   40, DRM_MODE_TYPE_PREFERRED),
+	WUJI_MODE(60,  32, 16, 16, 2664, 0),
+	WUJI_MODE(144, 32, 16, 16,   56, 0),
+	WUJI_MODE(165,  8,  8,  8,   56, 0),
+};
+
+static const struct wuji_mode *wuji_find_mode(const struct drm_display_mode *mode)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(wuji_modes); i++)
+		if (drm_mode_match(mode, &wuji_modes[i].mode,
+				   DRM_MODE_MATCH_TIMINGS | DRM_MODE_MATCH_CLOCK |
+				   DRM_MODE_MATCH_FLAGS))
+			return &wuji_modes[i];
+	return NULL;
+}
+
+static int wuji_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
+			      enum drm_bridge_attach_flags flags)
+{
+	struct wuji_mode_bridge *route = container_of(bridge, struct wuji_mode_bridge, bridge);
+
+	return drm_bridge_attach(encoder, route->panel->panel_bridge, bridge, flags);
+}
+
+static enum drm_mode_status wuji_bridge_mode_valid(struct drm_bridge *bridge,
+						   const struct drm_display_info *info,
+						   const struct drm_display_mode *mode)
+{
+	return wuji_find_mode(mode) ? MODE_OK : MODE_BAD;
+}
+
+static void wuji_bridge_mode_set(struct drm_bridge *bridge,
+				 const struct drm_display_mode *mode,
+				 const struct drm_display_mode *adjusted_mode)
+{
+	struct wuji_mode_bridge *route = container_of(bridge, struct wuji_mode_bridge, bridge);
+
+	/* The terminal panel bridge performs the full disable and prepare. */
+	WRITE_ONCE(route->panel->mode, wuji_find_mode(mode));
+}
+
+static const struct drm_bridge_funcs wuji_mode_bridge_funcs = {
+	.attach = wuji_bridge_attach,
+	.mode_valid = wuji_bridge_mode_valid,
+	.mode_set = wuji_bridge_mode_set,
 };
 
 static int wuji_send(struct mipi_dsi_device *dsi, const struct wuji_packet *seq,
@@ -126,10 +202,13 @@ static int wuji_disable(struct drm_panel *panel)
 static int wuji_prepare(struct drm_panel *panel)
 {
 	struct wuji *ctx = container_of(panel, struct wuji, panel);
+	const struct wuji_mode *mode = READ_ONCE(ctx->mode);
 	struct drm_dsc_picture_parameter_set pps;
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	int ret;
 
+	if (!mode)
+		return -EINVAL;
 	if (ctx->dsc.pic_width != 1600 || ctx->dsc.pic_height != 2560 ||
 	    !ctx->dsc.slice_chunk_size)
 		return -EINVAL;
@@ -152,7 +231,7 @@ static int wuji_prepare(struct drm_panel *panel)
 	gpiod_set_value_cansleep(ctx->reset, 0);
 	msleep(100);
 
-	ret = wuji_send(dsi, wuji_on, ARRAY_SIZE(wuji_on), true);
+	ret = wuji_send(dsi, mode->on, mode->on_count, true);
 	if (ret)
 		goto reset;
 	drm_dsc_pps_payload_pack(&pps, &ctx->dsc);
@@ -195,17 +274,21 @@ static int wuji_unprepare(struct drm_panel *panel)
 
 static int wuji_get_modes(struct drm_panel *panel, struct drm_connector *connector)
 {
-	struct drm_display_mode *mode;
+	unsigned int i;
 
-	mode = drm_mode_duplicate(connector->dev, &wuji_60hz);
-	if (!mode)
-		return -ENOMEM;
-	drm_mode_set_name(mode);
-	drm_mode_probed_add(connector, mode);
 	connector->display_info.width_mm = 113;
 	connector->display_info.height_mm = 181;
 	connector->display_info.bpc = 10;
-	return 1;
+	for (i = 0; i < ARRAY_SIZE(wuji_modes); i++) {
+		struct drm_display_mode *mode;
+
+		mode = drm_mode_duplicate(connector->dev, &wuji_modes[i].mode);
+		if (!mode)
+			return i ? i : -ENOMEM;
+		drm_mode_set_name(mode);
+		drm_mode_probed_add(connector, mode);
+	}
+	return i;
 }
 
 static enum drm_panel_orientation wuji_orientation(struct drm_panel *panel)
@@ -231,6 +314,7 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 		.brightness = 915,
 		.power = BACKLIGHT_POWER_OFF,
 	};
+	struct wuji_mode_bridge *route;
 	struct wuji *ctx;
 	int ret;
 
@@ -239,6 +323,7 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 	ctx->dsi = dsi;
+	ctx->mode = &wuji_modes[0];
 	mutex_init(&ctx->lock);
 	ctx->vddio = devm_regulator_get(dev, "vddio");
 	if (IS_ERR(ctx->vddio))
@@ -274,7 +359,24 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 	dsi->format = MIPI_DSI_FMT_RGB101010;
 	dsi->mode_flags = MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT;
 	dsi->dsc = &ctx->dsc;
-	ret = devm_drm_panel_add(dev, &ctx->panel);
+	route = devm_drm_bridge_alloc(dev, struct wuji_mode_bridge, bridge,
+				      &wuji_mode_bridge_funcs);
+	if (IS_ERR(route))
+		return PTR_ERR(route);
+	route->panel = ctx;
+
+	/*
+	 * Keep the standard terminal panel bridge so the connector retains
+	 * its panel orientation and the normal backlight/power sequencing.
+	 */
+	ctx->panel_bridge = devm_drm_panel_bridge_add(dev, &ctx->panel);
+	if (IS_ERR(ctx->panel_bridge))
+		return PTR_ERR(ctx->panel_bridge);
+	ctx->panel_bridge->of_node = NULL;
+	route->bridge.of_node = dev->of_node;
+	route->bridge.type = DRM_MODE_CONNECTOR_DSI;
+	route->bridge.pre_enable_prev_first = true;
+	ret = devm_drm_bridge_add(dev, &route->bridge);
 	if (ret)
 		return ret;
 	return devm_mipi_dsi_attach(dev, dsi);

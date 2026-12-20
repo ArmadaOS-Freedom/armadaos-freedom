@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Extract the validated 60 Hz RM693A0 DVT2 sequence from a local Wuji DTB."""
+"""Extract verified RM693A0 DVT2 initialization sequences from a local Wuji DTB."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,14 +8,19 @@ import subprocess
 
 
 PANEL = "/soc/qcom,mdss_mdp@9800000/qcom,mdss_dsi_wuji_rm693a0_tianma_dvt2_cmd"
-TIMING = PANEL + "/qcom,mdss-dsi-display-timings/timing@3"
+TIMINGS = PANEL + "/qcom,mdss-dsi-display-timings"
 PREFIX = "qcom,mdss-dsi-"
 PRIMARY = "/soc/qcom,dsi-display-primary"
 SUPPLIES = "/soc/dsi_panel_pwr_supply_wuji"
-DIGESTS = {
-    "on": "fa796b74dd4627a35da8bc9a5072a79b6e085931a9bd5de97d459a4b92eeadfe",
-    "off": "0b64909ce5c15069788374a168c8eb535da1b0ae712a0a2d96a92f5d06b54082",
+
+# Index, vertical front porch, packet count, and on-sequence digest.
+PROFILES = {
+    60: (3, 2664, 142, "fa796b74dd4627a35da8bc9a5072a79b6e085931a9bd5de97d459a4b92eeadfe"),
+    120: (0, 40, 142, "b3e1e39c8fa524314a3b34cef22e8b7d3a0db867e6798afcc1fea09d712064b4"),
+    144: (2, 56, 142, "3a10a2cf6292119b864a40f0cee76880f2b8e49c9d756e162a50e7bbbf5f974b"),
+    165: (1, 56, 148, "3347cbb9fa8b853e33978ad62a5a39b1a88f80ec491d7a947d85cda7f050f172"),
 }
+OFF_DIGEST = "0b64909ce5c15069788374a168c8eb535da1b0ae712a0a2d96a92f5d06b54082"
 
 
 def check(ok, message):
@@ -57,20 +62,43 @@ def decode(stream):
     return commands
 
 
-def extract(dtb):
+def read_sequence(dtb, timing, kind, link, count, digest):
+    prop = PREFIX + kind + "-command"
+    check(field(dtb, timing, prop + "-state", "s") == f"dsi_{link}_mode",
+          f"{timing}: unexpected {kind} link state")
+    data = field(dtb, timing, prop, "bx")
+    check(hashlib.sha256(data).hexdigest() == digest, f"{timing}: unverified {kind} sequence")
+    commands = decode(data)
+    check(len(commands) == count, f"{timing}: wrong {kind} command count")
+    return commands
+
+
+def read_mode(dtb, refresh, profile):
+    index, vfp, count, digest = profile
+    timing = f"{TIMINGS}/timing@{index}"
     for key, expected in {
-        "panel-framerate": 60, "panel-width": 1600, "panel-height": 2560,
+        "panel-framerate": refresh, "panel-width": 1600, "panel-height": 2560,
         "h-front-porch": 32, "h-pulse-width": 16, "h-back-porch": 16,
-        "v-front-porch": 2664, "v-pulse-width": 2, "v-back-porch": 24,
+        "v-front-porch": vfp, "v-pulse-width": 2, "v-back-porch": 24,
         "panel-clockrate": 1488848000,
     }.items():
-        check(field(dtb, TIMING, PREFIX + key) == (expected,), f"unexpected {key}")
+        check(field(dtb, timing, PREFIX + key) == (expected,), f"{timing}: unexpected {key}")
     for key, expected in {
         "version": 0x11, "slice-width": 800, "slice-height": 256, "slice-per-pkt": 2,
         "bit-per-component": 10, "bit-per-pixel": 8,
     }.items():
-        check(field(dtb, TIMING, "qcom,mdss-dsc-" + key) == (expected,), f"unexpected DSC {key}")
-    check(field(dtb, TIMING, "qcom,display-topology") == (2, 2, 1), "wrong topology")
+        check(field(dtb, timing, "qcom,mdss-dsc-" + key) == (expected,),
+              f"{timing}: unexpected DSC {key}")
+    check(field(dtb, timing, "qcom,display-topology") == (2, 2, 1), "wrong topology")
+    check(field(dtb, timing, "qcom,mdss-dsc-block-prediction-enable") == (),
+          "missing DSC block prediction")
+    power_on = read_sequence(dtb, timing, "on", "lp", count, digest)
+    power_off = read_sequence(dtb, timing, "off", "hs", 3, OFF_DIGEST)
+    check(power_on[-3][2] == bytes.fromhex("510e65"), "unexpected initial brightness")
+    return power_on, power_off
+
+
+def extract(dtb):
     check(field(dtb, PANEL, PREFIX + "panel-type", "s") == "dsi_cmd_mode", "wrong DSI mode")
     check(field(dtb, PANEL, PREFIX + "reset-sequence") == (1, 10, 0, 10, 1, 100),
           "wrong reset sequence")
@@ -101,19 +129,11 @@ def extract(dtb):
                   "wrong voltage for " + name)
     for prop in ("bl-inverted-dbv", "lane-0-state", "lane-1-state", "lane-2-state", "lane-3-state"):
         check(field(dtb, PANEL, PREFIX + prop) == (), "missing " + prop)
-    check(field(dtb, TIMING, "qcom,mdss-dsc-block-prediction-enable") == (),
-          "missing DSC block prediction")
     sequences = {}
-    for kind, link, expected in (("on", "lp", 142), ("off", "hs", 3)):
-        prop = PREFIX + kind + "-command"
-        check(field(dtb, TIMING, prop + "-state", "s") == f"dsi_{link}_mode",
-              "unexpected DSI link state")
-        data = field(dtb, TIMING, prop, "bx")
-        commands = decode(data)
-        check(len(commands) == expected, f"wrong {kind} command count")
-        check(hashlib.sha256(data).hexdigest() == DIGESTS[kind], "unverified " + kind + " table")
-        sequences[kind] = commands
-    check(sequences["on"][-3][2] == bytes.fromhex("510e65"), "unexpected initial brightness")
+    for refresh, profile in PROFILES.items():
+        on, off = read_mode(dtb, refresh, profile)
+        sequences[f"on_{refresh}"] = on
+        sequences["off"] = off
     return sequences
 
 
