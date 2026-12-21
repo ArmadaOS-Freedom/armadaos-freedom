@@ -1568,5 +1568,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Adapted for the Freedom kernel and TB323FU integration.
 - `patches/1042-media-iris-baldur-av1-clock-allowance.patch`
   source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y31/patches/1072-media-iris-y700-decoder-clock-policy.patch
+- `patches/0259-drm-msm-baldur-opt-in-a840-clx.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches
   upstream: unknown
   notes: Adapted for the Freedom kernel and TB323FU integration.
