@@ -1522,3 +1522,27 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1041-ath12k-sta-ps-vif-cfg.patch
   upstream: unknown
   notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1032-dt-bindings-media-qcom-kaanapali-iris.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0084-media-dt-bindings-qcom-kaanapali-iris-Add-kaanapali-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1033-media-iris-size-vpu4x-av1-persistent-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0085-media-iris-add-AV1-decode-buffer-size-support-for-vp.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1034-media-iris-add-kaanapali-platform-data.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0086-media-iris-Add-platform-data-for-kaanapali.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1035-media-iris-size-vpu4x-hevc-line-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0087-media-iris-add-iris4-specific-H265-line-buffer-calcu.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0088-media-iris-Release-the-MVP-NoC-low-power-request-on-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1037-arm64-dts-qcom-add-kaanapali-iris-node.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0089-arm64-dts-qcom-kaanapali-Add-iris-video-node.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
