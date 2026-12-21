@@ -5,4 +5,5 @@ variant       = "TB322FC"
 friendly_name = "Lenovo Legion Y700 Gen4"
 
 [battery_charge_limit]
-method = "power_supply_switch"
+method = "power_supply_switch_with_thresholds"
+suggested_minimum_limit = 55
