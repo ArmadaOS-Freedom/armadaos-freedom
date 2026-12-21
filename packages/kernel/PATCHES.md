@@ -1013,6 +1013,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Baldur CPU idle and topology rebase of the pinned tree's legacy 0031, 0106, 0117 and 0118 onto the 7.2.6 preimages; every other machine is unchanged.
+- `patches/0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
+  upstream: unknown
+  notes: Boot-only alternative to 1043 for isolated TB323FU trials. Preserve the existing runtime guard by default and require the cluster gate to be closed at probe before allowing system-domain runtime idle.
 - `patches/0177-power-supply-battmgr-baldur-usb-current.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/8bf7d9240bb97353f4c6dca53e4a65c18ade7bcf
   upstream: unknown
