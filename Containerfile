@@ -188,11 +188,6 @@ COPY build_files /build_files/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
-RUN --mount=type=secret,id=wuji_touch_decoder \
-    if [ -f /run/secrets/wuji_touch_decoder ]; then \
-        printf '%s  %s\n' 42327d09cc8d65c019abddce1fa348a21b6fcfde415cba1dac5df6fc19169fcc /run/secrets/wuji_touch_decoder | sha256sum -c - && \
-        install -m 0555 /run/secrets/wuji_touch_decoder /system_files/usr/libexec/armada/wuji-touch/decoder-stream; \
-    fi
 COPY --from=update-boot-tool / /system_files/
 COPY --from=update-runtime /runtime-build/libarmada-update-ab.so /system_files/usr/libexec/armada/libarmada-update-ab.so
 COPY --chmod=0755 system_files/usr/bin/armada-reboot-edl /system_files/usr/bin/armada-reboot-edl
@@ -237,6 +232,7 @@ COPY decky/freedom-control/system_files/usr/lib/armada/devices/lenovo-tb323fu.co
 COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.conf /system_files/usr/share/armada/power-profiles-SM8850.conf
 
 FROM ${BASE_IMAGE} AS armada-rootfs
+ARG WUJI_AUDIO_FIRMWARE_SHA256
 ARG ARMADA_VERSION=unknown
 LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # CI sets the published labels through the chunkah config; this one is for
@@ -277,6 +273,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
+    --mount=type=secret,id=wuji_touch_decoder \
+    --mount=type=secret,id=wuji_audio_firmware \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

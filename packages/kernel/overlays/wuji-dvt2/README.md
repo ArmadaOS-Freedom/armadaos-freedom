@@ -1,13 +1,14 @@
 # Lenovo Y700 Wuji DVT2 (TB324ZC)
 
-Build the native 60 Hz RM693A0 panel and GT9976N SPI module with the
-unified kernel. The panel module needs a merged stock DVT2 DTB. The
+Build the native RM693A0 panel and GT9976N SPI module with the unified
+kernel. The panel module needs a merged stock DVT2 DTB. The
 extractor checks the board wiring, timing and DCS tables against the
 validated profile. Keep the input DTB and generated header in private
 build storage.
 
 ```sh
 KERNEL_OVERLAYS=wuji-dvt2 WUJI_STOCK_DTB=/path/to/merged-stock.dtb \
+    WUJI_AW88480_SOURCE=/path/to/AW882XX_Driver_Qcom_Android_V2.0.13.zip \
     bash packages/kernel/scripts/build-kernel.sh
 ```
 
@@ -26,3 +27,14 @@ validated runtime archive at
 0600. The bridge starts on a normal DVT2 graphical boot when both inputs
 are present. It uses the archive from the tested Android .262 B profile
 and keeps the decoder in a separate mount, PID and network namespace.
+
+For the AW88480 amplifier module, use Awinic's
+[AW882XX V2.0.13 source archive](https://doc.awinic.com/soft/20260922092610408/AW882XX_Driver_Qcom_Android_V2.0.13.zip).
+The build checks the archive digest and applies the Wuji driver patch.
+
+To enable the speakers in the system image, recover the firmware files
+listed in [the manifest](../../../../build_files/wuji-audio-firmware.manifest)
+from the matching stock system. Create an uncompressed tar with those
+files at its root. Pass it as the `wuji_audio_firmware` build secret and set
+the `WUJI_AUDIO_FIRMWARE_SHA256` build argument to the tar's SHA-256.
+The image build checks each file before installing the bundle.

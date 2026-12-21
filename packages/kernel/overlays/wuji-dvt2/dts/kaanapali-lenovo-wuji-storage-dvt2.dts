@@ -2,6 +2,7 @@
 #include "kaanapali-lenovo-wuji-storage.dts"
 #include "wuji-dvt2.dtsi"
 #include "wuji-dvt2-touch.dtsi"
+#include "wuji-dvt2-audio-power.dtsi"
 
 &{/chosen} {
 	/delete-node/ framebuffer;

@@ -1,1 +1,1 @@
-obj-m := panel-lenovo-wuji.o wuji-thp-capture.o
+obj-m := panel-lenovo-wuji.o wuji-thp-capture.o aw88480/

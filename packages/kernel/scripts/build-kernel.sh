@@ -32,6 +32,8 @@ done
 if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
    [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
     : "${WUJI_STOCK_DTB:?Set WUJI_STOCK_DTB to the merged stock DVT2 device tree}"
+    : "${WUJI_AW88480_SOURCE:?Set WUJI_AW88480_SOURCE to the Awinic V2.0.13 source ZIP}"
+    WUJI_AW88480_SOURCE="$(realpath -e -- "${WUJI_AW88480_SOURCE}")"
     WUJI_STOCK_DTB="$(realpath -e -- "${WUJI_STOCK_DTB}")"
     WUJI_MODULE_SOURCE="${REPO_ROOT}/overlays/wuji-dvt2/modules"
 fi
@@ -427,7 +429,10 @@ if [[ -n "${WUJI_MODULE_SOURCE:-}" ]]; then
     cp -a "${WUJI_MODULE_SOURCE}/." "${WUJI_MODULE_BUILD}/"
     python3 -B "${WUJI_MODULE_BUILD}/extract_dvt2.py" "${WUJI_STOCK_DTB}" \
         "${WUJI_MODULE_BUILD}/wuji-dvt2.h"
-    echo "==> Building Wuji DVT2 panel and touchscreen modules"
+    WUJI_AMP_BUILD="${WUJI_MODULE_BUILD}/aw88480"
+    python3 -B "${WUJI_AMP_BUILD}/extract-source.py" "${WUJI_AW88480_SOURCE}" "${WUJI_AMP_BUILD}"
+    patch --batch --forward --fuzz=0 -p1 -d "${WUJI_AMP_BUILD}" -i "${WUJI_AMP_BUILD}/linux-wuji.patch"
+    echo "==> Building Wuji DVT2 panel, touchscreen and amplifier modules"
     make "${MAKE_ARGS[@]}" M="${WUJI_MODULE_BUILD}" modules
 fi
 
