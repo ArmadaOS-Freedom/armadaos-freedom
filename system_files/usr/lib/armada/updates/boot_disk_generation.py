@@ -10,6 +10,7 @@ import shutil
 import stat
 import struct
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -66,6 +67,8 @@ def _check_file(
     size: int,
     digest: str,
     output: Optional[Path] = None,
+    *,
+    sync: bool = False,
 ) -> None:
     """Open path as a regular file (no follow), verify exact size and SHA-256.
 
@@ -114,10 +117,56 @@ def _check_file(
 
         if out_fd >= 0:
             os.fsync(out_fd)
+        elif sync:
+            os.fsync(fd)
     finally:
         if out_fd >= 0:
             os.close(out_fd)
         os.close(fd)
+
+
+def _link_boot_payload(boot: Path, source: Path, output: Path, size: int, digest: str) -> bool:
+    """Reuse a regular OSTree boot file only when the linked inode verifies."""
+    if len(source.parts) != 3 or source.parts[0] != "ostree" or ".." in source.parts:
+        return False
+    linked = False
+    owner = os.geteuid()
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        with ExitStack() as dirs:
+            parent_fd = os.open(boot, flags)
+            dirs.callback(os.close, parent_fd)
+            device = os.fstat(parent_fd).st_dev
+            for part in source.parts[:-1]:
+                parent_fd = os.open(part, flags, dir_fd=parent_fd)
+                dirs.callback(os.close, parent_fd)
+                st = os.fstat(parent_fd)
+                if st.st_dev != device or st.st_uid != owner or st.st_mode & 0o022:
+                    return False
+
+            st = os.stat(source.name, dir_fd=parent_fd, follow_symlinks=False)
+            if (st.st_dev != device or st.st_uid != owner or st.st_mode & 0o022
+                    or not stat.S_ISREG(st.st_mode) or st.st_size != size):
+                return False
+            os.link(source.name, output, src_dir_fd=parent_fd, follow_symlinks=False)
+            linked = True
+            if not os.path.samestat(st, output.lstat()):
+                raise ValueError("linked boot payload changed")
+            _check_file(output, size, digest, sync=True)
+        return True
+    except (OSError, ValueError):
+        if linked:
+            output.unlink()
+        return False
+
+
+def _stage_boot_payload(boot, source, candidate, output, size, digest):
+    if candidate is not None:
+        # The signed package must also match the payload in the target deployment.
+        _check_file(source, size, digest)
+        if _link_boot_payload(boot, candidate, output, size, digest):
+            return
+    _check_file(source, size, digest, output)
 
 
 def _parse_manifest(raw: bytes) -> tuple:
@@ -259,6 +308,7 @@ def stage_generation(
     capsule: Mapping[str, bytes],
     trusted_key=signature.DEFAULT_TRUSTED_KEY,
     on_stage=None,
+    bls_payloads: Optional[tuple[Path, Path]] = None,
 ) -> str:
     """Stage a new generation under boot/armada.
 
@@ -266,8 +316,9 @@ def stage_generation(
       1. Model ID first.
       2. boot/armada exists as a real directory.
       3. Parse+verify manifest signature over parsed record.
-      4. Create gen dir exclusively, copy files with _check_file using the
-         verified record's sizes and digests; verify again on staged outputs.
+      4. Create gen dir exclusively. Reuse verified OSTree boot files when
+         available, otherwise copy verified files from the target deployment.
+         Verify the staged generation before returning.
 
     On failure, removes only the directory created by this call.
     """
@@ -338,9 +389,9 @@ def stage_generation(
         model_dir = gen / model
         os.mkdir(model_dir, 0o755)
 
-        # Copy + verify each file from source, writing exclusive durable outputs.
-        _check_file(Path(kernel), k_size, k_sha, gen / "kernel.img")
-        _check_file(Path(initramfs), i_size, i_sha, gen / "initramfs.img")
+        bls_kernel, bls_initramfs = bls_payloads or (None, None)
+        _stage_boot_payload(boot, Path(kernel), bls_kernel, gen / "kernel.img", k_size, k_sha)
+        _stage_boot_payload(boot, Path(initramfs), bls_initramfs, gen / "initramfs.img", i_size, i_sha)
         _write_exclusive(model_dir / "board.dtb", dtb, 0o644)
 
         # Manifest and signature are already verified; write bytes directly.
