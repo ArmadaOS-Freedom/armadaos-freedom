@@ -39,6 +39,10 @@ class SleepDebugTests(unittest.TestCase):
         self.write(debug.SYS / 'class/power_supply/battery/type', 'Battery')
         self.write(debug.SYS / 'class/power_supply/battery/charge_counter', '1000000')
         self.write(debug.SYS / 'class/power_supply/battery/status', 'Discharging')
+        self.write(debug.SYS / 'class/power_supply/usb/type', 'USB')
+        self.write(debug.SYS / 'class/power_supply/usb/online', '0')
+        self.write(debug.SYS / 'class/power_supply/wireless/type', 'Wireless')
+        self.write(debug.SYS / 'class/power_supply/wireless/online', '0')
         self.write(debug.SYS / 'kernel/debug/qcom_stats/adsp', 'Count: 10\nAccumulated Duration: 19200000')
         self.enterContext(patch.object(debug, 'pipewire', return_value={'status': 'unavailable'}))
         self.enterContext(patch.object(debug, 'command', return_value={
@@ -59,6 +63,79 @@ class SleepDebugTests(unittest.TestCase):
         debug.finish(self.cycle)
         path = debug.cycle_path(self.cycle)
         return debug.load(path / 'before.json'), debug.load(path / 'after.json'), debug.load(path / 'attempt.json')
+
+    def test_cpu_idle_snapshot_separates_runtime_and_s2idle_counters(self):
+        cpu_root = debug.SYS / 'devices/system/cpu'
+        self.write(cpu_root / 'online', '0,6')
+        self.write(cpu_root / 'cpuidle/current_driver', 'psci_idle')
+        self.write(cpu_root / 'cpuidle/current_governor', 'menu')
+        self.write(cpu_root / 'cpuidle/available_governors', 'menu')
+        self.write(debug.SYS / 'module/cpuidle_psci_domain/parameters/allow_cluster_off', 'N')
+        self.write(cpu_root / 'cpu6/online', '1')
+        self.write(cpu_root / 'cpu7/online', '0')
+        state = cpu_root / 'cpu6/cpuidle/state1'
+        for name, value in {'name': 'CLUSTER', 'usage': '0', 'time': '0',
+                            'rejected': '7', 's2idle/usage': '2', 's2idle/time': '500000'}.items():
+            self.write(state / name, value)
+        self.write(cpu_root / 'cpu0/cpuidle/state0/name', 'WFI')
+        self.write(cpu_root / 'cpu6-extra/cpuidle/state9/time', '100')
+        self.write(cpu_root / 'cpu6/cpuidle/state1-extra/time', '200')
+        result = debug.cpu_idle_snapshot()
+        self.assertEqual(result['boot_id'], 'boot-one')
+        self.assertEqual(result['driver'], 'psci_idle')
+        self.assertEqual(result['governor'], 'menu')
+        self.assertEqual(result['available_governors'], 'menu')
+        self.assertEqual(result['allow_cluster_off'], 'N')
+        self.assertEqual(result['online_cpus'], '0,6')
+        self.assertEqual(result['time_unit'], 'microseconds')
+        self.assertLessEqual(result['started']['monotonic'], result['finished']['monotonic'])
+        self.assertEqual(set(result['cpus']), {'cpu0', 'cpu6', 'cpu7'})
+        self.assertEqual(result['cpus']['cpu7'], {'online': '0', 'states': {}})
+        self.assertIsNone(result['cpus']['cpu0']['states']['state0']['s2idle/time'])
+        counters = result['cpus']['cpu6']['states']
+        self.assertEqual(set(counters), {'state1'})
+        self.assertEqual((counters['state1']['usage'], counters['state1']['time'],
+                          counters['state1']['rejected']), ('0', '0', '7'))
+        self.assertEqual((counters['state1']['s2idle/usage'], counters['state1']['s2idle/time']),
+                         ('2', '500000'))
+
+    def test_cpu_idle_snapshot_clocks_bound_all_reads(self):
+        events = []
+
+        def record_clock():
+            events.append('clock')
+            return {}
+
+        def record_read(path):
+            events.append(path.name)
+            return None
+
+        with patch.object(debug, 'clock', side_effect=record_clock), \
+                patch.object(debug, 'read', side_effect=record_read):
+            debug.cpu_idle_snapshot()
+        self.assertEqual(events[0], 'clock')
+        self.assertEqual(events[-1], 'clock')
+        self.assertIn('online', events[1:-1])
+
+    def test_cpu_idle_action_needs_no_sudo_or_capture_workspace(self):
+        idle = debug.SYS / 'devices/system/cpu/cpuidle'
+        self.write(idle / 'current_governor', 'teo')
+        self.write(idle / 'current_governor_ro', 'menu')
+        missing_run = self.root / 'unused'
+        output = io.StringIO()
+        with (
+            patch.object(sys, 'argv', ['armada-sleep-debug', 'cpu-idle']),
+            patch.object(debug.os, 'geteuid', return_value=1000),
+            patch.object(debug, 'RUN', missing_run),
+            contextlib.redirect_stdout(output),
+        ):
+            debug.main()
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['governor'], 'menu')
+        self.assertIsNone(result['available_governors'])
+        self.assertIsNone(result['allow_cluster_off'])
+        self.assertEqual(result['cpus'], {})
+        self.assertFalse(missing_run.exists())
 
     def test_bluetooth_connected_device_details_exclude_personal_identifiers(self):
         payload = {'type': 'a{oa{sa{sv}}}', 'data': {
@@ -87,6 +164,43 @@ class SleepDebugTests(unittest.TestCase):
         self.assertEqual(result['status'], 'timeout')
         self.assertNotIn('connected_devices', result)
         self.assertNotIn('Alice', json.dumps(result))
+
+    def test_drm_connector_evidence_preserves_unavailable_dpms(self):
+        panel = debug.SYS / 'class/drm/card1-DSI-1'
+        self.write(panel / 'status', 'connected')
+        self.write(panel / 'enabled', 'enabled')
+        self.write(panel / 'dpms', 'On')
+        external = debug.SYS / 'class/drm/card1-DP-1'
+        self.write(external / 'status', 'disconnected')
+        self.write(external / 'enabled', 'disabled')
+        actual = debug.peripherals()
+        self.assertEqual(actual['class/drm/card1-DSI-1'],
+                         {'status': 'connected', 'enabled': 'enabled', 'dpms': 'On'})
+        self.assertEqual(actual['class/drm/card1-DP-1'],
+                         {'status': 'disconnected', 'enabled': 'disabled', 'dpms': None})
+
+    def test_resume_snapshot_records_connection_without_network_identity(self):
+        self.write(debug.SYS / 'class/net/wlan0/phy80211/name', 'phy0')
+        self.write(debug.SYS / 'class/net/wlan0/operstate', 'up')
+        link = {'status': 'complete', 'returncode': 0, 'truncated': False,
+                'text': 'Connected to aa:bb:cc:dd:ee:ff (on wlan0)\nSSID: private-ssid\nfreq: 5180\n'}
+        fallback = debug.command.return_value
+        debug.command.side_effect = lambda args, **kwargs: link if args[-1] == 'link' else fallback
+        path = self.root / 'after.json'
+        debug.snapshot(path, 'after')
+        result = debug.data(debug.load(path), 'connectivity')
+        self.assertTrue(result['wifi'][0]['link']['connected'])
+        self.assertNotIn('bluetooth', result)
+        self.assertIn('reconnection may still be in progress', result['scope'])
+        for identifier in ('private-ssid', 'aa:bb:cc:dd:ee:ff', 'wlan0'):
+            self.assertNotIn(identifier, json.dumps(result))
+        iw_calls = [call.args[0] for call in debug.command.call_args_list if call.args[0][0] == '/usr/bin/iw']
+        self.assertEqual(iw_calls, [['/usr/bin/iw', 'dev', 'wlan0', 'link']])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            debug.snapshot_report('connectivity', None, debug.load(path))
+        self.assertIn('After:', output.getvalue())
+        self.assertIn('wifi0', output.getvalue())
 
     def test_wifi_link_keeps_metrics_but_not_network_identity(self):
         result = debug.wifi_link({'status': 'complete', 'text':
@@ -666,7 +780,88 @@ with patch.object(Path, 'mkdir', mkdir), patch.object(d, 'trace_remove', shutil.
         after['groups']['battery']['data']['ucsi'] = {'online': '1', 'status': 'Charging'}
         result = debug.summarize(before, after, meta)
         self.assertTrue(result['charger_conditions']['after']['conflicting_or_mixed_status'])
-        self.assertEqual(result['battery']['battery']['before']['charge_counter'], '1000000')
+        item = result['battery']['battery']
+        self.assertEqual(item['before']['charge_counter'], '1000000')
+        self.assertEqual(item['charge_counter_delta_uAh'], -10000)
+        self.assertEqual(item['estimate_scope'], 'unavailable')
+        self.assertIn('external supply online at an endpoint', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_requires_verified_offline_endpoints(self):
+        before, after, meta = self.snapshots()
+        before['groups']['battery']['started']['boottime'] = 100
+        after['groups']['battery']['started']['boottime'] = 400
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertEqual(item['estimate_scope'], 'endpoint-only estimate')
+        self.assertEqual(item['net_battery_current_mA'], -120)
+        self.assertFalse(result['charger_conditions']['before']['any_supply_online'])
+        self.assertFalse(item['short_window'])
+
+    def test_battery_current_rejects_unknown_external_supply(self):
+        before, after, meta = self.snapshots()
+        battery = after['groups']['battery']['data']
+        del battery['usb']['online']
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertIsNone(result['charger_conditions']['after']['any_supply_online'])
+        self.assertIn('external supply state unknown at an endpoint', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_rejects_disappearing_offline_supply(self):
+        before, after, meta = self.snapshots()
+        del after['groups']['battery']['data']['wireless']
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertTrue(result['charger_inventory_changed'])
+        self.assertTrue(result['charger_endpoint_change'])
+        self.assertIn('external supply inventory changed', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_rejects_absent_supply_inventory(self):
+        before, after, meta = self.snapshots()
+        for snapshot in (before, after):
+            battery = snapshot['groups']['battery']['data']
+            del battery['usb'], battery['wireless']
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertIsNone(result['charger_conditions']['before']['any_supply_online'])
+        self.assertIn('external supply state unknown at an endpoint', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_rejects_non_discharging_endpoint(self):
+        before, after, meta = self.snapshots()
+        after['groups']['battery']['data']['battery']['status'] = 'Not charging'
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertIn('battery not discharging at both endpoints', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_rejects_gauge_discontinuity(self):
+        before, after, meta = self.snapshots()
+        after['groups']['battery']['data']['battery']['charge_counter'] = '1010000'
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertTrue(item['gauge_discontinuity_suspected'])
+        self.assertEqual(item['charge_counter_delta_uAh'], 10000)
+        self.assertIn('charge counter discontinuity suspected', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_keeps_unresolved_zero_as_raw_counter_evidence(self):
+        before, after, meta = self.snapshots()
+        after['groups']['battery']['data']['battery']['charge_counter'] = '1000000'
+        item = debug.summarize(before, after, meta)['battery']['battery']
+        self.assertEqual(item['charge_counter_delta_uAh'], 0)
+        self.assertIn('charge counter did not resolve a change', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
+
+    def test_battery_current_rejects_incomplete_capture(self):
+        before, after, meta = self.snapshots()
+        after['groups']['battery']['status'] = 'failed'
+        result = debug.summarize(before, after, meta)
+        item = result['battery']['battery']
+        self.assertIn('missing or invalid battery capture', item['unavailable_reasons'])
+        self.assertNotIn('net_battery_current_mA', item)
 
     def test_wall_clock_change_does_not_change_elapsed(self):
         before, after, meta = self.snapshots()
