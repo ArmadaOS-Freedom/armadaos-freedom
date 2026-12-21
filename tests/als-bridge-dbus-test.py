@@ -34,7 +34,16 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 mod.LUX_PARAM = Path(sys.argv[2])
 mod.REFRESH_SECONDS = 1
+mod.NO_LIGHT_REFRESH_SECONDS = 4
 mod.LightBridge.modprobe = staticmethod(lambda: mod.LUX_PARAM.touch())
+from gi.repository import Gio
+bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+def observe(_bus, message, incoming, _data):
+    if not incoming and message.get_member() == 'GetAll' and message.get_destination() == mod.SENSOR_NAME:
+        with mod.LUX_PARAM.with_name('requests').open('ab') as log:
+            log.write(b'x')
+    return message
+bus.add_filter(observe, None)
 mod.main()
 '''
 
@@ -135,8 +144,8 @@ class DBusTests(unittest.TestCase):
         )
         self.connection.flush_sync(None)
 
-    def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+    def wait_for(self, condition, timeout=5):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if condition():
                 return
@@ -172,6 +181,40 @@ class DBusTests(unittest.TestCase):
         self.connection = self.start_sensor()
         self.assertNotEqual(old, self.connection.get_unique_name())
         self.wait_for(lambda: self.claims == 2 and self.reading_is(81))
+
+
+    def test_no_sensor_uses_idle_interval_and_notification_is_immediate(self):
+        self.wait_for(lambda: self.reads >= 3)
+        time.sleep(0.1)
+        before = self.reads
+        # The child uses one second for the active fallback and four for idle.
+        time.sleep(2.0)
+        self.assertEqual(self.reads, before)
+        self.assertEqual(self.claims, 0)
+        self.assertFalse(self.parameter.exists())
+        self.present = True
+        self.emit(changed=("HasAmbientLight",))
+        self.wait_for(lambda: self.reading_is(37), timeout=1)
+        self.assertEqual(self.claims, 1)
+
+    def test_idle_fallback_recovers_missed_sensor_appearance(self):
+        self.present = True
+        self.wait_for(lambda: self.reading_is(37), timeout=7)
+        self.assertEqual(self.claims, 1)
+
+    def test_non_activatable_proxy_backs_off_and_recovers_on_new_owner(self):
+        requests = self.parameter.with_name("requests")
+        before = requests.stat().st_size
+        self.bus_call(self.connection, "ReleaseName", GLib.Variant("(s)", (NAME,)))
+        self.wait_for(lambda: requests.stat().st_size > before, timeout=3)
+        time.sleep(2)
+        self.assertEqual(requests.stat().st_size, before + 1)
+        self.assertFalse(self.parameter.exists())
+        self.present = True
+        self.level = 78
+        self.connection = self.start_sensor()
+        self.wait_for(lambda: self.reading_is(78), timeout=1)
+        self.assertEqual(self.claims, 1)
 
     def test_periodic_refresh_recovers_missed_signal(self):
         self.enable_sensor()
