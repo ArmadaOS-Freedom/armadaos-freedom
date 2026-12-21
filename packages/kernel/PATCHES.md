@@ -1478,3 +1478,23 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0222b-Input-aw86927-upgrade-0222-to-v4-open-close-guard.patch
   upstream: unknown
   notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0208i-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0240-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch
+  upstream: unknown
+  notes: Corrects AW8693x AUTO_BST to PLAYCFG3 bit 4, clears BRK_BST_MD separately and uses software VBAT mode for all models. Applied after the 0208h close guard.
+- `patches/0208j-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0242-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch
+  upstream: unknown
+  notes: Adds the AW86937 analog trim unlock and initialization sequence plus optional DT boost voltage parsing; other models keep their existing defaults.
+- `patches/0208k-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0243-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch
+  upstream: unknown
+  notes: Adds the 170 Hz two-wave bank, optional validated RAM firmware and native FF for AW86937 boards that explicitly select 170 Hz. Preserves memless behavior for other configurations and the 0208h close/reset lifecycle. The Freedom adaptation also queues a native STOP when suspend cannot stop the chip.
+- `patches/0208l-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0245-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch
+  upstream: unknown
+  notes: Stops an already playing continuous rumble before replacing it with a delayed short click; no DTS binding changes.
+- `patches/0208m-Input-aw86927-expire-standalone-AW86937-clicks.patch`
+  source: armada
+  upstream: local
+  notes: Arms the completion deadline for a standalone native click even when no continuous loop is preserved. The hardware one-shot still stops itself; only the stale software click state is expired.

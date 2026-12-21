@@ -44,6 +44,8 @@
 		reset-gpios = <&tlmm 216 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&haptics_l_irq>;
 		pinctrl-names = "default";
+		awinic,boost-voltage-microvolt = <8500000>;
+		awinic,lra-resonant-frequency-hz = <170>;
 	};
 
 	/* vendor "haptic_hv_r", but the left motor */
@@ -54,6 +56,8 @@
 		reset-gpios = <&tlmm 215 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&haptics_r_irq>;
 		pinctrl-names = "default";
+		awinic,boost-voltage-microvolt = <8500000>;
+		awinic,lra-resonant-frequency-hz = <170>;
 	};
 };
 

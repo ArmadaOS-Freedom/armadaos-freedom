@@ -329,6 +329,11 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0208f-Input-aw86927-stop-playback-over-suspend-and-on-shut.patch
 0208g-Input-aw86927-retry-playback-after-failed-suspend.patch
 0208h-Input-aw86927-stop-queuing-after-close.patch
+0208i-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch
+0208j-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch
+0208k-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch
+0208l-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch
+0208m-Input-aw86927-expire-standalone-AW86937-clicks.patch
 0209-leds-rgb-add-aw22127-driver.patch
 0209a-arm64-dts-qcom-kaanapali-gcc-cx-domain.patch
 0210-drm-msm-snapshot-sspp-rec-blocks.patch
