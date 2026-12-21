@@ -306,6 +306,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0186-soc-qcom-baldur-gpr-apm.patch
 0187-ASoC-baldur-audio-paths.patch
 0188-wifi-ath12k-baldur-range-scans.patch
+0188a-wifi-ath12k-fix-range-scan-cancellation.patch
 0189-Bluetooth-qca-baldur-brahma.patch
 0190-drm-msm-baldur-vfp-switch.patch
 0191-drm-msm-baldur-idle-refresh.patch
