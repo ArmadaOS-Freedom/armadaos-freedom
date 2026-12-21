@@ -45,21 +45,15 @@ case "$model" in
     *) profile= ;;
 esac
 
-# An exact NUL-separated "lenovo,elden" (Gen4) or "lenovo,tb710fu"
-# compatible token identifies the board even when its model string is
-# unrecognized, and takes precedence over a conflicting model. An explicit
-# nonempty ARMADA_MODEL stays the top-priority override, so the compatible is
-# only consulted for a detected model.
+# The board compatible identifies the Lenovo tablet when its model text
+# varies. An explicit ARMADA_MODEL still takes precedence.
 if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
     while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
-        if [[ "$entry" == "lenovo,elden" ]]; then
-            profile=lenovo-tb322fc
-            break
-        fi
-        if [[ "$entry" == "lenovo,tb710fu" ]]; then
-            profile=lenovo-tb710fu
-            break
-        fi
+        case "$entry" in
+            lenovo,elden) profile=lenovo-tb322fc; break ;;
+            lenovo,baldur|lenovo,tb323fu) profile=lenovo-tb323fu; break ;;
+            lenovo,tb710fu) profile=lenovo-tb710fu; break ;;
+        esac
     done <"$dt_root/compatible"
 fi
 

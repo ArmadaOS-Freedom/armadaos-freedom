@@ -35,6 +35,8 @@ class FakeSensor:
         self.claims = 0
         self.releases = 0
         self.fail = None
+        self.fail_claim = False
+        self.fail_release = False
 
     def properties(self):
         if self.fail:
@@ -43,9 +45,15 @@ class FakeSensor:
 
     def claim(self):
         self.claims += 1
+        if self.fail_claim:
+            self.fail_claim = False
+            raise RuntimeError('claim reply timed out')
 
     def release(self):
         self.releases += 1
+        if self.fail_release:
+            self.fail_release = False
+            raise RuntimeError('release reply timed out')
 
 
 class AutoRotateTest(unittest.TestCase):
@@ -146,9 +154,74 @@ class AutoRotateTest(unittest.TestCase):
         state['setting'] = ''
         rotator.refresh()
         self.assertEqual(rotator.applied, 'left')
+        self.assertEqual(sensor.releases, 1)
         rotator.rotate = calls.append
         rotator.refresh()
         self.assertEqual((calls, rotator.applied), (['left', 'normal'], None))
+
+    def test_fixed_rotation_precedes_release(self):
+        sensor = FakeSensor('left-up')
+        state = {'setting': 'auto'}
+        rotator, calls = self.make(sensor, setting=lambda: state['setting'])
+        rotator.refresh()
+        state['setting'] = 'right'
+
+        def rotate(target):
+            self.assertEqual(sensor.releases, 0)
+            calls.append(target)
+
+        rotator.rotate = rotate
+        rotator.refresh()
+        self.assertEqual((calls, sensor.releases), (['left', 'right'], 1))
+
+    def test_failed_release_is_retried(self):
+        sensor = FakeSensor('left-up')
+        state = {'setting': 'auto'}
+        rotator, calls = self.make(sensor, setting=lambda: state['setting'])
+        rotator.refresh()
+        state['setting'] = 'right'
+        sensor.fail_release = True
+        rotator.refresh()
+        self.assertEqual((calls, sensor.releases), (['left', 'right'], 1))
+        rotator.refresh()
+        rotator.refresh()
+        self.assertEqual((calls, sensor.releases), (['left', 'right'], 2))
+        self.assertIsNone(rotator.last_error)
+
+    def test_timed_out_claim_is_released_when_auto_is_disabled(self):
+        sensor = FakeSensor()
+        sensor.fail_claim = True
+        state = {'setting': 'auto'}
+        rotator, calls = self.make(sensor, setting=lambda: state['setting'])
+        rotator.refresh()
+        state['setting'] = ''
+        rotator.refresh()
+        self.assertEqual((calls, sensor.claims, sensor.releases), ([], 1, 1))
+
+    def test_auto_reclaims_after_uncertain_release(self):
+        sensor = FakeSensor('left-up')
+        state = {'setting': 'auto'}
+        rotator, calls = self.make(sensor, setting=lambda: state['setting'])
+        rotator.refresh()
+        sensor.fail_release = True
+        state['setting'] = ''
+        rotator.refresh()
+        state['setting'] = 'auto'
+        rotator.refresh()
+        self.assertEqual((calls, sensor.claims), (['left', 'normal', 'left'], 2))
+
+    def test_owner_loss_discards_pending_release(self):
+        sensor = FakeSensor()
+        state = {'setting': 'auto'}
+        rotator, _ = self.make(sensor, setting=lambda: state['setting'])
+        rotator.refresh()
+        sensor.fail_release = True
+        state['setting'] = ''
+        rotator.refresh()
+        rotator.owner_changed(None)
+        rotator.owner_changed(':1.56')
+        rotator.refresh()
+        self.assertEqual(sensor.releases, 1)
 
     def test_restore_does_not_need_sensorproxy(self):
         sensor = FakeSensor('left-up')
