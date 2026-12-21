@@ -900,6 +900,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Adds the AW86927 fallback compatible to both AW86937 haptic controllers on Elden so the driver can probe them.
+- `dts/sm8750-lenovo-elden.rtc-offset.patch`
+  source: https://github.com/xiaquwan1001/lenovo-legion-y700-gen4-tb322fc-elden-linux/blob/815b81a22c48e628bd9685bb4ed2fdf54e309560/kernel/dts/patches/dt/0002-arm64-dts-qcom-sm8750-elden-pmk8550-rtc-offset.patch
+  upstream: local
+  notes: Connects the PMIC RTC to a four-byte offset cell at `0xb0` in SDAM2 so `rtc-pm8xxx` can retain UTC after calibration.
 - `dts/sm8750-lenovo-elden.cdsp.patch`
   source: armada
   upstream: local
