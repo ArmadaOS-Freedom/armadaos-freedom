@@ -14,7 +14,7 @@
 	};
 };
 
-&pmh0110_f_e0_gpios {
+&pmh0110_i_e0_gpios {
 	wuji_touch_avdd_on: touch-avdd-on-state {
 		pins = "gpio8";
 		function = "normal";
