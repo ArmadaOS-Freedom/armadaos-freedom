@@ -20,6 +20,9 @@ PREPARE_UNIT = SYSTEM / 'usr/lib/systemd/system/tb710fu-sensors-prepare.service'
 GENERATOR = SYSTEM / 'usr/lib/systemd/system-generators/tb710fu-sensors-generator'
 SLEEP_HOOK = SYSTEM / 'usr/lib/systemd/system-sleep/45-tb710fu-sensors'
 RULE = SYSTEM / 'usr/lib/udev/rules.d/81-armada-tb710fu-sensors.rules'
+BALDUR_DAEMON = SYSTEM / 'usr/lib/systemd/system/tb323fu-hexagonrpcd.service'
+BALDUR_PREPARE = SYSTEM / 'usr/lib/systemd/system/tb323fu-sensors-prepare.service'
+BALDUR_RULE = SYSTEM / 'usr/lib/udev/rules.d/81-armada-tb323fu-sensors.rules'
 DTS_PATCH = REPO / 'packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch'
 
 TB710FU = b'lenovo,tb710fu\0qcom,sm8650\0'
@@ -568,6 +571,10 @@ class RealToolsTest(HelperTest):
     def test_elden_reads_ext4_vendor_without_writing_stock_partitions(self):
         pass
 
+    @unittest.skip('Baldur loop-device contract is exercised with the fake losetup')
+    def test_baldur_reads_ext4_vendor_without_writing_stock_partitions(self):
+        pass
+
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
         os.remove(self.vendor / 'etc/sensors/sns_reg_config')
@@ -632,6 +639,33 @@ class IntegrationTest(unittest.TestCase):
         for path in (HELPER, GENERATOR, SLEEP_HOOK):
             self.assertTrue(os.access(path, os.X_OK), path)
 
+    def test_baldur_units_and_light_only_udev(self):
+        for unit in (BALDUR_DAEMON, BALDUR_PREPARE):
+            self.assertEqual(unit_values(unit, 'ConditionFirmware'),
+                             ['device-tree-compatible(lenovo,baldur)'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'ExecStartPre'),
+                         ['+/usr/bin/systemctl start tb323fu-sensors-prepare.service'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'Environment'),
+                         ['HEXAGONRPCD_WRITABLE_REGISTRY=/var/lib/tb323fu-sensors/registry'])
+        self.assertIn('/var/lib/tb323fu-sensors/fw',
+                      unit_values(BALDUR_DAEMON, 'ExecStart')[0])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'ReadWritePaths'),
+                         ['-/var/lib/tb323fu-sensors/registry'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'DevicePolicy'), ['closed'])
+        self.assertEqual(unit_values(BALDUR_PREPARE, 'ExecStart'),
+                         ['/usr/libexec/tb710fu/tb710fu-sensors-prepare --baldur'])
+        self.assertEqual(unit_values(BALDUR_PREPARE, 'Type'), ['oneshot'])
+        rule = BALDUR_RULE.read_text()
+        self.assertIn('ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light"', rule)
+        self.assertNotIn('ssc-accel', rule)
+        self.assertNotIn('ssc-proximity', rule)
+        self.assertNotIn('ACCEL_MOUNT_MATRIX', rule)
+        self.assertIn('tb323fu-hexagonrpcd.service iio-sensor-proxy.service', rule)
+        self.assertIn('grep -azFxq lenovo,baldur /sys/firmware/devicetree/base/compatible', rule)
+        self.assertIn('KERNEL!="fastrpc-adsp-secure"', rule)
+        self.assertNotIn('[Install]', BALDUR_DAEMON.read_text())
+        self.assertNotIn('[Install]', BALDUR_PREPARE.read_text())
+
     def test_udev_rule(self):
         text = RULE.read_text()
         rule = [line for line in text.splitlines() if line.startswith('PROGRAM')]
@@ -671,6 +705,9 @@ class IntegrationTest(unittest.TestCase):
         elden = self.run_generator(ELDEN)
         self.assertEqual(list(elden), ['iio-sensor-proxy.service.d/50-tb322fc-ssc.conf'])
         self.assertIn('After=tb322fc-hexagonrpcd.service\n', next(iter(elden.values())))
+        baldur = self.run_generator(BALDUR)
+        self.assertEqual(list(baldur), ['iio-sensor-proxy.service.d/50-tb323fu-ssc.conf'])
+        self.assertIn('After=tb323fu-hexagonrpcd.service\n', next(iter(baldur.values())))
 
     def run_sleep_hook(self, compatible, phases, state, start_ok=True, run_dir=None,
                        queued=False):
@@ -709,6 +746,8 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'active'),
                          ([show, stop, start], False))
         self.assertEqual(self.run_sleep_hook(ELDEN, ['pre', 'post'], 'active'),
+                         ([show, stop, start], False))
+        self.assertEqual(self.run_sleep_hook(BALDUR, ['pre', 'post'], 'active'),
                          ([show, stop, start], False))
         # A pending Restart= shows as activating: stop it and resume it.
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'activating'),
