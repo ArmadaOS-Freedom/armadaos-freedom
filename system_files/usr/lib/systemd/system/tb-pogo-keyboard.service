@@ -2,8 +2,6 @@
 [Unit]
 Description=TB710FU magnetic keyboard daemon (pogo UART -> uinput)
 ConditionFirmware=device-tree-compatible(lenovo,tb710fu)
-After=tb-pogo-power.service
-Wants=tb-pogo-power.service
 StartLimitIntervalSec=0
 
 [Service]

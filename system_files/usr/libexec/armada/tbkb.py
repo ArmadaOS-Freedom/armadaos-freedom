@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """TB710FU 磁吸键盘 Linux 守护进程。
 
-- 打开 pogo UART (/dev/ttyHS2, 921600 8N1)，tx-en 拉低（否则收不到数据）
+- 按 a9c000.serial 查找 pogo UART (921600 8N1)，通过 GPIO cdev (f100000.pinctrl
+  line 100) 控制半双工 tx-en（默认拉低收帧，写 LED 时短暂拉高）
 - 解 PPP 帧 7E 7E FF seed enc... chk 7E → 去转义 → 校验 → 解扰
 - 0x11: HID 键盘报告 → /dev/uinput 键盘设备
 - 0x12: Lenovo 功能键（consumer usage）→ 音量/静音/亮度/麦克风/快捷键
@@ -9,18 +10,31 @@
   （1 = 按下，可做真正的按下拖动）；多指帧 = 滚动/右键
 - 0x16: 状态帧，最后一字节用于 CapsLock 灯闭环
 """
+import fcntl
+import glob
 import os
-import select
-import subprocess
+import pwd
 import queue
+import select
 import struct
+import subprocess
 import sys
 import threading
 import time
 
-TTY = "/dev/ttyHS2"
-TXEN = "/sys/class/pogo_power/power/txen"
+UART_DEV = "a9c000.serial"
+DEFAULT_TTY = "/dev/ttyHS2"
+GPIO_CHIP_LABEL = "f100000.pinctrl"
+TXEN_OFFSET = 100
 DEBUG_KBD = os.path.exists("/run/tbkb-debug")
+
+# Linux GPIO character device ABI v2 (<uapi/linux/gpio.h>)
+GPIO_GET_CHIPINFO_IOCTL = 0x8044B401        # _IOR(0xB4, 0x01, struct gpiochip_info)
+GPIO_V2_GET_LINE_IOCTL = 0xC250B407         # _IOWR(0xB4, 0x07, struct gpio_v2_line_request)
+GPIO_V2_LINE_GET_VALUES_IOCTL = 0xC010B40E  # _IOWR(0xB4, 0x0E, struct gpio_v2_line_values)
+GPIO_V2_LINE_SET_VALUES_IOCTL = 0xC010B40F  # _IOWR(0xB4, 0x0F, struct gpio_v2_line_values)
+GPIO_V2_LINE_FLAG_OUTPUT = 1 << 3
+GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES = 2
 
 # The Lenovo shortcut column sends its keys as HID consumer-page reports
 # (packet type 0x12), not as keyboard usages.  Captured on hardware:
@@ -43,47 +57,135 @@ CONSUMER_COMBO = {
 }
 
 # --------------------------------------------------------------------------
-# Actions that need more than a keystroke: brightness, volume, mute
-# The daemon runs as root, so it can poke sysfs; for PipeWire / plasmashell it
-# uses the freshly logged-in user's session bus.
-USER = "armada"
-USER_UID = 1000
-USER_ENV = dict(os.environ,
-                XDG_RUNTIME_DIR=f"/run/user/{USER_UID}",
-                DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{USER_UID}/bus")
-BACKLIGHT = "/sys/class/backlight/sy7758-backlight"
+# Active session lookup via systemd-logind (handles both Gaming Mode /
+# gamescope-session-steam and Desktop Mode / Plasma, without hardcoding a
+# username or UID).
+
+def _parse_kv(text):
+    out = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
 
 
-def run_async(cmd):
-    """Fire and forget, in the user session.
-
-    The daemon runs as root, but the session bus only accepts the owning uid,
-    so everything user-facing has to be re-executed as the logged-in user.
-    """
-    cmd = ["runuser", "-u", USER, "--"] + list(cmd)
+def _query_session(sid):
     try:
-        subprocess.Popen(cmd, env=USER_ENV, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    except Exception as exc:
-        log(f"action failed {cmd[0]}: {exc}")
+        res = subprocess.run(
+            ["loginctl", "show-session", sid,
+             "-p", "Name", "-p", "User", "-p", "Class",
+             "-p", "Type", "-p", "State", "-p", "Active"],
+            timeout=2, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    return _parse_kv(res.stdout)
 
 
-def osd(method, *args):
-    cmd = ["busctl", "--user", "call", "org.kde.plasmashell",
-           "/org/kde/osdService", "org.kde.osdService", method]
-    for a in args:
-        cmd.append(f"i{a}" if isinstance(a, int) else f"s{a}")
-    run_async(cmd)
+def _session_account(info):
+    if not info or info.get("Class") != "user":
+        return None
+    uid_s = info.get("User", "")
+    name = info.get("Name", "")
+    try:
+        uid = int(uid_s)
+        pw = pwd.getpwuid(uid)
+        return pw.pw_name, pw.pw_uid, pw.pw_dir
+    except (ValueError, KeyError):
+        pass
+    if name:
+        try:
+            pw = pwd.getpwnam(name)
+            return pw.pw_name, pw.pw_uid, pw.pw_dir
+        except KeyError:
+            pass
+    return None
+
+
+def active_session_user():
+    """Return (username, uid, home) for the active interactive user session."""
+    # Fast path: ask logind for the active session on seat0.
+    try:
+        res = subprocess.run(
+            ["loginctl", "show-seat", "seat0", "-p", "ActiveSession", "--value"],
+            timeout=2, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        parts = res.stdout.strip().split() if res.returncode == 0 else []
+        if parts:
+            acct = _session_account(_query_session(parts[0]))
+            if acct is not None:
+                return acct
+    except Exception:
+        pass
+
+    # Fallback: scan all sessions and rank active graphical/user sessions first.
+    try:
+        res = subprocess.run(
+            ["loginctl", "list-sessions", "--no-legend", "--no-pager"],
+            timeout=2, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+
+    best = None
+    best_rank = -1
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        info = _query_session(parts[0])
+        acct = _session_account(info)
+        if acct is None:
+            continue
+        uid = acct[1]
+        active = info.get("Active") == "yes"
+        state = info.get("State", "")
+        stype = info.get("Type", "")
+        has_bus = os.path.exists(f"/run/user/{uid}/bus")
+        if active and stype in ("wayland", "x11"):
+            rank = 4
+        elif active:
+            rank = 3
+        elif state == "active":
+            rank = 2
+        elif state == "online" and uid >= 1000 and has_bus:
+            rank = 1
+        else:
+            continue
+        if rank > best_rank:
+            best_rank = rank
+            best = acct
+    return best
 
 
 def wpctl(*args):
+    acct = active_session_user()
+    if acct is None:
+        if DEBUG_KBD:
+            log("wpctl skipped: no active logind user session")
+        return ""
+    user, uid, home = acct
+    env = dict(
+        os.environ,
+        HOME=home,
+        XDG_RUNTIME_DIR=f"/run/user/{uid}",
+        DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus",
+    )
     try:
-        res = subprocess.run(["runuser", "-u", USER, "--", "wpctl", *args],
-                             env=USER_ENV, timeout=3,
+        res = subprocess.run(["runuser", "-u", user, "--", "wpctl", *args],
+                             env=env, timeout=3,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True)
         if DEBUG_KBD:
-            log(f"wpctl {' '.join(args)} rc={res.returncode} "
+            log(f"wpctl ({user}) {' '.join(args)} rc={res.returncode} "
                 f"out={res.stdout.strip()} err={res.stderr.strip()[:120]}")
         return res.stdout
     except Exception:
@@ -104,36 +206,13 @@ def sink_percent():
     return int(round(val * 100)), muted
 
 
-def brightness_step(direction):
-    try:
-        cur = int(open(f"{BACKLIGHT}/brightness").read().strip())
-        mx = int(open(f"{BACKLIGHT}/max_brightness").read().strip())
-    except Exception:
-        return
-    step = max(1, mx // 20)
-    new = max(1, min(mx, cur + direction * step))
-    if new == cur:
-        return
-    try:
-        with open(f"{BACKLIGHT}/brightness", "w") as fh:
-            fh.write(str(new))
-    except Exception as exc:
-        log(f"brightness write failed: {exc}")
-        return
-    osd("brightnessChanged", int(round(new * 100 / mx)))
-
-
 def inject(code):
-    """把按键注入 uinput，让 gamescope/Plasma 自己处理（这样才有原生 OSD）。"""
+    """把按键注入 uinput，让 gamescope/Plasma 自己处理（这样才有原生 OSD 与状态同步）。"""
     dev = KBD_DEV[0]
     if dev is None:
         return
     try:
-        dev.emit(EV_KEY, code, 1)
-        dev.syn()
-        time.sleep(0.02)
-        dev.emit(EV_KEY, code, 0)
-        dev.syn()
+        dev.tap(code, 0.02)
     except Exception as exc:
         log(f"inject {code} failed: {exc}")
 
@@ -172,9 +251,9 @@ def consumer_action(usage):
     elif usage == 0x0E9:
         inject(KEY_VOLUMEUP)
     elif usage == 0x06F:
-        brightness_step(+1)
+        inject(KEY_BRIGHTNESSUP)
     elif usage == 0x070:
-        brightness_step(-1)
+        inject(KEY_BRIGHTNESSDOWN)
     elif usage == 0x391:
         toggle_mic()
     else:
@@ -219,7 +298,6 @@ def slow_combo(mods, tap):
             time.sleep(0.01)
             kbd.key(m, True)
 
-ENABLE = "/sys/class/pogo_power/power/enable"
 
 KEYDICT = bytes.fromhex(
     "b802d957c648c213d7a630bf40d307ce"
@@ -307,13 +385,12 @@ class UInput:
         self._ioctl(UI_DEV_SETUP, setup)
         self._ioctl(UI_DEV_CREATE, 0)
         self.pressed = set()
+        self._lock = threading.Lock()
 
     def _ioctl(self, req, arg):
         if isinstance(arg, (bytes, bytearray)):
-            import fcntl
             fcntl.ioctl(self.fd, req, bytearray(arg))
         else:
-            import fcntl
             fcntl.ioctl(self.fd, req, arg)
 
     def emit(self, etype, code, value):
@@ -323,24 +400,36 @@ class UInput:
         self.emit(EV_SYN, 0, 0)
 
     def key(self, code, down):
-        if down:
-            self.pressed.add(code)
-        else:
-            self.pressed.discard(code)
-        self.emit(EV_KEY, code, 1 if down else 0)
-        self.syn()
-
-    def rel(self, dx, dy):
-        if dx:
-            self.emit(EV_REL, REL_X, dx)
-        if dy:
-            self.emit(EV_REL, REL_Y, dy)
-        if dx or dy:
+        with self._lock:
+            if down:
+                self.pressed.add(code)
+            else:
+                self.pressed.discard(code)
+            self.emit(EV_KEY, code, 1 if down else 0)
             self.syn()
 
+    def tap(self, code, hold=0.02):
+        with self._lock:
+            self.emit(EV_KEY, code, 1)
+            self.syn()
+        time.sleep(hold)
+        with self._lock:
+            self.emit(EV_KEY, code, 0)
+            self.syn()
+
+    def rel(self, dx, dy):
+        with self._lock:
+            if dx:
+                self.emit(EV_REL, REL_X, dx)
+            if dy:
+                self.emit(EV_REL, REL_Y, dy)
+            if dx or dy:
+                self.syn()
+
     def button(self, down, code=BTN_LEFT):
-        self.emit(EV_KEY, code, 1 if down else 0)
-        self.syn()
+        with self._lock:
+            self.emit(EV_KEY, code, 1 if down else 0)
+            self.syn()
 
     def click(self, code=BTN_LEFT):
         self.button(True, code)
@@ -350,8 +439,9 @@ class UInput:
     def wheel(self, notches):
         if not notches:
             return
-        self.emit(EV_REL, REL_WHEEL, notches)
-        self.syn()
+        with self._lock:
+            self.emit(EV_REL, REL_WHEEL, notches)
+            self.syn()
 
 
 def unescape(buf):
@@ -449,13 +539,118 @@ def action_worker():
             log(f"action 0x{usage:03x} failed: {exc!r}")
 
 
+def find_gpiochip(label=GPIO_CHIP_LABEL):
+    """Locate the /dev/gpiochipN node for TLMM (f100000.pinctrl)."""
+    for devpath in sorted(glob.glob("/dev/gpiochip*")):
+        try:
+            fd = os.open(devpath, os.O_RDONLY | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            buf = bytearray(68)
+            fcntl.ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, buf)
+            _, raw_label, _ = struct.unpack("<32s32sI", buf)
+            if raw_label.split(b"\0", 1)[0].decode("ascii", "ignore") == label:
+                return devpath
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+        name = os.path.basename(devpath)
+        sys_dev = f"/sys/bus/gpio/devices/{name}/device"
+        if os.path.exists(sys_dev) and label in os.path.realpath(sys_dev):
+            return devpath
+    return None
+
+
+def _pack_gpio_v2_request(offset, consumer, initial_value=0):
+    """Pack struct gpio_v2_line_request (592 bytes) for a single output line."""
+    # offsets[64] (256 B) + consumer[32] (32 B)
+    offsets = [0] * 64
+    offsets[0] = offset
+    head = struct.pack("<64I32s", *offsets, consumer.encode("ascii")[:31])
+    # struct gpio_v2_line_config (272 B): flags(Q), num_attrs(I), padding[5](5I), attrs[10](10*24 B)
+    attr0 = struct.pack("<IIQQ", GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES, 0,
+                        1 if initial_value else 0, 1)
+    config = struct.pack("<QI5I", GPIO_V2_LINE_FLAG_OUTPUT, 1, 0, 0, 0, 0, 0) + attr0 + (b"\0" * (9 * 24))
+    # num_lines(I), event_buffer_size(I), padding[5](5I), fd(i)
+    tail = struct.pack("<II5Ii", 1, 0, 0, 0, 0, 0, 0, 0)
+    req = bytearray(head + config + tail)
+    assert len(req) == 592
+    return req
+
+
+class TxEnGpio:
+    """Half-duplex UART direction control (GPIO100 on f100000.pinctrl).
+
+    Low = receive (keyboard -> host), High = transmit (host -> keyboard).
+    Driven via the standard Linux GPIO v2 character device so no out-of-tree
+    kernel module is required while keeping LED writes functional.
+    """
+
+    def __init__(self, chip_label=GPIO_CHIP_LABEL, offset=TXEN_OFFSET):
+        self.chip_label = chip_label
+        self.offset = offset
+        self.fd = None
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+    def open(self, timeout=60.0):
+        self.close()
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            chip = find_gpiochip(self.chip_label)
+            if chip:
+                cfd = None
+                try:
+                    cfd = os.open(chip, os.O_RDWR | os.O_CLOEXEC)
+                    req = _pack_gpio_v2_request(self.offset, "tbkb-txen", initial_value=0)
+                    fcntl.ioctl(cfd, GPIO_V2_GET_LINE_IOCTL, req)
+                    lfd = struct.unpack_from("<i", req, 588)[0]
+                    if lfd >= 0:
+                        self.fd = lfd
+                        log(f"tx-en acquired {chip} line {self.offset} (low)")
+                        return True
+                except OSError as exc:
+                    log(f"tx-en request on {chip}:{self.offset} failed: {exc}")
+                finally:
+                    if cfd is not None:
+                        os.close(cfd)
+            time.sleep(0.2)
+        log(f"timeout acquiring tx-en ({self.chip_label}:{self.offset})")
+        return False
+
+    def set(self, on):
+        if self.fd is None:
+            return False
+        try:
+            buf = bytearray(struct.pack("<QQ", 1 if on else 0, 1))
+            fcntl.ioctl(self.fd, GPIO_V2_LINE_SET_VALUES_IOCTL, buf)
+            return True
+        except OSError as exc:
+            log(f"tx-en set({int(bool(on))}) failed: {exc}")
+            return False
+
+
+TXEN_GPIO = TxEnGpio()
+
+
 def set_txen(on):
     """切 UART 方向，失败重试；仍然失败就抛 LinkLost。"""
     want = 1 if on else 0
+    if TXEN_GPIO.fd is None:
+        TXEN_GPIO.open(timeout=5.0)
     for _ in range(3):
-        if write_attr(TXEN, want):
+        if TXEN_GPIO.set(want):
             return
         time.sleep(0.02)
+    TXEN_GPIO.close()
     raise LinkLost(f"cannot set txen={want}")
 
 
@@ -481,7 +676,8 @@ caps_key_t = [0.0]  # last physical CapsLock press
 # 三灯位图：反汇编 lenovo_kb_restore_leds 得到
 #   载荷 6A 06 2B 04 <caps> 00 <mute> <mic>
 # caps=bit2(0x4)、mute=bit3(0x8)、mic=bit4(0x10)，真机已确认 bit3=mute、bit4=mic。
-KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_MICMUTE = 113, 114, 115, 248
+KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
+KEY_BRIGHTNESSDOWN, KEY_BRIGHTNESSUP, KEY_MICMUTE = 224, 225, 248
 LED_BITS = {"caps": 0, "mute": 0, "mic": 0}
 KBD_FD = [None]  # 主循环打开的 tty fd，供动作函数回写 LED
 KBD_DEV = [None]  # uinput 键盘设备，音量/静音键走注入让合成器出 OSD
@@ -530,42 +726,27 @@ def send_caps_led(fd, on, tries=1):
     log(f"caps led -> {val} t={time.time():.3f} (x{tries})")
 
 
-def write_attr(path, value):
-    """写 sysfs 属性。返回 True/False —— 方向控制(txen)出错必须让上层知道。"""
-    try:
-        with open(path, "w") as f:
-            f.write(str(value))
-        return True
-    except OSError as e:
-        log(f"write {path}={value} failed: {e}")
-        return False
-
-
-def wait_attr(path, value, timeout=120.0):
-    """等节点出现并**确认写入生效**（读回校验）。
-
-    开机早期 pogo_power 可能还没 probe 完（regulator provider 未就绪 → EPROBE_DEFER），
-    只"文件存在就写一次"是不够的：写失败会被吞掉，上层拿着 True 去开串口，
-    结果是没电或 TX 一直占着方向。
-    """
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        if os.path.exists(path):
-            write_attr(path, value)
-            try:
-                with open(path) as f:
-                    if f.read().strip() == str(value):
-                        return True
-            except OSError:
-                pass
-        time.sleep(0.2)
-    log(f"timeout/failed waiting for {path}={value}")
-    return False
-
-
 # CapsLock 本地状态（按 key 事件翻转，不依赖 compositor 的 EV_LED）
 global_caps = [0]
 caps_synced = [False]
+
+
+def find_tty():
+    """Find the pogo UART tty device by matching a9c000.serial in sysfs."""
+    override = os.environ.get("TBKB_TTY")
+    if override:
+        return override if os.path.exists(override) else None
+    for entry in sorted(glob.glob(f"/sys/bus/platform/devices/*{UART_DEV}/tty/tty*")):
+        dev = f"/dev/{os.path.basename(entry)}"
+        if os.path.exists(dev):
+            return dev
+    for entry in sorted(glob.glob("/sys/class/tty/tty*")):
+        sys_dev = os.path.join(entry, "device")
+        if os.path.exists(sys_dev) and UART_DEV in os.path.realpath(sys_dev):
+            dev = f"/dev/{os.path.basename(entry)}"
+            if os.path.exists(dev):
+                return dev
+    return DEFAULT_TTY if os.path.exists(DEFAULT_TTY) else None
 
 
 def open_tty():
@@ -575,9 +756,15 @@ def open_tty():
     gets detached and re-attached, and the old fd simply stops producing bytes.
     """
     t0 = time.time()
-    while not os.path.exists(TTY) and time.time() - t0 < 60:
+    tty_path = None
+    while time.time() - t0 < 60:
+        tty_path = find_tty()
+        if tty_path:
+            break
         time.sleep(0.2)
-    fd = os.open(TTY, os.O_RDWR | os.O_NOCTTY)   # 要回写 LED 帧，必须可写
+    if not tty_path:
+        tty_path = DEFAULT_TTY
+    fd = os.open(tty_path, os.O_RDWR | os.O_NOCTTY)   # 要回写 LED 帧，必须可写
     import termios
     attrs = termios.tcgetattr(fd)
     iflag, oflag, cflag, lflag, ispeed, ospeed, cc = attrs
@@ -590,7 +777,7 @@ def open_tty():
     cc[termios.VTIME] = 0
     termios.tcsetattr(fd, termios.TCSANOW, [iflag, oflag, cflag, lflag,
                                             termios.B921600, termios.B921600, cc])
-    log("tty open @921600")
+    log(f"tty open {tty_path} @921600")
     return fd
 
 
@@ -609,9 +796,8 @@ def main():
     log("uinput devices created")
     threading.Thread(target=action_worker, daemon=True).start()
 
-    wait_attr(ENABLE, 1, 180)
-    wait_attr(TXEN, 0, 10)
-    log("pogo power on, tx-en low")
+    if not TXEN_GPIO.open(timeout=60.0):
+        log("warning: tx-en gpio100 not acquired; continuing anyway")
 
     fd = open_tty()
     KBD_FD[0] = fd
@@ -661,11 +847,13 @@ def main():
                 os.close(fd)
             except OSError:
                 pass
-            if not wait_attr(ENABLE, 1, 10):
-                log("warning: pogo power not confirmed before reopen")
-            if not wait_attr(TXEN, 0, 5):
-                log("warning: txen not confirmed before reopen")
+            try:
+                with LINK_LOCK:
+                    set_txen(0)
+            except LinkLost as exc:
+                log(f"warning: txen not confirmed before reopen: {exc}")
             fd = open_tty()
+            KBD_FD[0] = fd
             last_any = time.time()
             last_keys = set()
             last_mods = 0
@@ -761,6 +949,7 @@ def main():
                 pass
             time.sleep(1)
             fd = open_tty()
+            KBD_FD[0] = fd
             last_any = time.time()
             continue
         if not chunk:
@@ -1104,3 +1293,5 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
+    finally:
+        TXEN_GPIO.close()

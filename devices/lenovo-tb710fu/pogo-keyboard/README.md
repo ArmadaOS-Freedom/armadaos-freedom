@@ -1,58 +1,49 @@
 # TB710FU magnetic keyboard (pogo keyboard + touchpad)
 
 TB710FU 原装 Pogo 磁吸键盘（键盘 + 触摸板）在 ArmadaOS Freedom 上的支持。
-最初作为真机验证用的参考实现放在本目录，现已按镜像布局拆分并接入内核构建与
-systemd：
+硬件供电与引脚复用全部在设备树内完成（不引入树外内核模块），用户态守护进程与
+systemd unit 按仓库镜像布局集成：
 
 | 路径 | 作用 |
 |---|---|
-| `packages/kernel/out-of-tree/pogo_power/` | `pogo_power.ko`：两路 LDO 与 `tx-en` 控制，装入 `extra/pogo_power/` |
-| `packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch` | 新增 `uart7`（`serial@a9c000`）、`qup_uart7_default` pinctrl、`pogo-power` 节点 |
-| `system_files/usr/lib/modprobe.d/pogo_power.conf` | 固定模块参数 `vdd33_uv=vdd33_uv=3296000` |
-| `system_files/usr/lib/systemd/system/tb-pogo-power.service` | 加载模块并打开电源轨（`enable=1`、`txen=0`） |
+| `packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch` | 新增 `uart7`（`serial@a9c000` + `serial2` alias）与 `qup_uart7_default` pinctrl；启用 `vreg_l1b_1p8`（1.8 V）与 `vreg_l8b_1p8`（3.296 V）常开供电；将 GPIO81 从 `SW_LID` 改为 `SW_TABLET_MODE` |
 | `system_files/usr/lib/systemd/system/tb-pogo-keyboard.service` | 运行用户态守护进程 |
-| `system_files/usr/libexec/armada/tbkb.py` | UART 解帧 → `uinput` 键盘/触摸板，功能键与 LED 闭环 |
-| `system_files/usr/libexec/tb710fu/tb710fu-pogo-lid` | 仅 TB710FU：写 `/run/systemd/logind.conf.d/zz-tb-lid.conf`，合盖不 suspend |
+| `system_files/usr/libexec/armada/tbkb.py` | 按 `a9c000.serial` 查找 UART、通过 GPIO cdev 控制 `tx-en`、解帧 → `uinput` 键盘/触摸板、功能键与 LED 闭环 |
 | `docs/keyboard-protocol.md` | 协议细节（帧格式、扰码表、包类型、LED 命令） |
 | `docs/evidence/` | 实机运行证据（状态截图 + 12 s 原始字节流） |
 
-两个 unit 都带 `ConditionFirmware=device-tree-compatible(lenovo,tb710fu)`，由
-`build_files/40-vendor-system-files.sh` 统一 enable，只在本机型生效。
+`tb-pogo-keyboard.service` 带 `ConditionFirmware=device-tree-compatible(lenovo,tb710fu)`，
+由 `build_files/40-vendor-system-files.sh` 统一 enable，只在本机型生效。
 
 ## 硬件
 
 | 项 | 值 |
 |---|---|
-| UART | `qupv3_se7` = `serial@a9c000`（`qcom,geni-uart`），921600 8N1 |
+| UART | `qupv3_se7` = `serial@a9c000`（`qcom,geni-uart`，DTS alias `serial2`），921600 8N1 |
 | 引脚 | `tlmm` GPIO62 (TX) / GPIO63 (RX)，function `qup1_se7` |
-| `tx-en` | **GPIO100，必须由主机输出低电平**，否则键盘不发任何字节 |
-| 供电 | `vreg_l1b_1p8`（pogo 逻辑 1.8 V，默认**从未开启**）+ `vreg_l8b_1p8`（键盘主供电） |
-| L8B 电压 | PMIC 上限 **3.296 V**；请求 3.3 V 会被拒（`unsupportable voltage range: 3300000-3296000uV`）。2.96 V 能用但不稳，3.296 V 稳定 |
-| 吸附检测 | GPIO81，DTS 里被描述为 `SW_LID`（`gpio-keys/event-hall-sensor`） |
+| `tx-en` | `tlmm` GPIO100（半双工方向脚：低电平接收、高电平发送）。DTS 不做 `gpio-hog`，由 `tbkb.py` 通过标准 Linux GPIO v2 字符设备（`/dev/gpiochip*`，`f100000.pinctrl` line 100）常拉低，仅在回写 LED 位图帧时短暂拉高 |
+| 供电 | `vreg_l1b_1p8`（1.8 V 逻辑）+ `vreg_l8b_1p8`（键盘主供电，节点名沿用上游基础 DTS 的 `1p8`）。TB710FU 原厂设备树中两路 LDO 仅有 `lenovo_kb` 使用（无 SD 卡槽，`sdhci@8804000` 为 disabled），因此在 DTS 中设为 `regulator-always-on` / `regulator-boot-on` |
+| L8B 电压 | **3.296 V**（`pmic5_pldo` 在 8 mV 步进下 ≤ 3.3 V 的最高档；请求 3.3 V 会触发 RPMh 电压约束失败，2.96 V 能用但不稳） |
+| 吸附检测 | `tlmm` GPIO81（原厂 `lenovo_kb` 的 `plug-gpios`，非皮套霍尔 `hall_irq`）。DTS 已从 `SW_LID` 改为 `SW_TABLET_MODE`（`GPIO_ACTIVE_HIGH`：吸上拉低 = `0` 非平板模式，拔下 = `1` 平板模式） |
 
 ## 组成
 
-- `pogo_power.c` —— 可加载模块（323 行）：按全局名取两路 LDO（`regulator_get(NULL, "vreg_l1b_1p8"/"vreg_l8b_1p8")`）、用 gpiod lookup table 绑 GPIO100，导出 `/sys/class/pogo_power/power/{enable,txen}`。
-- `tbkb.py` —— 用户态守护进程：PPP 解帧 + 解扰 + 校验、uinput 注入键盘与触摸板、0x12 consumer 功能键、CapsLock 灯闭环（合成器 `EV_LED` + 键盘状态帧回报）。
-- 合盖处理没有直接改共享的 `armada-handheld.conf`：只在本机型运行时写 `/run/systemd/logind.conf.d/zz-tb-lid.conf` 并让 logind 重读配置，避免影响其他机型。
-
-## 本地手动安装（调试用）
-
-镜像构建会自动包含上面的文件；如需在不重刷镜像的情况下手工调试，可自行把
-`pogo_power.ko`（与运行内核一致的源码树）和 `tbkb.py` 放到 `/var/lib/pogo` 并用
-临时 unit 启动，但仓库布局下的正式路径是 `/usr/libexec/armada/tbkb.py` 与
-`/usr/lib/modules/<kver>/extra/pogo_power/pogo_power.ko`。
+- **设备树**：完成 UART7、pinctrl、`serial2` alias、两路 LDO 供电和 GPIO81 `SW_TABLET_MODE` 映射，无需树外内核模块或运行时 logind 合盖绕过脚本。
+- **`tbkb.py`**：
+  - 通过 sysfs 按 `a9c000.serial` 自动定位串口（回退 `/dev/ttyHS2`）；
+  - 通过 `/dev/gpiochip*`（GPIO v2 ioctl）控制 GPIO100 `tx-en`；
+  - PPP 解帧 + 滚动 XOR 解扰 + 校验和验证；
+  - `uinput` 注入键盘、触摸板、音量键（`KEY_VOLUMEUP/DOWN`）和亮度键（`KEY_BRIGHTNESSUP/DOWN`）；
+  - 通过 `systemd-logind` 动态查询当前活动会话用户（兼顾游戏模式与桌面模式）调用 `wpctl` 处理静音键，并维护 CapsLock / 静音 / 麦克风三灯闭环。
 
 ## 已在真机验证
 
-打字、Delete/方向键、触摸板（移动/轻点/双指滚动/双指轻点右键/三指拖）、0x12 功能键（静音/音量±/麦克风灯/亮度±/放大/收藏）、CapsLock 灯闭环（`keys=39 sends=39 mismatch=0`，延迟 45–130 ms）。
+在 #217 参考实现（ArmadaOS `20261125.d944532` / Linux 7.2.6）上已验证：打字、Delete/方向键、触摸板（移动/轻点/双指滚动/双指轻点右键/三指拖）、0x12 功能键（静音/音量±/麦克风灯/亮度±/放大/收藏）、CapsLock 灯闭环（`keys=39 sends=39 mismatch=0`，延迟 45–130 ms）。
 
-早期参考实现里的整机定制（KWin 分屏脚本、自研截图、会话切换、提示音）与本功能
-无关且依赖未入库的 `/var/lib/pogo` 资源，已从守护进程剥离，后续如需可作为独立
-PR 或配置项再加回。
+当前纯 DTS + GPIO cdev 版本待构建签名测试包后进行真机回归验证。
 
-## 需要注意 / 待商量
+## 已知限制
 
-1. **模块 vs 纯用户态**：`/sys/class/regulator/*` 的 `microvolts`/`state` 都是 `DEVICE_ATTR_RO`（`drivers/regulator/core.c:623/694`），用户态改不了；所以要么 DTS 里把两路写成 `regulator-boot-on`/`always-on` + 固定电压（**开机即 3.296 V 是否波及 SDHCI/OCP 共用该轨尚未验证**），要么保留一个小模块。`tx-en` 那边不需要模块，`gpioset` 即可。
-2. **`SW_LID`**：GPIO81 在 DTS 里被当成合盖开关，键盘一吸上就“合盖”。当前用仅本机型生效的 logind drop-in（`HandleLidSwitch=ignore`）绕过，代价是合盖也不休眠；是否改 DTS 拆分 `SW_LID` 与 hall 传感器以恢复正常合盖行为，想听维护者意见。
-3. **已知缺口**：麦克风键目前只切换本地 LED（没有 capture 设备可切）；Steam 游戏模式下没有音量/亮度 OSD；待机功耗与发热尚未测；L8B 长期供电对共用该轨的外设影响待评估。
+- 麦克风键目前只切换本地 LED（声卡 DTS 暂无采集 DAI link，没有 capture 设备可切）。
+- 亮度键改为注入 `KEY_BRIGHTNESSUP/DOWN` 交由桌面/合成器处理以保持滑条同步；桌面模式（KDE PowerDevil）可直接响应，游戏模式（gamescope）下的响应与 OSD 表现待真机确认。
+- LDO 常开对无键盘场景待机电流的影响待实测。
