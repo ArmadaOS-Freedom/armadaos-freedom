@@ -1,0 +1,143 @@
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -3282,12 +3282,14 @@
+     GPtrArray    *sim_slots;
+     guint         active_slot_number;
+     guint         active_logical_id;
++    GArray       *physical_slots;
+ } LoadSimSlotsContext;
+ 
+ static void
+ load_sim_slots_context_free (LoadSimSlotsContext *ctx)
+ {
+     g_clear_pointer (&ctx->sim_slots, g_ptr_array_unref);
++    g_clear_pointer (&ctx->physical_slots, g_array_unref);
+     g_clear_object (&ctx->client_uim);
+     g_slice_free (LoadSimSlotsContext, ctx);
+ }
+@@ -3318,6 +3320,89 @@
+     if (primary_sim_slot)
+         *primary_sim_slot = ctx->active_slot_number;
+     return TRUE;
++}
++
++static gboolean
++wuji_qcom_soc (MMIfaceModem *self)
++{
++    g_autofree gchar *compatible = NULL;
++    gsize              length = 0;
++    gsize              offset = 0;
++
++    if (g_strcmp0 (mm_base_modem_get_plugin (MM_BASE_MODEM (self)), "qcom-soc") != 0 ||
++        !g_file_get_contents ("/sys/firmware/devicetree/base/compatible",
++                              &compatible, &length, NULL))
++        return FALSE;
++
++    while (offset < length) {
++        const gchar *entry = &compatible[offset];
++
++        if (g_str_equal (entry, "lenovo,wuji"))
++            return TRUE;
++        offset += strlen (entry) + 1;
++    }
++    return FALSE;
++}
++
++static guint
++primary_gw_physical_slot (GArray    *physical_slots,
++                          GPtrArray *sim_slots,
++                          guint16    primary_gw)
++{
++    guint logical_slot;
++    guint physical_slot = 0;
++    guint i;
++
++    if (primary_gw == G_MAXUINT16)
++        return 0;
++
++    logical_slot = (primary_gw >> 8) + 1;
++    for (i = 0; i < physical_slots->len; i++) {
++        QmiPhysicalSlotStatusSlot *slot;
++
++        slot = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
++        if (slot->physical_slot_status != QMI_UIM_SLOT_STATE_ACTIVE ||
++            slot->logical_slot != logical_slot)
++            continue;
++        if (physical_slot || !g_ptr_array_index (sim_slots, i))
++            return 0;
++        physical_slot = i + 1;
++    }
++    return physical_slot;
++}
++
++static void
++wuji_get_primary_gw_slot_ready (QmiClientUim *client,
++                                GAsyncResult *res,
++                                GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput) output = NULL;
++    g_autoptr(GError) error = NULL;
++    LoadSimSlotsContext *ctx;
++    MMIfaceModem        *self;
++    guint16              primary_gw;
++    guint                physical_slot = 0;
++
++    self = g_task_get_source_object (task);
++    ctx = g_task_get_task_data (task);
++    output = qmi_client_uim_get_card_status_finish (client, res, &error);
++    if (output &&
++        qmi_message_uim_get_card_status_output_get_result (output, &error) &&
++        qmi_message_uim_get_card_status_output_get_card_status (
++            output, &primary_gw, NULL, NULL, NULL, NULL, &error))
++        physical_slot = primary_gw_physical_slot (ctx->physical_slots, ctx->sim_slots, primary_gw);
++
++    if (physical_slot) {
++        ctx->active_slot_number = physical_slot;
++        ctx->active_logical_id = (primary_gw >> 8) + 1;
++        mm_obj_dbg (self, "using primary GW session for active physical SIM slot %u", physical_slot);
++    } else {
++        mm_obj_dbg (self, "cannot resolve primary GW session to a SIM slot: %s",
++                    error ? error->message : "no unique active SIM");
++    }
++
++    g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
+ }
+ 
+ static void
+@@ -3333,6 +3418,7 @@
+     GArray              *physical_slots = NULL;
+     GArray              *ext_information = NULL;
+     GArray              *slot_eids = NULL;
++    guint                active_slots = 0;
+     guint                i;
+ 
+     self = g_task_get_source_object (task);
+@@ -3388,6 +3474,7 @@
+         /* Store active slot info */
+         slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
+         if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
++            active_slots++;
+             sim_active = TRUE;
+             ctx->active_logical_id = slot_status->logical_slot;
+             ctx->active_slot_number = i + 1;
+@@ -3442,6 +3529,19 @@
+         g_ptr_array_add (ctx->sim_slots, sim);
+     }
+     g_assert_cmpuint (ctx->sim_slots->len, ==, physical_slots->len);
++
++    /* The TB324ZC can report both the pSIM and eSIM as active. The UIM
++     * file reads for the modem use the primary GW provisioning session. */
++    if (active_slots > 1 && wuji_qcom_soc (self)) {
++        ctx->physical_slots = g_array_ref (physical_slots);
++        qmi_client_uim_get_card_status (ctx->client_uim,
++                                        NULL,
++                                        10,
++                                        NULL,
++                                        (GAsyncReadyCallback) wuji_get_primary_gw_slot_ready,
++                                        task);
++        return;
++    }
+ 
+     g_task_return_boolean (task, TRUE);
+     g_object_unref (task);

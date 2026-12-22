@@ -38,3 +38,6 @@ from the matching stock system. Create an uncompressed tar with those
 files at its root. Pass it as the `wuji_audio_firmware` build secret and set
 the `WUJI_AUDIO_FIRMWARE_SHA256` build argument to the tar's SHA-256.
 The image build checks each file before installing the bundle.
+
+For a TB324ZC-only image with the optional modem support, see the
+[TB324ZC cellular build notes](../../../../devices/lenovo-tb324zc/cellular/README.md).

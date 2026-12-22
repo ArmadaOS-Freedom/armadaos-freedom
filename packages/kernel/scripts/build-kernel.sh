@@ -18,6 +18,11 @@ KCONFIG_OVERRIDES="${REPO_ROOT}/config/armada-kernel.config.overrides"
 # Opt-in board overlays (overlays/<name>/, see overlays/README.md), applied on
 # top of the shared tree. Empty by default: the default build is unchanged.
 KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* &&
+      " ${KERNEL_OVERLAYS} " != *" wuji-dvt2 "* ]]; then
+    echo "ERROR: wuji-dvt2-cellular requires the wuji-dvt2 overlay" >&2
+    exit 1
+fi
 OVERLAY_DIRS=()
 WUJI_MODULE_SOURCE=
 WUJI_MODULE_BUILD=
@@ -253,6 +258,15 @@ for ovdir in "${OVERLAY_DIRS[@]}"; do
 done
 
 # ---------- 3b. Host source checks ----------
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* ]]; then
+    wuji_board="${DTS_TARGET}/kaanapali-lenovo-wuji-storage-dvt2.dts"
+    if ! grep -qxF '#include "wuji-dvt2-usb.dtsi"' "${wuji_board}"; then
+        echo "ERROR: missing base Wuji DVT2 include in ${wuji_board}" >&2
+        exit 1
+    fi
+    sed -i '/^#include "wuji-dvt2-usb.dtsi"$/a#include "wuji-dvt2-cellular.dtsi"' "${wuji_board}"
+fi
+
 # These run against the actual patched tree, not repository prose. They are
 # part of every real build so a source regression fails before the compile.
 # KERNEL_HOST_CHECKS_ONLY=1 stops here, which lets CI verify the tree without

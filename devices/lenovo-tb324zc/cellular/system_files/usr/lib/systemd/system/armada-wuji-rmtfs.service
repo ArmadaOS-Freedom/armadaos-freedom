@@ -1,0 +1,15 @@
+[Unit]
+Description=TB324ZC read-only modem filesystem
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@4080000/compatible
+PartOf=armada-wuji-cellular.service
+
+[Service]
+RuntimeDirectory=armada-wuji-rmtfs
+RuntimeDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+LimitCORE=0
+ExecStartPre=/usr/libexec/armada/wuji-cellular prepare-rmtfs
+ExecStart=/usr/bin/rmtfs -r -o /run/armada-wuji-rmtfs
