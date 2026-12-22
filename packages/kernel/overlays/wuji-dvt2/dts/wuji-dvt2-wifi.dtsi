@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/clock/qcom,rpmh.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include "pmh0104-kaanapali.dtsi"
+
+/* Wuji DVT2 WCN7860 (17cb:110e) on PCIe0. */
+&pmh0104_j_e1_gpios {
+	wuji_bt_default: bt-default-state {
+		pins = "gpio5";
+		function = "normal";
+		input-disable;
+		output-enable;
+		bias-disable;
+		power-source = <1>;
+	};
+};
+
+&tlmm {
+	wuji_wlan_en: wlan-en-state {
+		pins = "gpio16";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-down;
+	};
+
+	/* Switch-control lines are driven by the WCN radio. */
+	wuji_sw_ctrl_default: sw-ctrl-default-state {
+		sw-ctrl-pins {
+			pins = "gpio18";
+			function = "wcn_sw_ctrl";
+			bias-pull-down;
+		};
+
+		sw-ctrl-wl-cx-pins {
+			pins = "gpio19";
+			function = "wcn_sw";
+			bias-pull-down;
+		};
+	};
+
+	/*
+	 * Sign-of-life lines (vendor wlan-host-sol-gpio 204, wlan-dev-sol-gpio
+	 * 205): eGPIOs that another subsystem owns until something selects
+	 * function "gpio". Host-SOL goes low before the chip is powered.
+	 */
+	wuji_wlan_sol_default: wlan-sol-default-state {
+		host-sol-pins {
+			pins = "gpio204";
+			function = "gpio";
+			drive-strength = <4>;
+			bias-pull-down;
+			output-low;
+		};
+
+		dev-sol-pins {
+			pins = "gpio205";
+			function = "gpio";
+			bias-pull-down;
+			input-enable;
+		};
+	};
+
+	wuji_pcie0_default_state: pcie0-default-state {
+		perst-n-pins {
+			pins = "gpio102";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		clkreq-n-pins {
+			pins = "gpio103";
+			function = "pcie0_clk_req_n";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		wake-n-pins {
+			pins = "gpio104";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+};
+
+/ {
+	wcn7860-pmu {
+		/* The WCN7850 sequencer also drives WCN7860 on this board. */
+		compatible = "qcom,wcn7850-pmu";
+
+		pinctrl-0 = <&wuji_bt_default>, <&wuji_sw_ctrl_default>, <&wuji_wlan_sol_default>, <&wuji_wlan_en>;
+		pinctrl-names = "default";
+
+		bt-enable-gpios = <&pmh0104_j_e1_gpios 5 GPIO_ACTIVE_HIGH>;
+		wlan-enable-gpios = <&tlmm 16 GPIO_ACTIVE_HIGH>;
+
+		vdd-supply = <&wuji_vreg_s2j_0p8>;
+		vddio-supply = <&wuji_vreg_l2g_1p8>;
+		vddio1p2-supply = <&wuji_vreg_l3g_1p2>;
+		vddaon-supply = <&wuji_vreg_s2j_0p8>;
+		vdddig-supply = <&wuji_vreg_s1j_0p8>;
+		vddrfa1p2-supply = <&wuji_vreg_s7f_1p2>;
+		vddrfa1p8-supply = <&wuji_vreg_s8f_1p8>;
+
+		clocks = <&rpmhcc RPMH_RF_CLK1>;
+
+		regulators {
+			wuji_vreg_pmu_rfa_cmn: ldo0 {
+				regulator-name = "wuji_vreg_pmu_rfa_cmn";
+			};
+
+			wuji_vreg_pmu_aon_0p59: ldo1 {
+				regulator-name = "wuji_vreg_pmu_aon_0p59";
+			};
+
+			wuji_vreg_pmu_wlcx_0p8: ldo2 {
+				regulator-name = "wuji_vreg_pmu_wlcx_0p8";
+			};
+
+			wuji_vreg_pmu_wlmx_0p85: ldo3 {
+				regulator-name = "wuji_vreg_pmu_wlmx_0p85";
+			};
+
+			wuji_vreg_pmu_btcmx_0p85: ldo4 {
+				regulator-name = "wuji_vreg_pmu_btcmx_0p85";
+			};
+
+			wuji_vreg_pmu_rfa_0p8: ldo5 {
+				regulator-name = "wuji_vreg_pmu_rfa_0p8";
+			};
+
+			wuji_vreg_pmu_rfa_1p2: ldo6 {
+				regulator-name = "wuji_vreg_pmu_rfa_1p2";
+			};
+
+			wuji_vreg_pmu_rfa_1p8: ldo7 {
+				regulator-name = "wuji_vreg_pmu_rfa_1p8";
+			};
+
+			wuji_vreg_pmu_pcie_0p9: ldo8 {
+				regulator-name = "wuji_vreg_pmu_pcie_0p9";
+			};
+
+			wuji_vreg_pmu_pcie_1p8: ldo9 {
+				regulator-name = "wuji_vreg_pmu_pcie_1p8";
+			};
+		};
+	};
+};
+
+&pcie0 {
+	pinctrl-0 = <&wuji_pcie0_default_state>;
+	pinctrl-names = "default";
+
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&wuji_vreg_l3i_0p8>;
+	vdda-pll-supply = <&wuji_vdda12>;
+
+	status = "okay";
+};
+
+&pcie_port0 {
+	wake-gpios = <&tlmm 104 GPIO_ACTIVE_LOW>;
+	reset-gpios = <&tlmm 102 GPIO_ACTIVE_LOW>;
+
+	wifi@0 {
+		compatible = "pci17cb,110e";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+
+		vddrfacmn-supply = <&wuji_vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&wuji_vreg_pmu_aon_0p59>;
+		vddwlcx-supply = <&wuji_vreg_pmu_wlcx_0p8>;
+		vddwlmx-supply = <&wuji_vreg_pmu_wlmx_0p85>;
+		vddrfa0p8-supply = <&wuji_vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&wuji_vreg_pmu_rfa_1p2>;
+		vddrfa1p8-supply = <&wuji_vreg_pmu_rfa_1p8>;
+		vddpcie0p9-supply = <&wuji_vreg_pmu_pcie_0p9>;
+		vddpcie1p8-supply = <&wuji_vreg_pmu_pcie_1p8>;
+	};
+};
+
+&apps_rsc {
+	regulators-2 {
+		compatible = "qcom,pmh0110-rpmh-regulators";
+		qcom,pmic-id = "F_E0";
+
+		wuji_vreg_s7f_1p2: smps7 {
+			regulator-name = "wuji_vreg_s7f_1p2";
+			regulator-min-microvolt = <1224000>;
+			regulator-max-microvolt = <1372000>;
+			/* AUTO: the chip raises it through the PDC */
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		wuji_vreg_s8f_1p8: smps8 {
+			regulator-name = "wuji_vreg_s8f_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <2000000>;
+			/* AUTO: the chip raises it through the PDC */
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+
+	regulators-3 {
+		compatible = "qcom,pmh0110-rpmh-regulators";
+		qcom,pmic-id = "G_E0";
+
+		wuji_vreg_l2g_1p8: ldo2 {
+			regulator-name = "wuji_vreg_l2g_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		wuji_vreg_l3g_1p2: ldo3 {
+			regulator-name = "wuji_vreg_l3g_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+
+	regulators-4 {
+		compatible = "qcom,pmh0110-rpmh-regulators";
+		qcom,pmic-id = "I_E0";
+
+		wuji_vreg_l3i_0p8: ldo3 {
+			regulator-name = "wuji_vreg_l3i_0p8";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <920000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+
+	regulators-5 {
+		compatible = "qcom,pmh0104-rpmh-regulators";
+		qcom,pmic-id = "J_E1";
+
+		wuji_vreg_s1j_0p8: smps1 {
+			regulator-name = "wuji_vreg_s1j_0p8";
+			regulator-min-microvolt = <892000>;
+			regulator-max-microvolt = <1000000>;
+			/* AUTO: the chip raises it through the PDC */
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		wuji_vreg_s2j_0p8: smps2 {
+			regulator-name = "wuji_vreg_s2j_0p8";
+			regulator-min-microvolt = <892000>;
+			regulator-max-microvolt = <1100000>;
+			/* AUTO: the chip raises it through the PDC */
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+
+	regulators-6 {
+		compatible = "qcom,pmr735d-rpmh-regulators";
+		qcom,pmic-id = "K_E1";
+
+		wuji_vreg_l3k_1p2: ldo3 {
+			regulator-name = "wuji_vreg_l3k_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+};

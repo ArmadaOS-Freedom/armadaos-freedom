@@ -3,6 +3,7 @@
 #include "wuji-dvt2.dtsi"
 #include "wuji-dvt2-touch.dtsi"
 #include "wuji-dvt2-audio-power.dtsi"
+#include "wuji-dvt2-wifi.dtsi"
 
 &{/chosen} {
 	/delete-node/ framebuffer;
