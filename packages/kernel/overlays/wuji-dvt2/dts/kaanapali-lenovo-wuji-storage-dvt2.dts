@@ -5,6 +5,7 @@
 #include "wuji-dvt2-audio-power.dtsi"
 #include "wuji-dvt2-wifi.dtsi"
 #include "wuji-dvt2-keys.dtsi"
+#include "wuji-dvt2-usb.dtsi"
 
 &{/chosen} {
 	/delete-node/ framebuffer;
