@@ -1393,6 +1393,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/armada-os/armada/pull/723
   upstream: local
   notes: Allows the Elden PCIe controller and PHY domains to power off during suspend so they do not require the suspend vote to exit retention. Other SM8750 boards retain their current domain states.
+- `patches/eld-pci-qcom-retry-soccp-d3.patch`
+  source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/379
+  upstream: local
+  notes: Log each mapped SoCCP suspend decision after programming the PCIe OPP. Set pcie_qcom.soccp_d3_retry=1 for a 10 ms s2idle retry budget on a valid non-D3 sample after link teardown. Preserve the floor on timeout or read error.
 - `patches/eld-llcc-reserve-sm8750-island1.patch`
   source: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com

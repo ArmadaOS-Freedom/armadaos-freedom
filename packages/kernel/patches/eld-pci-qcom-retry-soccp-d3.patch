@@ -1,0 +1,139 @@
+Subject: [PATCH] PCI: qcom: trace Elden suspend OPP decisions and allow bounded D3 retries
+
+Keep the existing single sample by default. For s2idle A/B testing,
+opt in with pcie_qcom.soccp_d3_retry=1. Only poll after a successful
+non-D3 sample with the link down. Keep the DT floor on read failure
+or timeout and report the outcome after programming the OPP.
+
+---
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -21,6 +21,7 @@
+ #include <linux/limits.h>
+ #include <linux/init.h>
+ #include <linux/mfd/syscon.h>
++#include <linux/moduleparam.h>
+ #include <linux/of.h>
+ #include <linux/of_pci.h>
+ #include <linux/pci.h>
+@@ -2256,49 +2257,77 @@
+ 
+ #define QCOM_PCIE_SOCCP_DSTATE_MASK	GENMASK(3, 1)
+ #define QCOM_PCIE_SOCCP_DSTATE_D3	BIT(3)
+-
+-/*
+- * Use the DT suspend OPP to retain the PCIe DDR/LLCC sleep-set votes
+- * during s2idle. Suspend-to-RAM tears the link down and keeps dropping
+- * the OPP.
+- */
+-static int qcom_pcie_set_suspend_opp(struct qcom_pcie *pcie)
+-{
+-	struct device *dev = pcie->pci->dev;
+-	struct dev_pm_opp *opp;
+-	unsigned long freq;
+-	u32 state;
+-	int ret;
+-
+-	if (pm_suspend_target_state == PM_SUSPEND_MEM)
+-		return dev_pm_opp_set_opp(dev, NULL);
+-
+-	/*
+-	 * The bootloader's SoCCP needs a DDR vote to resume. Release the
+-	 * floor only after the vendor image parks and the link is down.
+-	 */
+-	if (pcie->pci->suspended && pcie->soccp_dstate &&
+-	    !regmap_read(pcie->soccp_dstate, pcie->soccp_dstate_reg, &state) &&
+-	    (state & QCOM_PCIE_SOCCP_DSTATE_MASK) == QCOM_PCIE_SOCCP_DSTATE_D3) {
+-		ret = dev_pm_opp_set_opp(dev, NULL);
+-		if (!ret)
+-			dev_info_once(dev, "SoCCP in D3, PCIe suspend OPP dropped\n");
+-		return ret;
+-	}
+-
+-	freq = dev_pm_opp_get_suspend_opp_freq(dev);
+-	if (!freq)
+-		return dev_pm_opp_set_opp(dev, NULL);
+-
+-	opp = dev_pm_opp_find_freq_exact(dev, freq, true);
+-	if (IS_ERR(opp))
+-		return PTR_ERR(opp);
+-
+-	ret = dev_pm_opp_set_opp(dev, opp);
+-	dev_pm_opp_put(opp);
+-
+-	return ret;
+-}
++#define QCOM_PCIE_SOCCP_D3_WAIT_US	(10 * USEC_PER_MSEC)
++
++static bool soccp_d3_retry;
++module_param(soccp_d3_retry, bool, 0600);
++MODULE_PARM_DESC(soccp_d3_retry, "Retry SoCCP D3 for up to 10 ms during s2idle");
++
++static bool qcom_pcie_soccp_is_d3(u32 state)
++{
++	return (state & QCOM_PCIE_SOCCP_DSTATE_MASK) == QCOM_PCIE_SOCCP_DSTATE_D3;
++}
++
++static int qcom_pcie_set_suspend_floor(struct device *dev)
++{
++	struct dev_pm_opp *opp;
++	unsigned long freq;
++	int ret;
++
++	freq = dev_pm_opp_get_suspend_opp_freq(dev);
++	if (!freq)
++		return dev_pm_opp_set_opp(dev, NULL);
++
++	opp = dev_pm_opp_find_freq_exact(dev, freq, true);
++	if (IS_ERR(opp))
++		return PTR_ERR(opp);
++
++	ret = dev_pm_opp_set_opp(dev, opp);
++	dev_pm_opp_put(opp);
++
++	return ret;
++}
++
++static int qcom_pcie_set_suspend_opp(struct qcom_pcie *pcie)
++{
++	struct device *dev = pcie->pci->dev;
++	bool retry = READ_ONCE(soccp_d3_retry);
++	u32 first = 0, state;
++	int err, wait = 0, ret;
++	ktime_t start;
++	s64 elapsed;
++	bool drop;
++
++	if (pm_suspend_target_state == PM_SUSPEND_MEM)
++		return dev_pm_opp_set_opp(dev, NULL);
++
++	if (!pcie->soccp_dstate)
++		return qcom_pcie_set_suspend_floor(dev);
++
++	if (!pcie->pci->suspended) {
++		ret = qcom_pcie_set_suspend_floor(dev);
++		dev_info(dev, "SoCCP link retained, floor ret=%d\n", ret);
++		return ret;
++	}
++
++	/* Only retry a valid non-D3 sample. Never use a previous cycle's D3. */
++	start = ktime_get();
++	err = regmap_read(pcie->soccp_dstate, pcie->soccp_dstate_reg, &first);
++	state = first;
++	if (!err && !qcom_pcie_soccp_is_d3(first) && retry &&
++	    pm_suspend_target_state == PM_SUSPEND_TO_IDLE)
++		wait = poll_timeout_us(err = regmap_read(pcie->soccp_dstate,
++							pcie->soccp_dstate_reg, &state),
++				       err || qcom_pcie_soccp_is_d3(state),
++				       200, QCOM_PCIE_SOCCP_D3_WAIT_US, true);
++
++	elapsed = ktime_us_delta(ktime_get(), start);
++	drop = !err && !wait && qcom_pcie_soccp_is_d3(state);
++	ret = drop ? dev_pm_opp_set_opp(dev, NULL) : qcom_pcie_set_suspend_floor(dev);
++	dev_info(dev, "SoCCP link down retry=%d first=%#x last=%#x read=%d poll=%d us=%lld drop=%d ret=%d\n",
++		 retry, first, state, err, wait, elapsed, drop, ret);
++	return ret;
++}
+ 
+ static int qcom_pcie_suspend_noirq(struct device *dev)
+ {
