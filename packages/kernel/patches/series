@@ -408,3 +408,17 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0264-arm64-dts-qcom-describe-sm8750-soccp.patch
 0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch
 0266-clk-qcom-elden-power-off-pcie-gdscs.patch
+
+# Elden LPASS standby test
+eld-llcc-reserve-sm8750-island1.patch
+0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
+0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
+0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
+0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
+0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
+0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
+0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
+0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
+0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch

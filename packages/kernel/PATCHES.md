@@ -1393,6 +1393,43 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/armada-os/armada/pull/723
   upstream: local
   notes: Allows the Elden PCIe controller and PHY domains to power off during suspend so they do not require the suspend vote to exit retention. Other SM8750 boards retain their current domain states.
+- `patches/eld-llcc-reserve-sm8750-island1.patch`
+  source: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+  notes: Backport the SM8750 ISLAND1 reserved-way change before testing LPASS clock release.
+- `patches/0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/cd054a6e272caa97ab808ef6f5588749a1429108
+- `patches/0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/eb667d0fbdd38d5a800b9e7aafc9a6c14530b9bf
+- `patches/0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
+  upstream: https://git.kernel.org/torvalds/c/541735571578b84987868c5662089f73bac36895
+- `patches/0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/b9b23e72abef91ab4689f1467cefc2517042ab26
+- `patches/0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/b05482e7ce1b110f86b08a99768ac41e4c9e4dfa
+- `patches/0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
+  upstream: https://git.kernel.org/torvalds/c/b8ca90fafe6adc401601f91d1394ba76bacf67ed
+- `patches/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
+- `patches/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
+- `patches/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+  upstream: local
+- `patches/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+  upstream: local
+- `patches/0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
