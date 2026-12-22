@@ -30,9 +30,17 @@ class SteamBrightnessUnitTests(unittest.TestCase):
         self.check_compatible(b'lenovo,tb710fu\0qcom,sm8650\0', False)
 
     def test_old_iio_bridge_is_disabled_on_both_new_service_boards(self):
-        text = BRIDGE.read_text()
-        self.assertIn('ConditionFirmware=!device-tree-compatible(lenovo,elden)', text)
-        self.assertIn('ConditionFirmware=!device-tree-compatible(lenovo,baldur)', text)
+        sections = {}
+        section = None
+        for line in BRIDGE.read_text().splitlines():
+            if line.startswith('[') and line.endswith(']'):
+                section = line
+            elif line.startswith('ConditionFirmware='):
+                sections.setdefault(section, []).append(line)
+        self.assertEqual(sections.get('[Unit]'), [
+            'ConditionFirmware=!device-tree-compatible(lenovo,elden)',
+            'ConditionFirmware=!device-tree-compatible(lenovo,baldur)',
+        ])
 
 
 if __name__ == '__main__':

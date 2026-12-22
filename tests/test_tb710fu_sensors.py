@@ -141,7 +141,8 @@ FAKE_LOSETUP = textwrap.dedent('''\
         assert sys.argv[2] == os.environ['FAKE_LOOP']
     else:
         assert sys.argv[1:8] == ['--find', '--show', '--read-only', '--offset',
-                                 os.environ['FAKE_VENDOR_OFFSET'], '--sizelimit', '8192']
+                                 os.environ['FAKE_VENDOR_OFFSET'], '--sizelimit',
+                                 os.environ.get('FAKE_VENDOR_SIZE', '8192')]
         print(os.environ['FAKE_LOOP'])
 ''')
 
@@ -606,6 +607,24 @@ class RealToolsTest(HelperTest):
     @unittest.skip('Baldur RFSA and socinfo contract is exercised with the fake losetup')
     def test_baldur_includes_vendor_adsp_and_socinfo(self):
         pass
+
+    def test_baldur_real_ext4_rfsa_and_socinfo(self):
+        self.compatible.write_bytes(BALDUR)
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        (rfsa / 'fastrpc_shell_0').write_bytes(b'vendor-shell')
+        (self.parts / 'vendor-ext4').touch()
+        self.make_ext4('vendor-ext4', 'vendor')
+        image = (self.parts / 'vendor-ext4').read_bytes()
+        lp_super(self.super, {'vendor_a': [(len(image) // SECTOR, VENDOR_SECTOR)]}, image)
+        loop = self.parts / 'vendor-ext4'
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop),
+                                       FAKE_VENDOR_SIZE=str(len(image))))
+        self.assertEqual((self.state / 'fw/dsp/adsp/sns_tmd3765.so').read_bytes(), b'vendor-als')
+        self.assertEqual((self.state / 'fw/dsp/adsp/fastrpc_shell_0').read_bytes(), b'shell-a')
+        self.assertEqual((self.state / 'fw/socinfo/hw_platform').read_text(), 'QRD\n')
+        self.assertEqual((self.state / 'fw/socinfo/platform_version').read_text(), '131072\n')
+        self.assertEqual(self.partition_hashes(), before)
 
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
