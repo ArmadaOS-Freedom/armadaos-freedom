@@ -350,9 +350,8 @@ if [ -f "${KCONFIG_OVERRIDES}" ]; then
     rm -f "${frag}" "${merge_log}"
 fi
 
-# An overlay may set CONFIG_LOCALVERSION; kernelrelease only sees it once
-# include/config is in sync with the merged .config.
-[ "${#OVERLAY_DIRS[@]}" -eq 0 ] || make "${MAKE_ARGS[@]}" -s syncconfig >/dev/null
+# Finalize shared and overlay Kconfig fragments before reading kernelrelease.
+make "${MAKE_ARGS[@]}" -s syncconfig >/dev/null
 KVER=$(make "${MAKE_ARGS[@]}" -s kernelrelease)
 echo "==> Kernel version: ${KVER}"
 echo "==> Compiler: $(sed -n 's/^CONFIG_CC_VERSION_TEXT="\(.*\)"$/\1/p' .config)"
