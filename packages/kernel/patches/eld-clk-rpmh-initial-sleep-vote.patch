@@ -1,0 +1,73 @@
+From c01a3bc1ac2ad1fa3e5a7ce9e7fbba70bf330140 Mon Sep 17 00:00:00 2001
+From: Travis Geisinger <travis@geisinger.dev>
+Date: Thu, 3 Dec 2026 15:34:18 -0500
+Subject: [PATCH] clk: qcom: clk-rpmh: send initial sleep vote for active-only
+ clocks
+
+When only the active-only (_ao) peer of an RPMh clock is ever prepared,
+c->last_sent_aggr_state starts at 0 and c->aggr_state only sets
+RPMH_WAKE_ONLY_STATE and RPMH_ACTIVE_ONLY_STATE. Because bit 0
+(RPMH_SLEEP_STATE) stays 0 in both, has_state_changed(c,
+RPMH_SLEEP_STATE) returns false and RPMH_SLEEP_STATE is never sent to
+RPMh.
+
+In drivers/soc/qcom/rpmh.c, a cached entry's sleep_val therefore remains
+UINT_MAX, causing is_req_valid() in rpmh_flush() to skip the resource
+completely. Meanwhile the RPMH_ACTIVE_ONLY_STATE write already latched
+the clock on in VRM/ARC hardware, leaving the clock enabled across
+system sleep (for example rfclka1 on SM8750 WCN7860, blocking XO
+shutdown / AOSD).
+
+Track whether an RPMH_SLEEP_STATE vote has been cached for the clock
+pair and send RPMH_SLEEP_STATE = 0 on the first enable when only the
+active-only peer is requested. Also explicitly assign cmd.data on each
+iteration so a cleared state cannot inherit a prior iteration's on_val.
+
+Made with Gemini Neon.
+
+Origin: https://github.com/denialwm/linux-perpetua/commit/c01a3bc1ac2a
+
+---
+diff --git a/drivers/clk/qcom/clk-rpmh.c b/drivers/clk/qcom/clk-rpmh.c
+index 2dfd8764380528..740ed764d5b858 100644
+--- a/drivers/clk/qcom/clk-rpmh.c
++++ b/drivers/clk/qcom/clk-rpmh.c
+@@ -45,6 +45,7 @@ struct bcm_db {
+  * @last_sent_aggr_state: rpmh clock last aggr state sent to RPMh
+  * @valid_state_mask:	mask to determine the state of the rpmh clock
+  * @unit:		divisor to convert rate to rpmh msg in magnitudes of Khz
++ * @sleep_sent:		whether an RPMH_SLEEP_STATE vote has been sent to RPMh
+  * @dev:		device to which it is attached
+  * @peer:		pointer to the clock rpmh sibling
+  */
+@@ -59,6 +60,7 @@ struct clk_rpmh {
+ 	u32 last_sent_aggr_state;
+ 	u32 valid_state_mask;
+ 	u32 unit;
++	bool sleep_sent;
+ 	struct device *dev;
+ 	struct clk_rpmh *peer;
+ };
+@@ -163,9 +165,10 @@ static int clk_rpmh_send_aggregate_command(struct clk_rpmh *c)
+ 	on_val = c->res_on_val;
+ 
+ 	for (; state <= RPMH_ACTIVE_ONLY_STATE; state++) {
+-		if (has_state_changed(c, state)) {
+-			if (cmd_state & BIT(state))
+-				cmd.data = on_val;
++		if (has_state_changed(c, state) ||
++		    (state == RPMH_SLEEP_STATE && !c->sleep_sent &&
++		     (cmd_state & BIT(RPMH_ACTIVE_ONLY_STATE)))) {
++			cmd.data = (cmd_state & BIT(state)) ? on_val : 0;
+ 
+ 			wait = cmd_state && state == RPMH_ACTIVE_ONLY_STATE;
+ 			ret = clk_rpmh_send(c, state, &cmd, wait);
+@@ -181,6 +184,8 @@ static int clk_rpmh_send_aggregate_command(struct clk_rpmh *c)
+ 
+ 	c->last_sent_aggr_state = c->aggr_state;
+ 	c->peer->last_sent_aggr_state = c->last_sent_aggr_state;
++	if (cmd_state & BIT(RPMH_ACTIVE_ONLY_STATE))
++		c->sleep_sent = c->peer->sleep_sent = true;
+ 
+ 	return 0;
+ }

@@ -1527,3 +1527,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.
+
+- `patches/eld-clk-rpmh-initial-sleep-vote.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/c01a3bc1ac2a
+  upstream: local
+  notes: Send the initial sleep vote for active-only RPMh clocks.
+
+- `patches/eld-sm8750-bcm-sleep-votes.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/1b76995c62fa
+  upstream: local
+  notes: Match the vendor SM8750 BCM settings. The existing LLCC ISLAND1 patch is retained.
