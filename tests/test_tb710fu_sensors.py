@@ -215,6 +215,9 @@ class HelperTest(unittest.TestCase):
         (config / 'json.lst').write_text('lanai_bmi3x0_0.json\n')
         (config / 'subdir').mkdir()
         (self.vendor / 'etc/sensors/sns_reg_config').write_text('reg config')
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        rfsa.mkdir(parents=True)
+        (rfsa / 'sns_tmd3765.so').write_bytes(b'vendor-als')
         self.super = self.parts / 'super'
         self.write_super()
 
@@ -479,6 +482,31 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.partition_hashes(), before)
         self.assertIn('losetup --detach ' + str(loop), self.log.read_text())
 
+    def test_baldur_includes_vendor_adsp_and_socinfo(self):
+        self.compatible.write_bytes(BALDUR)
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        (rfsa / 'fastrpc_shell_0').write_bytes(b'vendor-shell')
+        image = bytearray(16 * SECTOR)
+        struct.pack_into('<H', image, 1080, 0xEF53)
+        lp_super(self.super, {'vendor_a': [(16, VENDOR_SECTOR)]}, image)
+        loop = self.root / 'loop'
+        loop.write_text(str(self.vendor))
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop)))
+        self.assertEqual((self.state / 'fw/dsp/adsp/sns_tmd3765.so').read_bytes(), b'vendor-als')
+        self.assertEqual((self.state / 'fw/dsp/adsp/fastrpc_shell_0').read_bytes(), b'shell-a')
+        expected = {
+            'soc_id': '661\n', 'revision': '2.0\n', 'family': 'Snapdragon\n',
+            'machine': 'SM8850P\n', 'hw_platform': 'QRD\n',
+            'platform_version': '131072\n', 'platform_subtype_id': '0\n',
+            'platform_subtype': 'Default\n',
+        }
+        for name, content in expected.items():
+            self.assertEqual((self.state / 'fw/socinfo' / name).read_text(), content)
+        self.assertEqual((self.state / 'registry/registry/lanai_bmi3x0_0.json.cal').read_text(),
+                         '{"bias":1}')
+        self.assertEqual(self.partition_hashes(), before)
+
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
         self.write_super(tag=b'build-2')
@@ -573,6 +601,10 @@ class RealToolsTest(HelperTest):
 
     @unittest.skip('Baldur loop-device contract is exercised with the fake losetup')
     def test_baldur_reads_ext4_vendor_without_writing_stock_partitions(self):
+        pass
+
+    @unittest.skip('Baldur RFSA and socinfo contract is exercised with the fake losetup')
+    def test_baldur_includes_vendor_adsp_and_socinfo(self):
         pass
 
     def test_failed_extraction_keeps_previous_files(self):
