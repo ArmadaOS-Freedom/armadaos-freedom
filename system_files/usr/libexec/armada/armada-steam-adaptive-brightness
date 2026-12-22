@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Connect Steam's Game Mode display setting to the Elden light sensor."""
+"""Connect Steam's Game Mode display setting to a supported Y700 light sensor."""
 
 import json
 import logging

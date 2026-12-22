@@ -1,7 +1,8 @@
 [Unit]
 Description=SensorProxy light sensor bridge for Steam adaptive brightness
-# Elden uses the Game Mode service, which claims the light sensor on demand.
+# Elden and Baldur use the Game Mode service, which claims the light sensor on demand.
 ConditionFirmware=!device-tree-compatible(lenovo,elden)
+ConditionFirmware=!device-tree-compatible(lenovo,baldur)
 Wants=iio-sensor-proxy.service
 After=iio-sensor-proxy.service
 

@@ -7,7 +7,7 @@ configuration and registry. They are Lenovo's files, partly calibrated per
 unit, so the image does not carry them: this helper copies them on the device,
 read-only, from the running Android slot:
 
-  dsp_<slot>:/adsp                          -> fw/dsp/adsp/
+  dsp_<slot>:/adsp + vendor_<slot>:/lib/rfsa/adsp -> fw/dsp/adsp/
   super:vendor_<slot>:/etc/sensors/config/  -> fw/sensors/config/
   super:vendor_<slot>:/etc/sensors/sns_reg_config -> fw/sensors/sns_reg.conf
   persist:/sensors/registry/                -> registry/ (first run only)
@@ -16,12 +16,15 @@ The sensor hub writes its registry, so registry/ is a writable copy that the
 hub keeps; persist itself is never written. Every partition is opened
 read-only: GPT attributes come from udev, the dynamic partition table of super
 is parsed here, ext4 is read with debugfs (no -w) and EROFS with dump.erofs.
-Elden uses a read-only loop device for its ext4 vendor extent.
+Elden and Baldur use a read-only loop device for their ext4 vendor extents.
+Baldur additionally needs the vendor RFSA libraries and the QRD socinfo values
+from its vendor devicetree so the sensor hub can load physical sensor drivers.
 
 fw/ is extracted again when the slot, the dsp partition or the vendor sensor
 files change; a stamp records what it was made from. Every copy is checked
 against the source listing before it replaces the previous one. Each invocation
-is restricted to its corresponding board. Elden is selected with --elden.
+is restricted to its corresponding board. Elden is selected with --elden,
+and Baldur with --baldur.
 """
 
 import hashlib
@@ -36,6 +39,17 @@ import tempfile
 
 MODEL = b'lenovo,tb710fu'
 ELDEN_MODEL = b'lenovo,elden'
+BALDUR_MODEL = b'lenovo,baldur'
+BALDUR_SOCINFO = {
+    'soc_id': '661\n',
+    'revision': '2.0\n',
+    'family': 'Snapdragon\n',
+    'machine': 'SM8850P\n',
+    'hw_platform': 'QRD\n',
+    'platform_version': '131072\n',
+    'platform_subtype_id': '0\n',
+    'platform_subtype': 'Default\n',
+}
 DT_COMPATIBLE = os.environ.get('TB710FU_DT_COMPATIBLE',
                                '/sys/firmware/devicetree/base/compatible')
 PARTLABEL_DIR = os.environ.get('TB710FU_PARTLABEL_DIR', '/dev/disk/by-partlabel')
@@ -383,6 +397,25 @@ def vendor_ext4_sensor_files(super_path, offset, size, state):
         subprocess.run([LOSETUP, '--detach', loop], check=True)
 
 
+def vendor_ext4_adsp_files(super_path, offset, size, state):
+    """Vendor RFSA libraries, keyed by path below fw/dsp/adsp."""
+    loop = subprocess.check_output(
+        [LOSETUP, '--find', '--show', '--read-only', '--offset', str(offset),
+         '--sizelimit', str(size), super_path], text=True).strip()
+    try:
+        with tempfile.TemporaryDirectory(prefix='.rfsa-', dir=state) as tmp:
+            root = debugfs_rdump(loop, '/lib/rfsa/adsp', tmp)
+            files = {}
+            for parent, _, names in os.walk(root):
+                for name in names:
+                    path = os.path.join(parent, name)
+                    with open(path, 'rb') as source:
+                        files[os.path.relpath(path, root)] = source.read()
+            return files
+    finally:
+        subprocess.run([LOSETUP, '--detach', loop], check=True)
+
+
 def files_sha256(files):
     h = hashlib.sha256()
     for name in sorted(files):
@@ -391,10 +424,24 @@ def files_sha256(files):
     return h.hexdigest()
 
 
-def fw_complete(fw):
-    return (os.path.isdir(os.path.join(fw, 'dsp/adsp'))
-            and os.path.isdir(os.path.join(fw, 'sensors/config'))
-            and os.path.isfile(os.path.join(fw, 'sensors/sns_reg.conf')))
+def fw_complete(fw, adsp_files=None, socinfo=None):
+    complete = (os.path.isdir(os.path.join(fw, 'dsp/adsp'))
+                and os.path.isdir(os.path.join(fw, 'sensors/config'))
+                and os.path.isfile(os.path.join(fw, 'sensors/sns_reg.conf')))
+    if not complete:
+        return False
+    for name in adsp_files or {}:
+        if not os.path.isfile(os.path.join(fw, 'dsp/adsp', name)):
+            return False
+    for name, text in (socinfo or {}).items():
+        path = os.path.join(fw, 'socinfo', name)
+        try:
+            with open(path, 'rb') as current:
+                if current.read() != text.encode():
+                    return False
+        except OSError:
+            return False
+    return True
 
 
 def read_stamp(fw):
@@ -428,11 +475,24 @@ def replace_dir(staged, target):
     shutil.rmtree(old, ignore_errors=True)
 
 
-def extract_fw(fw, stamp, dsp, sensor_files):
+def extract_fw(fw, stamp, dsp, sensor_files, adsp_files=None, socinfo=None):
     staged = tempfile.mkdtemp(prefix='.fw-', dir=os.path.dirname(fw))
     try:
         os.makedirs(os.path.join(staged, 'dsp'))
         debugfs_rdump(dsp, '/adsp', os.path.join(staged, 'dsp'))
+        # The dsp partition wins collisions, as in the working Baldur tree.
+        for name, data in (adsp_files or {}).items():
+            path = os.path.join(staged, 'dsp/adsp', name)
+            if os.path.exists(path):
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(data)
+        for name, text in (socinfo or {}).items():
+            path = os.path.join(staged, 'socinfo', name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
         os.makedirs(os.path.join(staged, 'sensors/config'))
         for name, data in sensor_files.items():
             path = os.path.join(staged, 'sensors', name)
@@ -460,14 +520,20 @@ def copy_registry(registry, persist):
 
 
 def main(args):
-    if args not in ([], ['--elden']):
-        raise PrepareError('usage: tb710fu-sensors-prepare [--elden]')
-    model = ELDEN_MODEL if args else MODEL
+    if args not in ([], ['--elden'], ['--baldur']):
+        raise PrepareError('usage: tb710fu-sensors-prepare [--elden|--baldur]')
+    model = (ELDEN_MODEL if args == ['--elden'] else
+             BALDUR_MODEL if args == ['--baldur'] else MODEL)
     if not model_matches(model):
         log('skip: not ' + model.decode())
         return 0
 
-    default_state = '/var/lib/tb322fc-sensors' if model == ELDEN_MODEL else '/var/lib/tb710fu-sensors'
+    state_defaults = {
+        MODEL: '/var/lib/tb710fu-sensors',
+        ELDEN_MODEL: '/var/lib/tb322fc-sensors',
+        BALDUR_MODEL: '/var/lib/tb323fu-sensors',
+    }
+    default_state = state_defaults[model]
     state = os.environ.get('ARMADA_SSC_STATE', os.environ.get('TB710FU_SENSORS_STATE', default_state))
     os.makedirs(state, mode=0o700, exist_ok=True)
     os.chmod(state, 0o700)
@@ -482,23 +548,31 @@ def main(args):
     filesystem = vendor_filesystem(super_path, vendor_offset)
     if filesystem == 'erofs':
         sensor_files = vendor_sensor_files(super_path, vendor_offset)
-    elif filesystem == 'ext4' and model == ELDEN_MODEL:
+    elif filesystem == 'ext4' and model in (ELDEN_MODEL, BALDUR_MODEL):
         sensor_files = vendor_ext4_sensor_files(super_path, vendor_offset, vendor_size, state)
     else:
         raise PrepareError('vendor is not erofs (%s)' % filesystem)
+    adsp_files = vendor_ext4_adsp_files(super_path, vendor_offset, vendor_size, state) \
+        if model == BALDUR_MODEL else {}
+    socinfo = BALDUR_SOCINFO if model == BALDUR_MODEL else {}
     stamp = {
         'version': STAMP_VERSION,
         'slot': slot,
         'dsp_sha256': file_sha256(dsp),
         'vendor_sensors_sha256': files_sha256(sensor_files),
     }
+    if model == BALDUR_MODEL:
+        stamp.update({
+            'vendor_adsp_sha256': files_sha256(adsp_files),
+            'socinfo_sha256': files_sha256({name: text.encode() for name, text in socinfo.items()}),
+        })
 
     fw = os.path.join(state, 'fw')
     recover_dir(fw)
-    if fw_complete(fw) and read_stamp(fw) == stamp:
+    if fw_complete(fw, adsp_files, socinfo) and read_stamp(fw) == stamp:
         log('sensor files of slot %s are current' % slot)
     else:
-        extract_fw(fw, stamp, dsp, sensor_files)
+        extract_fw(fw, stamp, dsp, sensor_files, adsp_files, socinfo)
         log('sensor files extracted from slot ' + slot)
 
     registry = os.path.join(state, 'registry')
