@@ -8,6 +8,7 @@ from threading import Lock
 import time
 
 from armada_apps.proc import clean_env
+from wuji_sim import activate_primary, read_slots, status_for_slots
 
 
 PROFILE = "33e9e3dc-08a5-4b47-a471-2ec49621ac24"
@@ -16,8 +17,9 @@ BOARD = Path("/sys/firmware/devicetree/base/compatible")
 NMCLI = "/usr/bin/nmcli"
 MMCLI = "/usr/bin/mmcli"
 IP = "/usr/sbin/ip"
+SYSTEMCTL = "/usr/bin/systemctl"
 BUSCTL = "/usr/bin/busctl"
-QMICLI = "/usr/sbin/qmicli"
+QMICLI = "/usr/bin/qmicli" if Path("/usr/bin/qmicli").is_file() else "/usr/sbin/qmicli"
 NM_BUS = "org.freedesktop.NetworkManager"
 SIGNAL_RANGES = {
     "rsrp": (-160, -30), "rsrq": (-45, 15), "rssi": (-130, -20), "snr": (-35, 60),
@@ -56,7 +58,7 @@ def mm(*args):
     return json.loads(result.stdout)
 
 
-def modem():
+def modem(*, require_identifier=True):
     if not Path(MMCLI).is_file():
         return None
     found = []
@@ -67,7 +69,7 @@ def modem():
         generic = result.get("generic", {})
         if (generic.get("plugin") == "qcom-soc"
                 and str(generic.get("primary-port", "")).startswith("qrtr")
-                and re.fullmatch(r"[a-f0-9]{40}", str(generic.get("device-identifier", "")))):
+                and (not require_identifier or re.fullmatch(r"[a-f0-9]{40}", str(generic.get("device-identifier", ""))))):
             found.append(result)
     return found[0] if len(found) == 1 else None
 
@@ -180,14 +182,19 @@ def get_status():
         mobile_interface = nm("--get-values", "GENERAL.IP-IFACE", "device", "show", device) if device else None
         status["ipv4"] = route_type("-4", "1.1.1.1", mobile_interface)
         status["ipv6"] = route_type("-6", "2606:4700:4700::1111", mobile_interface)
-        radio = modem()
-        status["canChoose"] = exists or radio is not None
+        radio = modem(require_identifier=False)
+        generic = radio.get("generic", {}) if radio else {}
+        valid_identifier = bool(re.fullmatch(r"[a-f0-9]{40}", str(generic.get("device-identifier", ""))))
+        status["canChoose"] = exists or valid_identifier
         if exists:
             status["apn"] = setting("gsm.apn")
-        if not radio:
+        if not radio or generic.get("state") == "failed":
+            sim_status = status_for_slots(read_slots(command, QMICLI))
+            if sim_status:
+                status.update(sim_status)
+            elif generic.get("state-failed-reason") == "sim-missing":
+                status.update(state="sim_wait", canDial=False)
             return status
-
-        generic = radio["generic"]
         gpp = radio.get("3gpp", {})
         state = generic.get("state")
         tech = generic.get("access-technologies", []) or []
@@ -199,7 +206,7 @@ def get_status():
                 "disconnecting": "disconnecting",
                 "failed": "unavailable",
             }.get(state, "disconnected"),
-            "canDial": state not in {"locked", "failed", "initializing", "connecting", "disconnecting"},
+            "canDial": valid_identifier and state not in {"locked", "failed", "initializing", "connecting", "disconnecting"},
             "operator": None if gpp.get("operator-name") in {"--", "unknown"} else gpp.get("operator-name"),
             "technology": "5G" if "5gnr" in tech else "4G" if "lte" in tech else
                           "3G" if {"umts", "hsdpa", "hsupa", "hspa", "hspa+"}.intersection(tech) else
@@ -341,16 +348,31 @@ def activate_mobile_profile(radio, apn, *, temporary):
         raise RuntimeError("Mobile data is connected, but the settings could not be saved") from error
 
 
-def set_dial(connected, apn, *, temporary=False):
+def set_dial(connected, apn, *, sim_slot=None, temporary=False):
     require_board()
     if type(connected) is not bool or not valid_apn(apn):
         raise ValueError("Invalid mobile dial request")
+    if sim_slot is not None and (type(sim_slot) is not int or not 1 <= sim_slot <= 5):
+        raise ValueError("Invalid SIM slot")
     with PROFILE_LOCK:
         if connected:
             if active_device() or (profile_exists() and active_profile_path()):
                 return
             if nm("radio", "wwan") != "enabled":
                 nm("radio", "wwan", "on")
+            radio = modem(require_identifier=False)
+            generic = radio.get("generic", {}) if radio else {}
+            sim = generic.get("sim", "") or ""
+            if sim_slot is not None or not re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", sim):
+                # A failed ModemManager object may outlive a SIM insertion.
+                # Refresh discovery only during an explicit dial attempt.
+                if len(mm("--list-modems").get("modem-list", [])) > (1 if radio else 0):
+                    raise RuntimeError("Another modem is present")
+                newly_selected = activate_primary(command, QMICLI, sim_slot)
+                if newly_selected or generic.get("state") == "failed" or (radio and not generic.get("sim")):
+                    restarted = command(SYSTEMCTL, "restart", "ModemManager.service", timeout=20)
+                    if restarted.returncode:
+                        raise RuntimeError("ModemManager could not reopen the selected SIM")
             activate_mobile_profile(wait_registered(), apn, temporary=temporary)
         elif profile_exists():
             modify_profile("connection.autoconnect", "no", temporary=temporary)

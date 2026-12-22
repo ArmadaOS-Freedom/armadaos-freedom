@@ -10,7 +10,9 @@ const labels = {
   connecting: "正在拨号",
   connected: "移动数据已连接",
   disconnecting: "正在断开",
-  disconnected: "移动数据已断开",
+  disconnected: "移动数据未连接",
+  no_sim: "无 SIM 卡",
+  sim_wait: "SIM 卡正在初始化",
   locked: "SIM 卡已锁定",
   unavailable: "移动通信服务未就绪",
 };
@@ -28,6 +30,7 @@ type Status = MobileDetails & {
   state: keyof typeof labels;
   canDial?: boolean;
   canChoose?: boolean;
+  simChoices?: number[];
   preferred?: Priority;
   ipv4?: Network | null;
   ipv6?: Network | null;
@@ -51,7 +54,12 @@ function MobilePanel() {
   const [error, setError] = useState<string>();
   const [draft, setDraft] = useState<string>();
   const [showDetails, setShowDetails] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState<number>();
   const connected = status?.state === "connected";
+  const simChoices = status?.simChoices ?? [];
+  const simSlot = simChoices.length === 1 ? simChoices[0]
+    : selectedSlot !== undefined && simChoices.includes(selectedSlot) ? selectedSlot : undefined;
+  const needsSlot = !connected && simChoices.length > 1 && simSlot === undefined;
   const apn = draft ?? status?.apn ?? "";
   const measurements = Object.entries(status?.signal ?? {});
   const validApn = !apn || (apn.length <= 63 && /^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$/.test(apn));
@@ -78,11 +86,11 @@ function MobilePanel() {
   }, [pending]);
 
   async function changeDial() {
-    if (!status?.canDial || pending || (!connected && !validApn)) return;
+    if (!status?.canDial || pending || needsSlot || (!connected && !validApn)) return;
     setError(undefined);
     setPending("dial");
     try {
-      setStatus(await call<[boolean, string], Status>("set_dial", !connected, apn));
+      setStatus(await call<[boolean, string, number | null], Status>("set_dial", !connected, apn, simSlot ?? null));
       setDraft(undefined);
     } catch {
       setError(connected ? "断开失败，请查看连接状态。" : "拨号失败，请检查 SIM 卡和 APN。");
@@ -145,10 +153,22 @@ function MobilePanel() {
             </div>
           </div>
         </PanelSectionRow>
+        {!connected && simChoices.length > 1 && (
+          <PanelSectionRow>
+            <Focusable flow-children="right" style={{ display: "flex", gap: 8 }}>
+              {simChoices.map((number) => (
+                <DialogButton key={number} style={{ flex: 1 }} disabled={!!pending}
+                  aria-pressed={simSlot === number} onClick={() => setSelectedSlot(number)}>
+                  {simSlot === number ? "✓ " : ""}卡槽 {number}
+                </DialogButton>
+              ))}
+            </Focusable>
+          </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <DialButton style={fullButtonStyle}
-            disabled={!status.canDial || !!pending || (!connected && !validApn)} onClick={changeDial}>
-            {dialLabel}
+            disabled={!status.canDial || !!pending || needsSlot || (!connected && !validApn)} onClick={changeDial}>
+            {needsSlot ? "请选择 SIM 卡" : dialLabel}
           </DialButton>
         </PanelSectionRow>
       </PanelSection>
@@ -191,7 +211,7 @@ function MobilePanel() {
           <>
             <PanelSectionRow>
               <dl data-armada-mobile-details style={detailsStyle}>
-                <Detail label="SIM 卡">{Number(status.simSlot) > 0 ? "卡槽 " + status.simSlot : "等待识别"}</Detail>
+                <Detail label="SIM 卡">{status.state === "no_sim" ? "无 SIM 卡" : Number(status.simSlot) > 0 ? "卡槽 " + status.simSlot : "等待识别"}</Detail>
                 <Detail label="注册状态">{registration[status.registration ?? ""] ?? "未上报"}</Detail>
                 <Detail label="数据服务">{packetService[status.packetService ?? ""] ?? "未上报"}</Detail>
                 <Detail label="服务频段">{status.bands?.join(" / ") || "未上报"}</Detail>
