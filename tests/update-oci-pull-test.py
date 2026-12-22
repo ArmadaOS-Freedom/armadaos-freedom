@@ -276,12 +276,24 @@ class UpdateOciPullTest(unittest.TestCase):
             bad_work = base / "work-bad"
             bad_work.mkdir(mode=0o700)
 
-            with self.assertRaises(image_source.ImageSourceError) as caught:
+            with self.assertRaises(image_source.ImageSourceError) as caught, \
+                 mock.patch.object(image_source, "_sleep") as sleep:
                 image_source._import_verified(
                     destination, origin, bad_work, expected,
                     lambda stage, digest: self._validate_metadata(stage, digest, meta),
                 )
             diagnostic = str(caught.exception)
+            # Depending on the importer, the corrupted layer either fails the
+            # pull command (retried in the same stage, every attempt's log
+            # kept, the last error surfaced) or yields a different commit,
+            # which is rejected without any retry.
+            retried = isinstance(caught.exception, image_source.CommandFailedError)
+            retries = len(image_source._PULL_RETRY_DELAYS) if retried else 0
+            self.assertEqual(sleep.call_count, retries, diagnostic)
+            for attempt in range(1, len(image_source._PULL_RETRY_DELAYS) + 1):
+                self.assertEqual(
+                    (bad_work / f"pull-{attempt}.log").is_file(), attempt <= retries, diagnostic,
+                )
             self.assertFalse((bad_work / "commit").exists(), diagnostic)
             self.assertFalse((bad_work / "import.log").exists(), diagnostic)
             self.assertTrue((bad_work / "init.log").is_file(), diagnostic)

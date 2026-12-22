@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 from .boot_context import _read_regular
@@ -21,6 +22,12 @@ from .deployment_store import (
 from .signature import DEFAULT_TRUSTED_KEY
 
 _PULL_TIMEOUT = 7200
+# A pull that exits with an error (for example a dropped connection while a
+# 6+ GB image streams in) is retried in the same staging repository, where the
+# layers already committed by an earlier attempt are reused instead of being
+# downloaded again.  Timeouts, signals and spawn failures are not retried.
+_PULL_RETRY_DELAYS = (15, 60)
+_sleep = time.sleep
 _ENV = {
     "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
     "LC_ALL": "C",
@@ -32,6 +39,14 @@ _log = logging.getLogger("armada.image_source")
 
 class ImageSourceError(RuntimeError):
     pass
+
+
+class CommandFailedError(ImageSourceError):
+    """A command ran to completion but returned a non-zero status."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
 
 
 def _paths(sysroot_path, work_dir):
@@ -89,7 +104,9 @@ def _run_command(command, log_path):
             _kill_group(process)
             raise
     if status != 0:
-        raise ImageSourceError(f"command failed with status {status}; log {log_path}")
+        raise CommandFailedError(
+            f"command failed with status {status}; log {log_path}", status
+        )
     return log_path
 
 
@@ -101,6 +118,108 @@ def _pull(repo, pull_ref, work):
         str(repo), pull_ref,
     ]
     return _run_command(command, work / "pull.log")
+
+
+_LAYER_REF_PREFIX = "ostree/container/blob/"
+_LAYER_IN_ERROR = re.compile(rb"layer blob (sha256:[0-9a-f]{64})")
+
+
+def _layer_refs(repo):
+    """Return the container layer refs present in a staging repository."""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/ostree", "refs", f"--repo={repo}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=_ENV, shell=False,
+            timeout=300, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ImageSourceError(f"cannot list staging refs in {repo}: {exc}") from exc
+    if result.returncode != 0:
+        raise ImageSourceError(
+            f"cannot list staging refs in {repo}: status {result.returncode}"
+        )
+    return {
+        line.strip() for line in result.stdout.decode("utf-8", "replace").splitlines()
+        if line.strip().startswith(_LAYER_REF_PREFIX)
+    }
+
+
+def _layer_ref(digest):
+    return _LAYER_REF_PREFIX + digest.decode("ascii").replace(":", "_3A_")
+
+
+def _drop_failed_layers(repo, before, log_path):
+    """Forget layers the failed attempt may have committed unverified.
+
+    The importer commits a layer before its blob digest is confirmed, so a
+    layer that failed verification can already be present under its declared
+    digest and would be skipped by the next attempt.  Refs created by the
+    failed attempt for layers named in its error are deleted; when the error
+    names no layer, every ref the attempt created is deleted.  Layers that
+    completed in earlier attempts are kept.
+    """
+    added = _layer_refs(repo) - before
+    if not added:
+        return []
+    try:
+        with open(log_path, "rb") as log:
+            text = log.read()
+    except OSError as exc:
+        raise ImageSourceError(f"cannot read pull log {log_path}: {exc}") from exc
+    named = {_layer_ref(m.group(1)) for m in _LAYER_IN_ERROR.finditer(text)}
+    doomed = sorted(added & named) if named else sorted(added)
+    for ref in doomed:
+        try:
+            result = subprocess.run(
+                ["/usr/bin/ostree", "refs", f"--repo={repo}", "--delete", ref],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, env=_ENV, shell=False,
+                timeout=300, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ImageSourceError(f"cannot delete staging ref {ref}: {exc}") from exc
+        if result.returncode != 0:
+            raise ImageSourceError(
+                f"cannot delete staging ref {ref}: status {result.returncode}"
+            )
+    return doomed
+
+
+def _pull_with_retry(repo, pull_ref, work):
+    """Run ``_pull`` into one staging repo, retrying ordinary failures.
+
+    Only a pull that exited by itself with a positive status is retried.  The
+    previous attempt's log is kept as ``pull-<n>.log``, layers it may have
+    committed without verification are forgotten, and any digest file is
+    removed so that only a completed attempt can report a commit.
+    """
+    work = Path(work)
+    attempts = len(_PULL_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        before = _layer_refs(repo)
+        try:
+            return _pull(repo, pull_ref, work)
+        except CommandFailedError as exc:
+            if exc.status <= 0 or attempt == attempts:
+                raise
+            delay = _PULL_RETRY_DELAYS[attempt - 1]
+            kept = work / f"pull-{attempt}.log"
+            try:
+                os.rename(work / "pull.log", kept)
+                (work / "commit").unlink(missing_ok=True)
+            except OSError as move_exc:
+                raise ImageSourceError(
+                    f"cannot prepare pull retry after {exc}: {move_exc}"
+                ) from exc
+            dropped = _drop_failed_layers(repo, before, kept)
+            _log.warning(
+                "image pull attempt %d/%d failed (%s); dropped %d unverified "
+                "layer ref(s); retrying in %ds with the same staging repository",
+                attempt, attempts, exc, len(dropped), delay,
+            )
+            _sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def _read_commit(work):
@@ -155,7 +274,7 @@ def _import_verified(destination_repo, pull_ref, work, expected_commit, validate
             ["/usr/bin/ostree", "init", f"--repo={stage}", "--mode=bare"],
             work / "init.log",
         )
-        pull_log = _pull(stage, pull_ref, work)
+        pull_log = _pull_with_retry(stage, pull_ref, work)
         digest = _read_commit(work)
         if digest != expected_commit:
             raise ImageSourceError(f"pulled commit does not match channel; log {pull_log}")
