@@ -189,7 +189,7 @@ systemctl enable inputplumber.service
 systemctl enable armada-g9-double-home.service
 systemctl enable armada-guestos.service
 systemctl enable usr-share-guestos-android.mount
-systemctl enable armada-device-quirks.service
+systemctl enable armada-device-quirks.service armada-wuji-network.service
 systemctl enable armada-rgb.service
 systemctl enable armada-rgb-brightness-watch.service
 systemctl enable armada-rgb-brightness-watch.path

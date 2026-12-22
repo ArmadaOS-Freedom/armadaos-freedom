@@ -34,6 +34,11 @@
       "name": "Armada Emulation",
       "directory": "armada-emulation",
       "packagePath": "decky/armada-emulation/package.json"
+    },
+    {
+      "name": "移动通信",
+      "directory": "armada-mobile",
+      "packagePath": "decky/armada-mobile/package.json"
     }
   ]
 }

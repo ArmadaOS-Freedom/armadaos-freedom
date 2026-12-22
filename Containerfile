@@ -105,6 +105,11 @@ COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
 RUN npm test && npm run build
+WORKDIR /build/armada-mobile
+COPY decky/armada-mobile/package.json decky/armada-mobile/package-lock.json ./
+RUN npm ci
+COPY decky/armada-mobile/ ./
+RUN npm run build
 WORKDIR /build/armada-emulation
 COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
 RUN npm ci
@@ -271,6 +276,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=hexagonrpc,source=/rpms,target=/packages/hexagonrpc \
     --mount=type=bind,from=iio-sensor-proxy,source=/rpms,target=/packages/iio-sensor-proxy \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-mobile/dist,target=/packages/decky-mobile-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
     --mount=type=secret,id=wuji_touch_decoder \
