@@ -24,7 +24,8 @@ DTS_PATCH = REPO / 'packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch'
 
 TB710FU = b'lenovo,tb710fu\0qcom,sm8650\0'
 ELDEN = b'lenovo,elden\0qcom,sm8750\0'
-OTHER = b'lenovo,baldur\0qcom,kaanapali\0'
+BALDUR = b'lenovo,baldur\0qcom,kaanapali\0'
+OTHER = b'lenovo,unsupported\0qcom,unknown\0'
 ACTIVE = (1 << 50) | (1 << 54) | (3 << 48)
 INACTIVE = (1 << 55)
 SECTOR = 512
@@ -454,6 +455,21 @@ class HelperTest(unittest.TestCase):
         loop.write_text(str(self.vendor))
         before = self.partition_hashes()
         self.assert_ok(self.run_helper(args=['--elden'], FAKE_LOOP=str(loop)))
+        self.assertEqual((self.state / 'fw/sensors/sns_reg.conf').read_text(), 'reg config')
+        self.assertTrue((self.state / 'fw/sensors/config/json.lst').is_file())
+        self.assertTrue((self.state / 'registry/sns_reg_version').is_file())
+        self.assertEqual(self.partition_hashes(), before)
+        self.assertIn('losetup --detach ' + str(loop), self.log.read_text())
+
+    def test_baldur_reads_ext4_vendor_without_writing_stock_partitions(self):
+        self.compatible.write_bytes(BALDUR)
+        image = bytearray(16 * SECTOR)
+        struct.pack_into('<H', image, 1080, 0xEF53)
+        lp_super(self.super, {'vendor_a': [(16, VENDOR_SECTOR)]}, image)
+        loop = self.root / 'loop'
+        loop.write_text(str(self.vendor))
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop)))
         self.assertEqual((self.state / 'fw/sensors/sns_reg.conf').read_text(), 'reg config')
         self.assertTrue((self.state / 'fw/sensors/config/json.lst').is_file())
         self.assertTrue((self.state / 'registry/sns_reg_version').is_file())
