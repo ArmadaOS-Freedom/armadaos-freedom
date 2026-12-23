@@ -1,0 +1,365 @@
+Subject: [PATCH] remoteproc: qcom: add opt-in SoCCP diagnostics for Elden
+
+Expose a root-only paired SMP2P request after successful PAS handover.
+Retain power and bandwidth on uncertain sleep, and trace the TCSR at
+s2idle boundaries independently of active requests. Leave boot voting
+and the final PCIe D3 gate intact. Older device trees skip the interface.
+
+Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/remoteproc/qcom_q6v5_pas.c
+---
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -12,7 +12,9 @@
+ #include <linux/firmware.h>
+ #include <linux/interconnect.h>
+ #include <linux/interrupt.h>
++#include <linux/io.h>
+ #include <linux/iommu.h>
++#include <linux/iopoll.h>
+ #include <linux/kernel.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+@@ -30,6 +32,9 @@
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+ 
++#include <linux/suspend.h>
++#include <trace/events/power.h>
++
+ #include "qcom_common.h"
+ #include "qcom_pil_info.h"
+ #include "qcom_q6v5.h"
+@@ -127,6 +132,12 @@
+ 	struct regmap *dstate;
+ 	u32 dstate_reg;
+ 	bool boot_voted;
++	void __iomem *soccp_spare;
++	bool soccp_requested;
++	bool soccp_held;
++	bool soccp_tracing;
++	int soccp_pong_irq;
++	atomic_t soccp_pongs;
+ };
+ 
+ static void qcom_pas_segment_dump(struct rproc *rproc,
+@@ -417,12 +428,278 @@
+ 	return ret;
+ }
+ 
++/*
++ * Elden's firmware uses two mutually exclusive levels on master-kernel.
++ * Never pulse the stop bit or leave a standalone wake request asserted.
++ */
++#define SOCCP_WAKE		BIT(10)
++#define SOCCP_SLEEP		BIT(9)
++#define SOCCP_REQUESTS		(SOCCP_WAKE | SOCCP_SLEEP)
++#define SOCCP_SPARE_D0		BIT(0)
++
++/* Pong is diagnostic only. It does not qualify either power state. */
++static irqreturn_t soccp_pong(int irq, void *data)
++{
++	struct qcom_pas *pas = data;
++
++	atomic_inc(&pas->soccp_pongs);
++	return IRQ_HANDLED;
++}
++
++static int soccp_request(struct qcom_pas *pas, u32 request)
++{
++	return qcom_smem_state_update_bits(pas->q6v5.state, SOCCP_REQUESTS, request);
++}
++
++static int soccp_hold(struct qcom_pas *pas)
++{
++	int ret;
++
++	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(pas->xo);
++	if (ret)
++		goto put_domains;
++
++	/* Handover has released this handle. Leave the boot vote untouched. */
++	ret = icc_set_bw(pas->q6v5.path, SOCCP_BOOT_KBPS, SOCCP_BOOT_KBPS);
++	if (ret)
++		goto put_xo;
++
++	pas->soccp_held = true;
++	return 0;
++
++put_xo:
++	clk_disable_unprepare(pas->xo);
++put_domains:
++	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
++	return ret;
++}
++
++static int soccp_release(struct qcom_pas *pas)
++{
++	int ret;
++
++	ret = icc_set_bw(pas->q6v5.path, 0, 0);
++	if (ret)
++		return ret;
++
++	clk_disable_unprepare(pas->xo);
++	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
++	pas->soccp_held = false;
++	return 0;
++}
++
++static bool soccp_ready(struct qcom_pas *pas)
++{
++	return pas->rproc->state == RPROC_RUNNING && READ_ONCE(pas->q6v5.running) &&
++	       READ_ONCE(pas->q6v5.handover_issued) &&
++	       !strcmp(pas->rproc->firmware, "qcom/sm8750/lenovo/elden/soccp.mbn");
++}
++
++/*
++ * Caller holds the system sleep and remoteproc locks. One diagnostic client,
++ * always paired, with an explicit recovery path for an unconfirmed D3.
++ */
++static int soccp_cycle(struct qcom_pas *pas, bool retry)
++{
++	u32 first, active = 0, spare = 0, last = 0;
++	int ret, wake = 0;
++
++	if (!soccp_ready(pas))
++		return -EAGAIN;
++	if (retry != pas->soccp_held)
++		return -EBUSY;
++
++	ret = regmap_read(pas->dstate, pas->dstate_reg, &first);
++	if (ret)
++		return ret;
++
++	if (!retry) {
++		/* Do not take ownership of another client's active processor. */
++		if (first != 1 && first != SOCCP_DSTATE_D3)
++			return -EBUSY;
++		ret = soccp_hold(pas);
++		if (ret)
++			return ret;
++
++		wake = soccp_request(pas, SOCCP_WAKE);
++		if (wake) {
++			ret = soccp_release(pas);
++			return ret ?: wake;
++		}
++		pas->soccp_requested = true;
++		wake = regmap_read_poll_timeout(pas->dstate, pas->dstate_reg, active,
++						active == BIT(1) || active == BIT(2),
++						100, SOCCP_D3_POLL_US);
++		/* TCSR can change before the firmware finishes waking up. */
++		if (!wake && !soccp_ready(pas))
++			wake = -EIO;
++		if (!wake)
++			wake = readl_poll_timeout(pas->soccp_spare, spare,
++						  spare & SOCCP_SPARE_D0,
++						  100, SOCCP_D3_POLL_US);
++	} else {
++		/* An unchanged SMP2P word does not notify the remote side. */
++		ret = soccp_request(pas, 0);
++		if (ret)
++			return ret;
++	}
++
++	/* Even a timed-out wake can complete late. Always ask for D3. */
++	ret = soccp_request(pas, SOCCP_SLEEP);
++	if (ret) {
++		if (soccp_request(pas, 0))
++			dev_warn(pas->dev, "SoCCP could not cancel request\n");
++		goto report;
++	}
++	pas->soccp_requested = true;
++	ret = regmap_read_poll_timeout(pas->dstate, pas->dstate_reg, last,
++				       (last & SOCCP_DSTATE_MASK) == SOCCP_DSTATE_D3,
++				       100, SOCCP_D3_POLL_US);
++	/* A stale D3 before and after a missed wake is not a transition. */
++	if (!ret && wake && first == SOCCP_DSTATE_D3 &&
++	    active != BIT(1) && active != BIT(2))
++		ret = -ETIMEDOUT;
++	if (!ret && !soccp_ready(pas))
++		ret = -EIO;
++	if (!ret)
++		ret = soccp_release(pas);
++
++report:
++	dev_info(pas->dev, "SoCCP %s first=%#x active=%#x spare=%#x wake=%d last=%#x sleep=%d held=%d\n",
++		 retry ? "retry" : "cycle", first, active, spare, wake, last, ret,
++		 pas->soccp_held);
++	return ret ?: wake;
++}
++
++static void soccp_phase(void *data, const char *action, int val, bool start)
++{
++	struct qcom_pas *pas = data;
++	u32 state = 0;
++	int ret;
++
++	if (pm_suspend_target_state != PM_SUSPEND_TO_IDLE ||
++	    (strcmp(action, "machine_suspend") && strcmp(action, "dpm_resume_noirq") &&
++	     strcmp(action, "dpm_suspend_noirq")))
++		return;
++
++	/* Elden TCSR is an always-on MMIO syscon. No SMP2P or SPARE here. */
++	ret = regmap_read(pas->dstate, pas->dstate_reg, &state);
++	dev_info(pas->dev, "SoCCP %s %s tcsr=%#x read=%d\n",
++		 action, start ? "begin" : "end", state, ret);
++}
++
++static int soccp_trace(struct qcom_pas *pas, bool enable)
++{
++	int ret;
++
++	if (enable == pas->soccp_tracing)
++		return 0;
++	if (enable) {
++		ret = register_trace_suspend_resume(soccp_phase, pas);
++		if (ret)
++			return ret;
++	} else {
++		unregister_trace_suspend_resume(soccp_phase, pas);
++		tracepoint_synchronize_unregister();
++	}
++	pas->soccp_tracing = enable;
++	return 0;
++}
++
++static ssize_t soccp_handshake_show(struct device *dev, struct device_attribute *attr,
++				    char *buf)
++{
++	struct qcom_pas *pas = dev_get_drvdata(dev);
++	u32 state;
++	int ret;
++
++	guard(mutex)(&pas->rproc->lock);
++	ret = regmap_read(pas->dstate, pas->dstate_reg, &state);
++	if (ret)
++		return ret;
++	return sysfs_emit(buf, "ready=%d tcsr=%#x held=%d trace=%d pong_irq=%d pongs=%d\n",
++			  soccp_ready(pas), state, pas->soccp_held, pas->soccp_tracing,
++			  pas->soccp_pong_irq, atomic_read(&pas->soccp_pongs));
++}
++
++static ssize_t soccp_handshake_store(struct device *dev, struct device_attribute *attr,
++				     const char *buf, size_t count)
++{
++	struct qcom_pas *pas = dev_get_drvdata(dev);
++	unsigned int flags;
++	int ret;
++
++	flags = lock_system_sleep();
++	mutex_lock(&pas->rproc->lock);
++	if (sysfs_streq(buf, "cycle") || sysfs_streq(buf, "retry")) {
++		if (pas->soccp_pong_irq)
++			enable_irq(pas->soccp_pong_irq);
++		ret = soccp_cycle(pas, sysfs_streq(buf, "retry"));
++		if (pas->soccp_pong_irq)
++			disable_irq(pas->soccp_pong_irq);
++	} else if (sysfs_streq(buf, "trace_on") || sysfs_streq(buf, "trace_off")) {
++		ret = soccp_trace(pas, sysfs_streq(buf, "trace_on"));
++	} else {
++		ret = -EINVAL;
++	}
++	mutex_unlock(&pas->rproc->lock);
++	unlock_system_sleep(flags);
++
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_ADMIN_RW(soccp_handshake);
++
++static void soccp_debug_init(struct qcom_pas *pas)
++{
++	struct device *dev = pas->dev;
++	struct qcom_smem_state *wake, *sleep;
++	unsigned int wake_bit, sleep_bit;
++	u32 addr;
++	int irq, ret;
++
++	if (!pas->dstate || !of_machine_is_compatible("lenovo,elden") ||
++	    !of_device_is_compatible(dev->of_node, "qcom,sm8750-soccp-pas") ||
++	    !pas->q6v5.path || pas->proxy_pd_count != 2 ||
++	    of_property_read_u32(dev->of_node, "soccp-spare", &addr) || addr != 0xda0024)
++		return;
++
++	wake = devm_qcom_smem_state_get(dev, "wakeup", &wake_bit);
++	sleep = devm_qcom_smem_state_get(dev, "sleep", &sleep_bit);
++	if (IS_ERR_OR_NULL(wake) || wake != sleep || wake != pas->q6v5.state ||
++	    wake_bit != 10 || sleep_bit != 9 || pas->q6v5.stop_bit != 0) {
++		dev_warn(dev, "SoCCP handshake unavailable: unexpected SMP2P mapping\n");
++		return;
++	}
++
++	pas->soccp_spare = devm_ioremap(dev, addr, sizeof(u32));
++	if (!pas->soccp_spare)
++		return;
++	irq = platform_get_irq_byname_optional(to_platform_device(dev), "pong");
++	if (irq > 0 && !devm_request_threaded_irq(dev, irq, NULL, soccp_pong,
++				IRQF_ONESHOT | IRQF_NO_AUTOEN | IRQF_TRIGGER_RISING,
++				"soccp-pong", pas))
++		pas->soccp_pong_irq = irq;
++
++	ret = device_create_file(dev, &dev_attr_soccp_handshake);
++	if (ret)
++		dev_warn(dev, "SoCCP handshake unavailable: %d\n", ret);
++}
++
+ static int qcom_pas_pm_prepare(struct device *dev)
+ {
+ 	struct qcom_pas *pas = dev_get_drvdata(dev);
+ 	u32 state;
+ 	int ret;
+ 
++	if (READ_ONCE(pas->soccp_held)) {
++		dev_err(dev, "SoCCP handshake incomplete, refusing suspend\n");
++		return -EBUSY;
++	}
++
+ 	if (!pas->boot_voted || !pas->dstate)
+ 		return 0;
+ 
+@@ -470,6 +747,12 @@
+ 	int dtb_ret;
+ 	int ret;
+ 
++	if (pas->soccp_requested) {
++		if (soccp_request(pas, 0))
++			dev_warn(pas->dev, "SoCCP could not clear requests\n");
++		else
++			pas->soccp_requested = false;
++	}
+ 	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
+ 	if (ret == -ETIMEDOUT)
+ 		dev_err(pas->dev, "timed out on wait\n");
+@@ -481,6 +764,9 @@
+ 	if (ret)
+ 		dev_err(pas->dev, "failed to shutdown: %d\n", ret);
+ 
++	if (!ret && pas->soccp_held && soccp_release(pas))
++		dev_warn(pas->dev, "SoCCP could not release handshake resources\n");
++
+ 	if (pas->dtb_pas_id) {
+ 		dtb_ret = qcom_scm_pas_shutdown(pas->dtb_pas_id);
+ 		if (dtb_ret)
+@@ -1006,6 +1292,7 @@
+ 	if (ret)
+ 		goto remove_ssr_sysmon;
+ 
++	soccp_debug_init(pas);
+ 	return 0;
+ 
+ remove_ssr_sysmon:
+@@ -1030,6 +1317,10 @@
+ {
+ 	struct qcom_pas *pas = platform_get_drvdata(pdev);
+ 
++	if (pas->soccp_spare) {
++		device_remove_file(pas->dev, &dev_attr_soccp_handshake);
++		soccp_trace(pas, false);
++	}
+ 	rproc_del(pas->rproc);
+ 
+ 	qcom_q6v5_deinit(&pas->q6v5);

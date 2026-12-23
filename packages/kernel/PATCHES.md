@@ -1405,6 +1405,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/379
   upstream: local
   notes: Log each mapped SoCCP suspend decision after programming the PCIe OPP. Set pcie_qcom.soccp_d3_retry=1 for a 10 ms s2idle retry budget on a valid non-D3 sample after link teardown. Preserve the floor on timeout or read error.
+- `patches/eld-remoteproc-soccp-handshake.patch`
+  source: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/remoteproc/qcom_q6v5_pas.c#L1138-L1279
+  upstream: local
+  notes: Add manual, paired SoCCP wake and sleep requests with TCSR and SPARE checks and optional s2idle phase logging on Elden. See [debug procedure](soccp-debug.md). No request is sent automatically.
 - `patches/eld-llcc-reserve-sm8750-island1.patch`
   source: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com

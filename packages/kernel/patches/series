@@ -438,6 +438,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 
 # Elden LPASS standby test
 eld-pci-qcom-retry-soccp-d3.patch
+eld-remoteproc-soccp-handshake.patch
 eld-llcc-reserve-sm8750-island1.patch
 0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
 0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
