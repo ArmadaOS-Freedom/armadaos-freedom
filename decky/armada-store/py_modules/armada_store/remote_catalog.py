@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from armada_apps import icons, installers
+from armada_apps import icons, installers, records
 from armada_apps.catalog import CATALOG_FILE, SCHEMA_VERSION, parse_document
 from armada_apps.paths import plugin_dir, state_root
 
@@ -165,12 +165,37 @@ def fetch(base, relpath, limit, etag=None):
         raise Unavailable(str(error))
 
 
+WINDOWS_PROTON_IDS = {"armada-proton", "ge-proton", "droiddeck-proton"}
+
+
 def parse_catalog(data, upstream_default=False):
     doc = parse_document(data)
+    # Convert legacy schema-v1 catalogs on read, not in the cache. The cache
+    # keeps the origin's exact body and ETag, including across an OS rollback.
+    has_compattools = any(isinstance(item, dict) and item.get("id") == "compattools"
+                          for item in doc["categories"])
+    categories = []
+    for item in doc["categories"]:
+        if isinstance(item, dict) and item.get("id") == "proton":
+            if has_compattools:
+                continue
+            item = dict(item, id="compattools", name={"en": "Compatibility Tools", "zh-CN": "兼容工具"})
+        categories.append(item)
+    doc["categories"] = categories
+    doc["apps"] = [records.compattool_entry(app) for app in doc["apps"]]
+    for app in doc["apps"]:
+        if isinstance(app, dict) and app.get("category") == "proton":
+            app["category"] = "compattools"
     # Freedom does not ship the Android store provider.
     doc["categories"] = [item for item in doc["categories"]
                          if not isinstance(item, dict) or item.get("id") != "android"]
     if upstream_default:
+        # Apply Freedom's bundled Windows release policy to the public feed,
+        # including old caches with broad asset patterns. Custom catalogs keep
+        # their own release selection, and other remote entries are untouched.
+        local, _ = bundled()
+        proton = {app["id"]: app for app in local["apps"]
+                  if isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"] in WINDOWS_PROTON_IDS}
         # Keep the existing Freedom release channels for these two public
         # plugins. A custom catalog can still select an exact release.
         feeds = {
@@ -182,9 +207,19 @@ def parse_catalog(data, upstream_default=False):
                 continue
             feed = feeds.get(app["id"])
             install = app.get("install")
+            policy = proton.get(app["id"])
+            if (policy and isinstance(install, dict) and install.get("type") == "compattool"
+                    and install.get("from") == "windows"):
+                # Leave unfamiliar fields for the normal validation to reject.
+                app.update(name=policy["name"], install={**install, **policy["install"]})
             releases = install.get("releases") if isinstance(install, dict) else None
             if feed and isinstance(releases, str) and re.fullmatch(re.escape(feed) + r"[0-9]+", releases):
                 install["releases"] = feed + "latest"
+        # This Freedom plugin is no longer in the public catalog. Keep the
+        # bundled entry in the public Plugins section, not in custom sources.
+        if (any(isinstance(item, dict) and item.get("id") == "plugins" for item in doc["categories"])
+                and not any(isinstance(app, dict) and app.get("id") == "optiscaler" for app in doc["apps"])):
+            doc["apps"].extend(app for app in local["apps"] if isinstance(app, dict) and app.get("id") == "optiscaler")
     return doc
 
 

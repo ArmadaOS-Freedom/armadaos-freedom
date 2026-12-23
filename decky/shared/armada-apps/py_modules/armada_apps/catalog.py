@@ -28,9 +28,9 @@ BUNDLED_CATALOG_FILE = "catalog.json"
 
 # What this Store can handle. A remote catalog may name newer ones; those
 # entries stay hidden until an image ships a Store that knows them.
-INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "proton", "turnip")
+INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "compattool", "turnip")
 # Downloaded from a release feed and unpacked into a folder named after the app id.
-COMPONENT_TYPES = ("proton", "turnip")
+COMPONENT_TYPES = ("compattool", "turnip")
 CONFLICT_TYPES = ("flatpak", "appimage")
 # The fields each install type may carry. Anything else hides the entry: an
 # unknown field there could change what gets installed or removed.
@@ -42,7 +42,7 @@ INSTALL_FIELDS = {
     "appimage": {"type", "releases", "asset", "checksum", "version", "filename", "launchOptions"},
     "system": {"type", "exec", "launchOptions"},
     "deckyplugin": {"type", "releases", "asset", "checksum", "version", "dir"},
-    "proton": {"type", "releases", "asset", "checksum", "version", "path"},
+    "compattool": {"type", "releases", "asset", "checksum", "version", "path", "from"},
     "turnip": {"type", "releases", "asset", "checksum", "version", "path"},
 }
 CONFLICT_FIELDS = {"flatpak": {"type", "ref"}, "appimage": {"type", "filename"}}
@@ -191,6 +191,8 @@ def _valid_install(install):
             return False
         if kind == "deckyplugin":
             return install.get("dir") is None or _safe_name(install["dir"])
+        if kind == "compattool" and install.get("from") != "windows":
+            return False
         if kind in COMPONENT_TYPES:
             return install.get("path") is None or _safe_path(install["path"])
         return _safe_name(install.get("filename"))

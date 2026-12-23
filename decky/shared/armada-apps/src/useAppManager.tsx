@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, holdsCompatTool, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
@@ -159,7 +159,7 @@ export function useAppManager(title: string) {
         finished = true;
         if (job.action !== "uninstall") {
           // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
+          toast(app.name, app.installType === "compattool" ? t("notifications.restartSteamToUse") : t("common.installed"));
         } else {
           toast(app.name, t("common.uninstalled"));
         }
@@ -295,6 +295,15 @@ export function useAppManager(title: string) {
     const shortcut = status?.shortcuts?.[app.id];
     const items: ReactNode[] = [];
     const update = installed ? updates[app.id] : undefined;
+    const held = installed && holdsCompatTool(app, !!Router.MainRunningApp);
+    const changeTool = (work: () => Promise<unknown>) => {
+      // Recheck on selection: a game may start after the menu opens.
+      if (installed && holdsCompatTool(app, !!Router.MainRunningApp)) {
+        toast(app.name, t("actions.compatToolGameRunning"));
+      } else {
+        run(work());
+      }
+    };
     if (installed && !active) {
       const info = status?.installed?.[app.id];
       const version = update ? displayVersion(locale, update.latest, update.date) : displayVersion(locale, info?.version, info?.date);
@@ -351,10 +360,14 @@ export function useAppManager(title: string) {
       } else if ((!installed || update) && app.canInstall !== false) {
         // The status line above names the version.
         items.push(
-          <MenuItem key="install" onSelected={() => run(backend.installApp(app.id))}>
-            {menuText(installed ? t("actions.updateLatest") : t("actions.install"))}
+          <MenuItem key="install" disabled={held} onSelected={() => changeTool(() => backend.installApp(app.id))}>
+            {menuText(update?.manualOnly ? t("actions.switchToolVersion", { version: update.latest })
+              : installed ? t("actions.updateLatest") : t("actions.install"))}
           </MenuItem>,
         );
+      }
+      if (held) {
+        items.push(<MenuItem key="game-running" disabled>{menuText(t("actions.compatToolGameRunning"))}</MenuItem>);
       }
       if (!installed && app.canInstall === false && app.note) {
         items.push(<MenuItem key="unavailable" disabled>{menuText(NOTE_LABELS[app.note] ? t(NOTE_LABELS[app.note]) : app.note)}</MenuItem>);
@@ -391,7 +404,10 @@ export function useAppManager(title: string) {
       }
       if (installed && app.removable) {
         items.push(
-          <MenuItem key="uninstall" tone="destructive" onSelected={() => run(uninstallFlow(app, shortcut), () => { refreshCatalog().catch(() => {}); })}>
+          <MenuItem key="uninstall" tone="destructive" disabled={held} onSelected={() => changeTool(async () => {
+            await uninstallFlow(app, shortcut);
+            refreshCatalog().catch(() => {});
+          })}>
             {menuText(app.imported ? t("actions.removeFromStore") : t("actions.uninstall"))}
           </MenuItem>,
         );
@@ -413,7 +429,10 @@ export function useAppManager(title: string) {
   const listed = status ? listedUpdates(apps, status, jobs, keptUpdates) : [];
   const startable = status ? startableUpdates(listed, status, jobs, !!Router.MainRunningApp) : [];
   const running = runningUpdates(listed, jobs);
-  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)));
+  const updateAll = () => {
+    const ids = startable.filter((app) => !holdsCompatTool(app, !!Router.MainRunningApp)).map((app) => app.id);
+    if (ids.length) run(backend.updateApps(ids));
+  };
   const cancelAll = () => run(backend.cancelUpdates(running.map((app) => app.id)));
   const checkForUpdates = () => {
     keptUpdates.clear();

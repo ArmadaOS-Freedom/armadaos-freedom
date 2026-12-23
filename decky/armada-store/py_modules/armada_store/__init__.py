@@ -17,6 +17,7 @@ configure(
     name="armada-store",
     env="ARMADA_STORE",
     source=remote_catalog,
-    hidden_ids=MOVED_TO_EMULATION | {"quiver-launcher"},
+    # Freedom ships its own system CachyOS and does not ship Machlator.
+    hidden_ids=MOVED_TO_EMULATION | {"quiver-launcher", "proton-cachyos-11.0-arm64", "machlator"},
     reserved_categories=("android",),
 )
