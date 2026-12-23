@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Re-establish SoCCP D3 before a repeat s2idle on Lenovo Elden."""
+
+import os
+import re
+import signal
+import sys
+from pathlib import Path
+
+FW = 'qcom/sm8750/lenovo/elden/soccp.mbn'
+TCSR = Path('/sys/kernel/debug/regmap/dummy-syscon@0x0000000001fc0000/registers')
+
+
+def dstate():
+    # Read just the D-state line. Skip unfamiliar regmap layouts.
+    with TCSR.open('rb', buffering=0) as regs:
+        line = os.pread(regs.fileno(), 16, (0x1a000 // 4) * 16)
+    match = re.fullmatch(rb'1a000: ([0-9a-fA-F]{8})\n', line)
+    return int(match[1], 16) if match else None
+
+
+def target():
+    dt = Path('/sys/firmware/devicetree/base')
+    if b'lenovo,elden' not in (dt / 'compatible').read_bytes().split(b'\0'):
+        return None
+    if (dt / 'remoteproc-soccp/firmware-name').read_bytes() != FW.encode() + b'\0':
+        return None
+    if int(Path('/sys/power/suspend_stats/success').read_text()) < 1:
+        return None
+    root = Path('/sys/module/firmware_class/parameters/path').read_text().strip()
+    paths = [Path('/usr/lib/firmware') / (FW + ext) for ext in ('', '.zst', '.xz')]
+    if root.startswith('/'):
+        paths.insert(0, Path(root) / FW)
+    if not any(p.is_file() and p.stat().st_size for p in paths):
+        return None
+    for rp in Path('/sys/class/remoteproc').glob('remoteproc*'):
+        if ((rp / 'name').read_text().strip() == 'soccp' and
+                (rp / 'firmware').read_text().strip() == FW):
+            return rp / 'state'
+    return None
+
+
+def prepare():
+    state = target()
+    if state is None or state.read_text().strip() != 'running':
+        return
+    # After CX shutdown the running firmware can report 0x1 indefinitely.
+    # This is not D3. Only handle this observed case, never D0 or D1.
+    if dstate() != 0x1:
+        return
+
+    # A remoteproc shutdown is synchronous. Defer termination until the
+    # matching start, and make one recovery attempt if it stayed offline.
+    blocked = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+    try:
+        try:
+            state.write_text('stop\n')
+            if state.read_text().strip() == 'offline':
+                state.write_text('start\n')
+        except OSError as exc:
+            print(f'tb322fc-soccp: reload error: {exc}', file=sys.stderr)
+        if state.read_text().strip() == 'offline':
+            state.write_text('start\n')
+        if state.read_text().strip() != 'running':
+            raise OSError('SoCCP did not return to running')
+    except OSError as exc:
+        sys.exit(f'tb322fc-soccp: cannot confirm recovery, cancelling suspend: {exc}')
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+    # PCIe still checks D3 independently in suspend_noirq before dropping BW.
+    value = dstate()
+    result = hex(value) if value is not None else 'unknown'
+    print(f'tb322fc-soccp: running after reload, D-state 0x1 -> {result}')
+
+
+if __name__ == '__main__':
+    try:
+        prepare()
+    except (OSError, ValueError) as exc:
+        # Missing debugfs or firmware must not block normal suspend.
+        print(f'tb322fc-soccp: D-state preparation skipped: {exc}', file=sys.stderr)
