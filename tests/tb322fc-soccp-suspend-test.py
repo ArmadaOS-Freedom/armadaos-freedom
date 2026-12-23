@@ -1,11 +1,10 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Exercise the Elden s2idle workaround using only synthetic sysfs files."""
+"""Exercise the Elden s2idle helper without touching sysfs."""
 
 import importlib.machinery
 import importlib.util
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -15,88 +14,66 @@ soccp = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.n
 loader.exec_module(soccp)
 
 
+IDLE = 'ready=1 tcsr=0x1 held=0 trace=0 pong_irq=221 pongs=0\n'
+D3 = IDLE.replace('0x1', '0x8')
+HELD = IDLE.replace('held=0', 'held=1')
+
+
 class SuspendTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        map_path = lambda path: root / str(path).lstrip('/')
-        for attr, value in [('Path', map_path), ('TCSR', root / 'registers')]:
-            mock = patch.object(soccp, attr, value)
-            mock.start()
-            self.addCleanup(mock.stop)
-        self.dt = map_path('/sys/firmware/devicetree/base')
-        self.rp = map_path('/sys/class/remoteproc/remoteproc7')
-        self.success = map_path('/sys/power/suspend_stats/success')
-        self.firmware = map_path('/run/armada-firmware') / soccp.FW
-        for p, data in [
-            (self.dt / 'compatible', 'lenovo,elden\0qcom,sm8750\0'),
-            (self.dt / 'remoteproc-soccp/firmware-name', soccp.FW + '\0'),
-            (self.success, '1'), (self.firmware, 'firmware'),
-            (map_path('/sys/module/firmware_class/parameters/path'), '/run/armada-firmware'),
-            (self.rp / 'name', 'soccp'), (self.rp / 'firmware', soccp.FW),
-            (self.rp / 'state', 'running'),
-        ]:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(data)
-        self.register('1a000: 00000001')
+        self.dt = self.patch_path('COMPATIBLE')
+        self.dt.read_bytes.return_value = b'lenovo,elden\0qcom,sm8750\0'
+        self.h = self.patch_path('HANDSHAKE')
 
-    def register(self, line):
-        with soccp.TCSR.open('wb') as f:
-            f.seek(0x68000)
-            f.write((line + '\n').encode())
+    def patch_path(self, name):
+        mock = patch.object(soccp, name, autospec=True)
+        self.addCleanup(mock.stop)
+        return mock.start()
 
-    def test_target(self):
-        self.assertEqual(soccp.target(), self.rp / 'state')
-        for path, invalid in [(self.dt / 'compatible', 'lenovo,baldur\0'),
-                              (self.dt / 'remoteproc-soccp/firmware-name', 'other'),
-                              (self.rp / 'name', 'adsp'), (self.rp / 'firmware', 'other'),
-                              (self.success, '0'), (self.firmware, '')]:
-            with self.subTest(path=path):
-                original = path.read_text()
-                path.write_text(invalid)
-                self.assertIsNone(soccp.target())
-                path.write_text(original)
-
-    def test_skip_other_states_and_layouts(self):
-        for line in ['1a000: 00000008', '1a000: 00000004', '1a000: 00000002',
-                     '1a000: 00000000', '1a004: 00000001', '1a000: 01']:
-            self.register(line)
-            soccp.prepare()
-            self.assertEqual((self.rp / 'state').read_text(), 'running')
-        self.register('1a000: 00000001')
-        (self.rp / 'state').write_text('offline')
+    def test_other_device(self):
+        self.dt.read_bytes.return_value = b'lenovo,baldur\0qcom,sm8750\0'
         soccp.prepare()
-        self.assertEqual((self.rp / 'state').read_text(), 'offline')
+        self.h.read_text.assert_not_called()
+        self.h.write_text.assert_not_called()
 
-    def test_reload_and_recovery(self):
-        write = Path.write_text
-        state = self.rp / 'state'
-        for failures in (0, 1, 2):
-            self.register('1a000: 00000001')
-            state.write_text('running')
-            calls = []
+    def test_skip_unavailable_or_unexpected_state(self):
+        for status in (FileNotFoundError(), 'bad data', 'ready=1 tcsr=0x1',
+                       IDLE.replace('ready=1', 'ready=0'), D3,
+                       IDLE.replace('0x1', '0x2'), IDLE.replace('0x1', '0x4'),
+                       IDLE.replace('0x1', '0x10')):
+            with self.subTest(status=status):
+                self.h.read_text.side_effect = [status]
+                soccp.prepare()
+                self.h.write_text.assert_not_called()
 
-            def transition(path, command):
-                self.assertEqual(path, state)
-                calls.append(command.strip())
-                if command == 'stop\n':
-                    write(path, 'offline')
-                elif calls.count('start') <= failures:
-                    raise OSError('test start failure')
-                else:
-                    write(path, 'running')
-                    self.register('1a000: 00000008')
+    def test_held_blocks_suspend(self):
+        self.h.read_text.return_value = HELD
+        with self.assertRaises(SystemExit):
+            soccp.prepare()
+        self.h.write_text.assert_not_called()
 
-            with self.subTest(failures=failures), patch.object(Path, 'write_text', transition):
-                if failures == 2:
-                    with self.assertRaises(SystemExit):
-                        soccp.prepare()
-                else:
+    def test_one_cycle_and_verify(self):
+        self.h.read_text.side_effect = [IDLE, D3]
+        soccp.prepare()
+        self.h.write_text.assert_called_once_with('cycle\n')
+        self.assertEqual(self.h.read_text.call_count, 2)
+
+    def test_no_fallback_on_write_failure(self):
+        self.h.read_text.return_value = IDLE
+        self.h.write_text.side_effect = OSError('wake timeout')
+        with self.assertRaises(SystemExit):
+            soccp.prepare()
+        self.h.write_text.assert_called_once_with('cycle\n')
+
+    def test_abort_without_confirmed_release_and_d3(self):
+        for status in (OSError(), 'malformed', IDLE, HELD, D3.replace('held=0', 'held=1'),
+                       D3.replace('ready=1', 'ready=0')):
+            with self.subTest(status=status):
+                self.h.reset_mock()
+                self.h.read_text.side_effect = [IDLE, status]
+                with self.assertRaises(SystemExit):
                     soccp.prepare()
-                    self.assertEqual(state.read_text(), 'running')
-                    self.assertEqual(soccp.dstate(), 8)
-                self.assertEqual(calls, ['stop'] + ['start'] * (1 if not failures else 2))
+                self.h.write_text.assert_called_once_with('cycle\n')
 
 
 if __name__ == '__main__':

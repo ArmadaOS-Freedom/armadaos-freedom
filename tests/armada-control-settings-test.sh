@@ -462,7 +462,7 @@ cat >"$WORK/tb322fc-soccp-suspend" <<'PYEOF'
 from pathlib import Path
 marker = Path(__file__).with_name('soccp-called')
 marker.touch()
-if marker.with_name('fail-reload').exists():
+if marker.with_name('fail-handshake').exists():
     raise SystemExit(1)
 PYEOF
 dispatch s2idle lenovo-tb322fc  # unsupported mem_sleep
@@ -473,7 +473,7 @@ dispatch s2idle lenovo-tb323fu
 dispatch s2idle lenovo-tb322fc
 [[ -e "$WORK/soccp-called" ]]
 grep -x 'suspend' "$WORK/sleep-call" >/dev/null
-touch "$WORK/fail-reload"
+touch "$WORK/fail-handshake"
 if dispatch s2idle lenovo-tb322fc; then exit 1; fi
 [[ ! -e "$WORK/sleep-call" && ! -e "$WORK/fake-sleep-call" ]]
 
