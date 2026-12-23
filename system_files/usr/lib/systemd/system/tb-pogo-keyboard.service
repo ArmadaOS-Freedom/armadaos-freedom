@@ -11,5 +11,21 @@ Restart=always
 RestartSec=2
 Nice=-5
 
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+DeviceAllow=char-gpiochip rw
+DeviceAllow=char-ttyHS rw
+DeviceAllow=char-input r
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
 [Install]
 WantedBy=multi-user.target

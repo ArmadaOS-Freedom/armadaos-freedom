@@ -22,11 +22,25 @@ import sys
 import threading
 import time
 
+try:
+    import termios
+except ImportError:  # pragma: no cover - allows importing/testing on non-POSIX hosts
+    termios = None
+
 UART_DEV = "a9c000.serial"
 DEFAULT_TTY = "/dev/ttyHS2"
 GPIO_CHIP_LABEL = "f100000.pinctrl"
 TXEN_OFFSET = 100
 DEBUG_KBD = os.path.exists("/run/tbkb-debug")
+
+# Linux evdev ioctls for reading GPIO81 SW_TABLET_MODE (<uapi/linux/input.h>)
+EVIOCGNAME_128 = 0x80804506   # _IOC(_IOC_READ, 'E', 0x06, 128)
+EVIOCGSW_8 = 0x8008451B       # _IOC(_IOC_READ, 'E', 0x1b, 8)
+EVIOCGBIT_EV_8 = 0x80084520   # _IOC(_IOC_READ, 'E', 0x20, 8)
+EVIOCGBIT_SW_8 = 0x80084525   # _IOC(_IOC_READ, 'E', 0x25, 8)
+SW_TABLET_MODE = 1
+SILENT_REOPEN_MIN = 8.0
+SILENT_REOPEN_MAX = 60.0
 
 # Linux GPIO character device ABI v2 (<uapi/linux/gpio.h>)
 GPIO_GET_CHIPINFO_IOCTL = 0x8044B401        # _IOR(0xB4, 0x01, struct gpiochip_info)
@@ -206,6 +220,14 @@ def sink_percent():
     return int(round(val * 100)), muted
 
 
+def source_muted():
+    """Return True/False for @DEFAULT_AUDIO_SOURCE@ mute state, or None if unavailable."""
+    out = wpctl("get-volume", "@DEFAULT_AUDIO_SOURCE@")
+    if not out or "Volume:" not in out:
+        return None
+    return "MUTED" in out
+
+
 def inject(code):
     """把按键注入 uinput，让 gamescope/Plasma 自己处理（这样才有原生 OSD 与状态同步）。"""
     dev = KBD_DEV[0]
@@ -221,8 +243,7 @@ def sync_mute_led():
     time.sleep(0.10)          # 等合成器把静音状态落下去
     pct, muted = sink_percent()
     LED_BITS["mute"] = 1 if muted else 0
-    if KBD_FD[0] is not None:
-        send_led_bitmap(KBD_FD[0], force=True)
+    send_led_bitmap(force=True)
 
 
 def consumer_action(usage):
@@ -230,8 +251,7 @@ def consumer_action(usage):
         # 注入 KEY_MUTE 合成器不认（实测音量键认、静音键不认），只能自己调 wpctl。
         # 先乐观翻灯（立刻可见），再真正切静音，最后按真实状态纠错。
         LED_BITS["mute"] = 0 if LED_BITS["mute"] else 1
-        if KBD_FD[0] is not None:
-            send_led_bitmap(KBD_FD[0], force=True)
+        send_led_bitmap(force=True)
         try:
             wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
         except Exception as exc:
@@ -242,9 +262,8 @@ def consumer_action(usage):
         def _reassert():
             for delay in (0.15, 0.35, 0.60):
                 time.sleep(delay if delay == 0.15 else 0.20)
-                fd = KBD_FD[0]
-                if fd is not None:
-                    send_led_bitmap(fd, force=True)
+                if KBD_FD[0] is not None:
+                    send_led_bitmap(force=True)
         threading.Thread(target=_reassert, daemon=True).start()
     elif usage == 0x0EA:
         inject(KEY_VOLUMEDOWN)
@@ -263,18 +282,20 @@ def consumer_action(usage):
 
 
 def toggle_mic():
-    # 这台机器目前没有任何采集设备（arecord -l 为空），wpctl 切不了麦克风，
-    # 所以这里做"本地开关"：灯的状态由我们自己维护，等以后有 capture 设备再挂上去。
-    LED_BITS["mic"] = 0 if LED_BITS["mic"] else 1
-    if KBD_FD[0] is not None:
-        send_led_bitmap(KBD_FD[0], force=True)
+    # 注入 KEY_MICMUTE 交由桌面/PipeWire 处理，再按 @DEFAULT_AUDIO_SOURCE@ 的实际
+    # 静音状态同步键盘 LED。若当前无采集设备（声卡 DTS 暂无板载麦克风 DAI link 且
+    # 未接外置麦），保持 LED 熄灭，避免指示灯误导用户。
+    inject(KEY_MICMUTE)
+    time.sleep(0.10)
+    muted = source_muted()
+    LED_BITS["mic"] = 1 if muted else 0
+    send_led_bitmap(force=True)
 
     def _reassert():
         for _ in range(3):
             time.sleep(0.22)
-            fd = KBD_FD[0]
-            if fd is not None:
-                send_led_bitmap(fd, force=True)
+            if KBD_FD[0] is not None:
+                send_led_bitmap(force=True)
     threading.Thread(target=_reassert, daemon=True).start()
 
 
@@ -330,14 +351,14 @@ MODMAP = {
     0x10: 97, 0x20: 54, 0x40: 100, 0x80: 126,
 }
 
-DEBUG = os.environ.get("TBKB_DEBUG") == "1"
+DEBUG = os.environ.get("TBKB_DEBUG") == "1" or DEBUG_KBD
 # 单击按住时长：太长会被 Qt 当成 long-press，太短个别应用会吞掉
 HOLD = float(os.environ.get("TBKB_HOLD", "0.06"))
 # 轻点判定：一次接触的帧数与累计位移上限（触摸板不发按键/压力事件，轻点只能按时间+位移合成）
 TAP_FRAMES = int(os.environ.get("TBKB_TAP_FRAMES", "26"))   # 26 帧 ≈ 0.48 s @54fps
 TAP_MOVE = int(os.environ.get("TBKB_TAP_MOVE", "40"))       # 屏幕像素，|dx|+|dy| 累计
 
-EV_SYN, EV_KEY, EV_REL, EV_LED = 0, 1, 2, 17
+EV_SYN, EV_KEY, EV_REL, EV_SW, EV_LED = 0, 1, 2, 5, 17
 LED_CAPSL = 1
 REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0, 1, 6, 8
 BTN_LEFT, BTN_RIGHT = 0x110, 0x111
@@ -684,51 +705,185 @@ KBD_DEV = [None]  # uinput 键盘设备，音量/静音键走注入让合成器�
 led_rate = [0.0]  # 上一次真正发位图的时刻
 
 
-def send_led_bitmap(fd, tries=2, force=False):
+def send_led_bitmap(fd=None, tries=2, force=False):
     """把三灯位图发给键盘（幂等，可重复发）。"""
-    now = time.time()
+    now = time.monotonic()
     if not force and now - led_rate[0] < 0.12:
         return
     led_rate[0] = now
     payload = bytes([0x6A, 0x06, 0x2B, 0x04,
                      LED_BITS["caps"], 0x00, LED_BITS["mute"], LED_BITS["mic"]])
     with LINK_LOCK:
+        target_fd = KBD_FD[0] if fd is None else fd
+        if target_fd is None:
+            return
         try:
             for i in range(tries):
                 frame = build_frame(payload, seed=(int(time.time() * 1000) + i * 37) & 0xFF)
                 set_txen(1)
                 try:
                     time.sleep(0.004)
-                    os.write(fd, frame)
-                    time.sleep(0.008)
+                    os.write(target_fd, frame)
+                    if termios is not None:
+                        termios.tcdrain(target_fd)
+                    time.sleep(0.001)
                 finally:
                     # 无论写成功与否，都必须把方向切回"收"，否则键盘/触摸板的帧全丢
                     set_txen(0)
                 if i + 1 < tries:
                     time.sleep(0.030)
-            log(f"leds caps={LED_BITS['caps']} mute={LED_BITS['mute']} mic={LED_BITS['mic']}")
-        except (OSError, LinkLost) as exc:
+            if DEBUG:
+                log(f"leds caps={LED_BITS['caps']} mute={LED_BITS['mute']} mic={LED_BITS['mic']}")
+        except Exception as exc:
             log(f"led bitmap write failed: {exc!r}")
 
 
-def send_caps_led(fd, on, tries=1):
+def send_caps_led(fd=None, on=0, tries=1):
     # 三灯位图里的 caps 位（bit2）。旧单灯命令 6A 03 27 01 也能用，但统一走位图，
     # 免得和静音/麦克风灯互相覆盖。
     val = 1 if on else 0
-    now = time.time()
+    now = time.monotonic()
     if val == LED_BITS["caps"] and now - led_rate[0] < 0.5:
         return
     LED_BITS["caps"] = val
     LED_SENT[0] = val
     send_led_bitmap(fd, tries=max(1, tries), force=True)
-    led_retry[0] = time.time()
+    led_retry[0] = time.monotonic()
     led_retry[1] = 0
-    log(f"caps led -> {val} t={time.time():.3f} (x{tries})")
+    if DEBUG:
+        log(f"caps led -> {val} t={time.time():.3f} (x{tries})")
 
 
 # CapsLock 本地状态（按 key 事件翻转，不依赖 compositor 的 EV_LED）
 global_caps = [0]
 caps_synced = [False]
+
+
+class AttachMonitor:
+    """Monitor GPIO81 SW_TABLET_MODE via gpio-keys evdev (0=attached, 1=detached)."""
+
+    def __init__(self):
+        self.fd = None
+        self.path = None
+        self.attached = True
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+            self.path = None
+
+    def open(self):
+        self.close()
+        fallback = None
+        for devpath in sorted(glob.glob("/dev/input/event*")):
+            try:
+                fd = os.open(devpath, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                continue
+            try:
+                ev_bits = bytearray(8)
+                fcntl.ioctl(fd, EVIOCGBIT_EV_8, ev_bits)
+                if not (ev_bits[0] & (1 << EV_SW)):
+                    os.close(fd)
+                    continue
+                sw_bits = bytearray(8)
+                fcntl.ioctl(fd, EVIOCGBIT_SW_8, sw_bits)
+                if not (sw_bits[0] & (1 << SW_TABLET_MODE)):
+                    os.close(fd)
+                    continue
+                name_buf = bytearray(128)
+                try:
+                    fcntl.ioctl(fd, EVIOCGNAME_128, name_buf)
+                    name = name_buf.split(b"\0", 1)[0].decode("utf-8", "ignore")
+                except OSError:
+                    name = ""
+                sys_dev = f"/sys/class/input/{os.path.basename(devpath)}/device"
+                sys_real = os.path.realpath(sys_dev) if os.path.exists(sys_dev) else ""
+                is_gpio_keys = ("gpio-keys" in name.lower()) or ("gpio-keys" in sys_real.lower())
+                if is_gpio_keys:
+                    if fallback is not None:
+                        os.close(fallback[0])
+                    self._adopt(fd, devpath, name)
+                    return True
+                if fallback is None:
+                    fallback = (fd, devpath, name)
+                else:
+                    os.close(fd)
+            except OSError:
+                os.close(fd)
+        if fallback is not None:
+            self._adopt(*fallback)
+            return True
+        self.attached = True
+        log("warning: SW_TABLET_MODE evdev not found; keeping UART open without attach detection")
+        return False
+
+    def _adopt(self, fd, devpath, name):
+        self.fd = fd
+        self.path = devpath
+        sw_state = bytearray(8)
+        try:
+            fcntl.ioctl(fd, EVIOCGSW_8, sw_state)
+            tablet_mode = bool(sw_state[0] & (1 << SW_TABLET_MODE))
+            self.attached = not tablet_mode
+        except OSError:
+            self.attached = True
+        log(f"attach monitor {devpath} ({name or 'evdev'}) attached={self.attached}")
+
+    def read_events(self):
+        """Drain pending EV_SW events and return updated attached state."""
+        if self.fd is None:
+            return self.attached
+        try:
+            data = os.read(self.fd, 24 * 32)
+        except BlockingIOError:
+            return self.attached
+        except OSError as exc:
+            log(f"attach monitor read error: {exc}")
+            self.close()
+            self.attached = True
+            return self.attached
+        for off in range(0, len(data) - 23, 24):
+            etype, code, value = struct.unpack_from("llHHi", data, off)[2:]
+            if etype == EV_SW and code == SW_TABLET_MODE:
+                self.attached = (value == 0)
+        return self.attached
+
+
+def _compute_timeout(now, tty_open, has_attach_mon, pend_x, pend_y, last_tick,
+                     in_click, click_release_at, held_map, cluster, last_touch_t,
+                     last_any, silent_interval, debug, stats_at):
+    """Compute select() timeout: None when idle/detached, short TICK only when active."""
+    if not tty_open:
+        return None
+    timeout = None
+
+    def _cap(dt):
+        nonlocal timeout
+        dt = max(0.0, dt)
+        if timeout is None or dt < timeout:
+            timeout = dt
+
+    if pend_x or pend_y:
+        _cap(TICK - (now - last_tick))
+    if in_click and click_release_at < float("inf"):
+        _cap(click_release_at - now)
+    for ts in held_map.values():
+        if now - ts[0] <= 0.45:
+            _cap(0.45 - (now - ts[0]))
+        else:
+            _cap(0.12 - (now - ts[1]))
+    if cluster:
+        _cap(1.5 - (now - last_touch_t))
+    if has_attach_mon:
+        _cap(silent_interval - (now - last_any))
+    if debug:
+        _cap(15.0 - (now - stats_at))
+    return timeout
 
 
 def find_tty():
@@ -749,15 +904,14 @@ def find_tty():
     return DEFAULT_TTY if os.path.exists(DEFAULT_TTY) else None
 
 
-def open_tty():
+def open_tty(quiet=False):
     """Open the pogo UART at 921600 8N1.
 
-    Called again whenever the link goes silent: the keyboard is magnetic, so it
-    gets detached and re-attached, and the old fd simply stops producing bytes.
+    Called on attach or whenever an attached link goes silent.
     """
-    t0 = time.time()
+    t0 = time.monotonic()
     tty_path = None
-    while time.time() - t0 < 60:
+    while time.monotonic() - t0 < 60:
         tty_path = find_tty()
         if tty_path:
             break
@@ -765,7 +919,6 @@ def open_tty():
     if not tty_path:
         tty_path = DEFAULT_TTY
     fd = os.open(tty_path, os.O_RDWR | os.O_NOCTTY)   # 要回写 LED 帧，必须可写
-    import termios
     attrs = termios.tcgetattr(fd)
     iflag, oflag, cflag, lflag, ispeed, ospeed, cc = attrs
     iflag = 0
@@ -777,7 +930,8 @@ def open_tty():
     cc[termios.VTIME] = 0
     termios.tcsetattr(fd, termios.TCSANOW, [iflag, oflag, cflag, lflag,
                                             termios.B921600, termios.B921600, cc])
-    log(f"tty open {tty_path} @921600")
+    if not quiet:
+        log(f"tty open {tty_path} @921600")
     return fd
 
 
@@ -796,12 +950,10 @@ def main():
     log("uinput devices created")
     threading.Thread(target=action_worker, daemon=True).start()
 
-    if not TXEN_GPIO.open(timeout=60.0):
-        log("warning: tx-en gpio100 not acquired; continuing anyway")
+    attach_mon = AttachMonitor()
+    attach_mon.open()
 
-    fd = open_tty()
-    KBD_FD[0] = fd
-
+    fd = None
     buf = bytearray()
     last_keys = set()
     last_mods = 0
@@ -809,7 +961,7 @@ def main():
     prev_x = prev_y = None
     prev_seq = 7
     STATS = {"frames": 0, "crc": 0, "by_type": {}, "seq": {}, "watchdog": 0}
-    stats_at = time.time()
+    stats_at = time.monotonic()
     in_click = False          # 当前 BTN_LEFT 处于按下状态
     cluster = False           # 正处于「压力接触帧簇」内
     click_release_at = 0.0
@@ -822,7 +974,7 @@ def main():
     two_rest = 0.0            # 双指滚动累计余数（像素）
     two_frames = 0            # 双指接触帧数
     two_moved = 0             # 双指接触累计位移
-    last_status = 0
+    last_status = 0.0
     pad_btn = 0               # 触摸板物理按键状态（pkt[2]）
     pad_press_click = False   # 当前 BTN_LEFT 是按物理按键按下的（不是合成轻点）
     contact_dx = 0            # 本次接触累计加到平滑队列的位移（用于轻点后补偿）
@@ -835,457 +987,552 @@ def main():
     suppress_tap = False      # 本次接触里已经做过多指手势，禁止再合成轻点
     consumer_seen = set()     # 本轮按下的 consumer 键（0x12 包，放开时清空）
 
-    last_any = time.time()      # last time any valid frame arrived
+    last_any = time.monotonic()      # last time any valid frame arrived
+    silent_interval = SILENT_REOPEN_MIN
 
-    while True:
-        # Magnetic keyboard: detach/re-attach leaves the old fd open but silent.
-        if time.time() - last_any > 8.0:
-            log("tty silent for 8s, reopening")
-            # 先把虚拟键盘上还按着的键松开（否则 Shift/Ctrl 会"卡住"）
-            release_all(last_keys, last_mods)
+    def reset_input_state():
+        nonlocal last_keys, last_mods, started, prev_x, prev_y, prev_seq
+        nonlocal in_click, cluster, click_release_at, tap_frames, tap_moved
+        nonlocal pend_x, pend_y, two_prev, two_rest, two_frames, two_moved
+        nonlocal pad_btn, pad_press_click, contact_dx, contact_dy
+        nonlocal drag_prev, drag_3f, three_frames, suppress_tap
+        release_all(last_keys, last_mods)
+        last_keys = set()
+        last_mods = 0
+        PHYS_MODS[0] = 0
+        if in_click:
             try:
-                os.close(fd)
-            except OSError:
+                pad.button(False)
+            except Exception:
                 pass
-            try:
-                with LINK_LOCK:
-                    set_txen(0)
-            except LinkLost as exc:
-                log(f"warning: txen not confirmed before reopen: {exc}")
-            fd = open_tty()
-            KBD_FD[0] = fd
-            last_any = time.time()
-            last_keys = set()
-            last_mods = 0
-            PHYS_MODS[0] = 0
-        r, _, _ = select.select([fd, kbd.fd], [], [], TICK)
-        if kbd.fd in r:
-            try:
-                ev = os.read(kbd.fd, 24 * 16)
-            except OSError:
-                ev = b""
-            for off in range(0, len(ev) - 23, 24):
-                etype, code, value = struct.unpack_from("llHHi", ev, off)[2:]
-                if etype == EV_LED and code == LED_CAPSL:
-                    want = int(value)
-                    global_caps[0] = want
-                    log(f"compositor EV_LED={want} t={time.time():.3f} (LED_SENT={LED_SENT[0]})")
-                    if want != LED_SENT[0]:
-                        send_caps_led(fd, want, tries=2)
-        now = time.time()
-        if (pend_x or pend_y) and now - last_tick >= TICK:
-            last_tick = now
-            sx = pend_x * SMOOTH
-            sy = pend_y * SMOOTH
-            ix = int(sx) if abs(sx) >= 1 else (1 if sx > 0 else (-1 if sx < 0 else 0))
-            iy = int(sy) if abs(sy) >= 1 else (1 if sy > 0 else (-1 if sy < 0 else 0))
-            if abs(ix) > abs(pend_x):
-                ix = pend_x
-            if abs(iy) > abs(pend_y):
-                iy = pend_y
-            pend_x -= ix
-            pend_y -= iy
-            if abs(pend_x) < 0.5:
-                pend_x = 0.0
-            if abs(pend_y) < 0.5:
-                pend_y = 0.0
-            pad.rel(int(ix), int(iy))
-            cur[0] += int(ix)
-            cur[1] += int(iy)
-        if in_click and time.time() >= click_release_at:
-            pad.button(False)
             in_click = False
-            if DEBUG:
-                log("click up (hold elapsed)")
-        # ---- 每 15 s 打一行统计：能区分"串口没数据"和"我们丢帧" ----
-        # 长按连发：键盘对功能键只发一次按压（release 前不重复），
-        # 所以自己起节奏，按住 0.45s 后每 0.12s 触发一次。
-        for usage, ts in list(held.items()):
-            if now - ts[0] > 0.45 and now - ts[1] > 0.12:
-                dispatch(usage)
-                ts[1] = now
+        pad_btn = 0
+        pad_press_click = False
+        cluster = False
+        click_release_at = 0.0
+        started = False
+        prev_x = prev_y = None
+        prev_seq = 7
+        tap_frames = tap_moved = 0
+        pend_x = pend_y = 0.0
+        two_prev = None
+        two_rest = 0.0
+        two_frames = two_moved = 0
+        contact_dx = contact_dy = 0
+        drag_prev = None
+        drag_3f = False
+        three_frames = 0
+        suppress_tap = False
+        consumer_seen.clear()
+        held.clear()
+        buf.clear()
 
-        if now - stats_at >= 15:
-            stats_at = now
-            top = sorted(STATS["by_type"].items())
-            log(f"stats frames={STATS['frames']} crc={STATS['crc']} "
-                f"types={top} seq={sorted(STATS['seq'].items())} "
-                f"wd={STATS['watchdog']} age={(now - last_touch_t):.1f}s")
-            STATS["frames"] = STATS["crc"] = 0
-            STATS["by_type"] = {}
-            STATS["seq"] = {}
+    def close_link(release_gpio=False):
+        nonlocal fd
+        with LINK_LOCK:
+            KBD_FD[0] = None
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                fd = None
+            if release_gpio:
+                TXEN_GPIO.close()
 
-        # ---- 卡死看门狗：接触中 1.5 s 收不到新帧，强制收尾，避免"指针不动/卡住" ----
-        if cluster and (now - last_touch_t) > 1.5:
-            STATS["watchdog"] += 1
-            log(f"watchdog: contact stalled {(now - last_touch_t)*1000:.0f} ms, forcing release")
-            if in_click:
+    def open_link(quiet=False):
+        nonlocal fd, last_any
+        with LINK_LOCK:
+            if TXEN_GPIO.fd is None:
+                if not TXEN_GPIO.open(timeout=10.0):
+                    log("warning: tx-en gpio100 not acquired; continuing anyway")
+            else:
+                try:
+                    set_txen(0)
+                except LinkLost as exc:
+                    if DEBUG:
+                        log(f"warning: txen not confirmed before open: {exc}")
+            fd = open_tty(quiet=quiet)
+            KBD_FD[0] = fd
+        last_any = time.monotonic()
+
+    if attach_mon.attached:
+        open_link(quiet=False)
+
+    try:
+        while True:
+            now = time.monotonic()
+            # Magnetic keyboard: while attached, reopen if UART stays silent.
+            if fd is not None and attach_mon.fd is not None and now - last_any > silent_interval:
+                if DEBUG:
+                    log(f"tty silent for {silent_interval:.0f}s, reopening")
+                reset_input_state()
+                close_link(release_gpio=False)
+                open_link(quiet=not DEBUG)
+                silent_interval = min(silent_interval * 2.0, SILENT_REOPEN_MAX)
+
+            watch = [kbd.fd]
+            if fd is not None:
+                watch.append(fd)
+            if attach_mon.fd is not None:
+                watch.append(attach_mon.fd)
+
+            timeout = _compute_timeout(
+                now, fd is not None, attach_mon.fd is not None,
+                pend_x, pend_y, last_tick,
+                in_click, click_release_at, held, cluster, last_touch_t,
+                last_any, silent_interval, DEBUG, stats_at,
+            )
+            r, _, _ = select.select(watch, [], [], timeout)
+
+            if attach_mon.fd is not None and attach_mon.fd in r:
+                was_attached = attach_mon.attached
+                now_attached = attach_mon.read_events()
+                if now_attached != was_attached:
+                    if now_attached:
+                        log("keyboard attached")
+                        silent_interval = SILENT_REOPEN_MIN
+                        if fd is None:
+                            open_link(quiet=False)
+                    else:
+                        log("keyboard detached")
+                        reset_input_state()
+                        close_link(release_gpio=True)
+                    continue
+
+            if kbd.fd in r:
+                try:
+                    ev = os.read(kbd.fd, 24 * 16)
+                except OSError:
+                    ev = b""
+                for off in range(0, len(ev) - 23, 24):
+                    etype, code, value = struct.unpack_from("llHHi", ev, off)[2:]
+                    if etype == EV_LED and code == LED_CAPSL:
+                        want = int(value)
+                        global_caps[0] = want
+                        if DEBUG:
+                            log(f"compositor EV_LED={want} t={time.time():.3f} (LED_SENT={LED_SENT[0]})")
+                        if fd is not None and want != LED_SENT[0]:
+                            send_caps_led(fd, want, tries=2)
+            now = time.monotonic()
+            if (pend_x or pend_y) and now - last_tick >= TICK:
+                last_tick = now
+                sx = pend_x * SMOOTH
+                sy = pend_y * SMOOTH
+                ix = int(sx) if abs(sx) >= 1 else (1 if sx > 0 else (-1 if sx < 0 else 0))
+                iy = int(sy) if abs(sy) >= 1 else (1 if sy > 0 else (-1 if sy < 0 else 0))
+                if abs(ix) > abs(pend_x):
+                    ix = pend_x
+                if abs(iy) > abs(pend_y):
+                    iy = pend_y
+                pend_x -= ix
+                pend_y -= iy
+                if abs(pend_x) < 0.5:
+                    pend_x = 0.0
+                if abs(pend_y) < 0.5:
+                    pend_y = 0.0
+                pad.rel(int(ix), int(iy))
+                cur[0] += int(ix)
+                cur[1] += int(iy)
+            if in_click and now >= click_release_at:
                 pad.button(False)
                 in_click = False
-            pad_press_click = False
-            cluster = False
-            prev_x = None
-            prev_seq = None
-            pend_x = pend_y = 0.0
-            two_prev = None
-            drag_prev = None
-            drag_3f = False
-            suppress_tap = True
-            three_frames = 0
-
-        if fd not in r:
-            continue
-        try:
-            chunk = os.read(fd, 4096)
-        except OSError as e:
-            log(f"read error {e}, reopening")
-            release_all(last_keys, last_mods)
-            last_keys = set()
-            last_mods = 0
-            PHYS_MODS[0] = 0
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            time.sleep(1)
-            fd = open_tty()
-            KBD_FD[0] = fd
-            last_any = time.time()
-            continue
-        if not chunk:
-            continue
-        buf.extend(chunk)
-        if len(buf) > 8192:
-            del buf[:4096]
-
-        while True:
-            start = buf.find(b"\x7e\x7e\xff")
-            if start < 0:
-                if len(buf) > 4:
-                    del buf[:-4]
-                break
-            end = buf.find(b"\x7e", start + 3)
-            if end < 0:
-                if start:
-                    del buf[:start]
-                break
-            frame = bytes(buf[start:end + 1])
-            pkt = parse_frame(frame)
-            if not pkt:
-                # 只前进 1 字节：这一帧里可能还套着下一个完整帧的前导，
-                # 整段丢掉会把紧跟着的正常帧（比如松键报告）一起吃掉。
-                STATS["crc"] += 1
-                del buf[:start + 1]
-                continue
-            del buf[:end + 1]
-            STATS["frames"] += 1
-            last_any = time.time()
-            STATS["by_type"][pkt[0]] = STATS["by_type"].get(pkt[0], 0) + 1
-            if pkt[0] == 0x13 and len(pkt) >= 4:
-                STATS["seq"][pkt[3]] = STATS["seq"].get(pkt[3], 0) + 1
-            if DEBUG_KBD and pkt[0] != 0x16:
-                log(f"frame {pkt.hex()}")
-            if pkt[0] == 0x11 and len(pkt) >= 10:
-                mods = pkt[2]
-                keys = set()
-                for usage in pkt[4:10]:
-                    code = KEYMAP.get(usage)
-                    if code:
-                        keys.add(code)
-                changed_mod = mods ^ last_mods
-                for bit, code in MODMAP.items():
-                    if changed_mod & bit:
-                        kbd.key(code, bool(mods & bit))
-                for code in last_keys - keys:
-                    kbd.key(code, False)
-                for code in keys - last_keys:
-                    kbd.key(code, True)
-                # CapsLock 自己维护一份灯状态：compositor 不一定给 uinput 设备发 EV_LED
-                if 58 in (keys - last_keys):
-                    # 只记时间，不再在这里点灯：键盘会重复发同样的 press 报告，
-                    # 由它推导灯状态必然来回抵消。灯的状态完全以「合成器发来的
-                    # EV_LED」+「键盘状态帧回报的硬件状态」为准。
-                    caps_key_t[0] = time.time()
-                    log(f"caps key t={time.time():.3f} (LED_SENT={LED_SENT[0]})")
-                last_keys, last_mods = keys, mods
-                PHYS_MODS[0] = mods
-            elif pkt[0] == 0x12 and len(pkt) >= 4:
-                usage = pkt[2] | (pkt[3] << 8)
-                if usage == 0:
-                    consumer_seen.clear()
-                    held.clear()
-                elif usage not in consumer_seen:
-                    consumer_seen.add(usage)
-                    log(f"action usage=0x{usage:03x}")
+                if DEBUG:
+                    log("click up (hold elapsed)")
+            # 长按连发：键盘对功能键只发一次按压（release 前不重复），
+            # 所以自己起节奏，按住 0.45s 后每 0.12s 触发一次。
+            for usage, ts in list(held.items()):
+                if now - ts[0] > 0.45 and now - ts[1] > 0.12:
                     dispatch(usage)
-                    if usage in REPEATABLE:
-                        held[usage] = [time.time(), time.time()]
-            elif pkt[0] == 0x13 and len(pkt) >= 8:
-                x = pkt[4] | (pkt[5] << 8)
-                y = pkt[6] | (pkt[7] << 8)
-                seq = pkt[3]
-                btn = pkt[2] & 0x01
-                # 触点通用解析：第 1 点占 4 字节，之后每个点前有 1 字节分隔（0x17/0x27...）
-                pts = [(x, y)]
-                idx = 8
-                while idx + 4 < len(pkt):
-                    idx += 1
-                    pts.append((pkt[idx] | (pkt[idx + 1] << 8),
-                                pkt[idx + 2] | (pkt[idx + 3] << 8)))
-                    idx += 4
+                    ts[1] = now
 
-                # ---- 帧校验：pogo 接触不良时 UART 会偶发位错，坏帧的坐标是随机值。
-                # 不丢掉它们就会被当成"小幅移动"，这正是之前光标自己漂移的原因。
-                if seq not in (6, 7) or btn not in (0, 1):
-                    if DEBUG:
-                        log(f"drop bad header seq={seq} btn={btn} {pkt.hex()}")
-                    continue
-                if any(px > 3200 or py > 2000 for px, py in pts):
-                    if DEBUG:
-                        log(f"drop bad point {pts} {pkt.hex()}")
-                    continue
+            # ---- 每 15 s 打一行统计（仅 DEBUG 模式下输出） ----
+            if DEBUG and fd is not None and now - stats_at >= 15:
+                stats_at = now
+                top = sorted(STATS["by_type"].items())
+                log(f"stats frames={STATS['frames']} crc={STATS['crc']} "
+                    f"types={top} seq={sorted(STATS['seq'].items())} "
+                    f"wd={STATS['watchdog']} age={(now - last_touch_t):.1f}s")
+                STATS["frames"] = STATS["crc"] = 0
+                STATS["by_type"] = {}
+                STATS["seq"] = {}
 
-                # ---- 新接触检测：手指抬起时固件不一定发 seq==6。
-                # 中间隔了 >120 ms（正常 8 ms 一帧）说明是另一次接触，第一帧的坐标和上一段无关，
-                # 直接算 delta 会让指针跳几十~几百像素（这就是"时不时漂移"的根源）。
-                now_t = time.time()
-                gap = now_t - last_touch_t
-                last_touch_t = now_t
-                cluster = True
-                if gap > 0.12 and prev_x is not None:
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    tap_frames = 1
-                    tap_moved = 0
-                    contact_dx = contact_dy = 0
-                    pend_x = pend_y = 0.0
-                    two_prev = None
-                    two_frames = 0
-                    two_moved = 0
-                    two_rest = 0.0
-                    three_frames = 0
-                    suppress_tap = False
-                    if DEBUG:
-                        log(f"new contact (gap {gap*1000:.0f} ms) at ({x},{y})")
-                    continue
+            # ---- 卡死看门狗：接触中 1.5 s 收不到新帧，强制收尾，避免"指针不动/卡住" ----
+            if cluster and (now - last_touch_t) > 1.5:
+                STATS["watchdog"] += 1
+                if DEBUG:
+                    log(f"watchdog: contact stalled {(now - last_touch_t)*1000:.0f} ms, forcing release")
+                if in_click:
+                    pad.button(False)
+                    in_click = False
+                pad_press_click = False
+                cluster = False
+                prev_x = None
+                prev_seq = None
+                pend_x = pend_y = 0.0
+                two_prev = None
+                drag_prev = None
+                drag_3f = False
+                suppress_tap = True
+                three_frames = 0
 
-                # ---- 物理按键（clickpad）：pkt[2] 就是机械开关状态 ----
-                if btn != pad_btn:
-                    pad_btn = btn
-                    drag_prev = None
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    contact_dx = contact_dy = 0
-                    if btn:
-                        # 按下：立刻按左键并保持，之后手指移动就是拖动窗口
-                        if not in_click:
-                            pad.button(True)
-                            in_click = True
-                        # 物理按键永远接管所有权：即使此时还压着一次合成轻点，
-                        # 松手也必须由"物理松开"来释放，不能留下无限期按住的左键。
-                        pad_press_click = True
-                        click_release_at = float("inf")   # 由物理按键松开决定，不做定时释放
-                        pend_x = pend_y = 0.0
+            if fd is None or fd not in r:
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError as e:
+                if DEBUG:
+                    log(f"read error {e}, reopening")
+                reset_input_state()
+                close_link(release_gpio=False)
+                time.sleep(1)
+                if attach_mon.attached:
+                    open_link(quiet=not DEBUG)
+                continue
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > 8192:
+                del buf[:4096]
+
+            while True:
+                start = buf.find(b"\x7e\x7e\xff")
+                if start < 0:
+                    if len(buf) > 4:
+                        del buf[:-4]
+                    break
+                end = buf.find(b"\x7e", start + 3)
+                if end < 0:
+                    if start:
+                        del buf[:start]
+                    break
+                frame = bytes(buf[start:end + 1])
+                pkt = parse_frame(frame)
+                if not pkt:
+                    # 只前进 1 字节：这一帧里可能还套着下一个完整帧的前导，
+                    # 整段丢掉会把紧跟着的正常帧（比如松键报告）一起吃掉。
+                    STATS["crc"] += 1
+                    del buf[:start + 1]
+                    continue
+                del buf[:end + 1]
+                STATS["frames"] += 1
+                last_any = time.monotonic()
+                silent_interval = SILENT_REOPEN_MIN
+                STATS["by_type"][pkt[0]] = STATS["by_type"].get(pkt[0], 0) + 1
+                if pkt[0] == 0x13 and len(pkt) >= 4:
+                    STATS["seq"][pkt[3]] = STATS["seq"].get(pkt[3], 0) + 1
+                if DEBUG_KBD and pkt[0] != 0x16:
+                    log(f"frame {pkt.hex()}")
+                if pkt[0] == 0x11 and len(pkt) >= 10:
+                    mods = pkt[2]
+                    keys = set()
+                    for usage in pkt[4:10]:
+                        code = KEYMAP.get(usage)
+                        if code:
+                            keys.add(code)
+                    changed_mod = mods ^ last_mods
+                    for bit, code in MODMAP.items():
+                        if changed_mod & bit:
+                            kbd.key(code, bool(mods & bit))
+                    for code in last_keys - keys:
+                        kbd.key(code, False)
+                    for code in keys - last_keys:
+                        kbd.key(code, True)
+                    # CapsLock 自己维护一份灯状态：compositor 不一定给 uinput 设备发 EV_LED
+                    if 58 in (keys - last_keys):
+                        # 只记时间，不再在这里点灯：键盘会重复发同样的 press 报告，
+                        # 由它推导灯状态必然来回抵消。灯的状态完全以「合成器发来的
+                        # EV_LED」+「键盘状态帧回报的硬件状态」为准。
+                        caps_key_t[0] = time.monotonic()
                         if DEBUG:
-                            log(f"pad press at ({x},{y})")
-                    else:
-                        if in_click and pad_press_click:
-                            pad.button(False)
-                            in_click = False
-                            pad_press_click = False
-                        contact_dx = contact_dy = 0
+                            log(f"caps key t={time.time():.3f} (LED_SENT={LED_SENT[0]})")
+                    last_keys, last_mods = keys, mods
+                    PHYS_MODS[0] = mods
+                elif pkt[0] == 0x12 and len(pkt) >= 4:
+                    usage = pkt[2] | (pkt[3] << 8)
+                    if usage == 0:
+                        consumer_seen.clear()
+                        held.clear()
+                    elif usage not in consumer_seen:
+                        consumer_seen.add(usage)
+                        if DEBUG:
+                            log(f"action usage=0x{usage:03x}")
+                        dispatch(usage)
+                        if usage in REPEATABLE:
+                            now_h = time.monotonic()
+                            held[usage] = [now_h, now_h]
+                elif pkt[0] == 0x13 and len(pkt) >= 8:
+                    x = pkt[4] | (pkt[5] << 8)
+                    y = pkt[6] | (pkt[7] << 8)
+                    seq = pkt[3]
+                    btn = pkt[2] & 0x01
+                    # 触点通用解析：第 1 点占 4 字节，之后每个点前有 1 字节分隔（0x17/0x27...）
+                    pts = [(x, y)]
+                    idx = 8
+                    while idx + 4 < len(pkt):
+                        idx += 1
+                        pts.append((pkt[idx] | (pkt[idx + 1] << 8),
+                                    pkt[idx + 2] | (pkt[idx + 3] << 8)))
+                        idx += 4
+
+                    # ---- 帧校验：pogo 接触不良时 UART 会偶发位错，坏帧的坐标是随机值。
+                    # 不丢掉它们就会被当成"小幅移动"，这正是之前光标自己漂移的原因。
+                    if seq not in (6, 7) or btn not in (0, 1):
+                        if DEBUG:
+                            log(f"drop bad header seq={seq} btn={btn} {pkt.hex()}")
+                        continue
+                    if any(px > 3200 or py > 2000 for px, py in pts):
+                        if DEBUG:
+                            log(f"drop bad point {pts} {pkt.hex()}")
+                        continue
+
+                    # ---- 新接触检测：手指抬起时固件不一定发 seq==6。
+                    # 中间隔了 >120 ms（正常 8 ms 一帧）说明是另一次接触，第一帧的坐标和上一段无关，
+                    # 直接算 delta 会让指针跳几十~几百像素（这就是"时不时漂移"的根源）。
+                    now_t = time.monotonic()
+                    gap = now_t - last_touch_t
+                    last_touch_t = now_t
+                    cluster = True
+                    if gap > 0.12 and prev_x is not None:
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
                         tap_frames = 1
                         tap_moved = 0
-                        if DEBUG:
-                            log("pad release")
-                    continue
-
-                # ---- 拖动模式 ----
-                # ① 物理按键按下时：不管几根手指，都按平均坐标移动指针（= 一指按住、另一指拖）
-                # ② 三指接触（没按物理键）：macOS 风格三指拖动，自己合成按下
-                if pad_btn or len(pts) >= 3:
-                    ax = sum(p[0] for p in pts) / float(len(pts))
-                    ay = sum(p[1] for p in pts) / float(len(pts))
-                    if pad_btn:
+                        contact_dx = contact_dy = 0
+                        pend_x = pend_y = 0.0
+                        two_prev = None
+                        two_frames = 0
+                        two_moved = 0
+                        two_rest = 0.0
                         three_frames = 0
-                    else:
-                        three_frames += 1
-                        # 连续 3 帧（~50 ms）都是三指才合成按下：手指掠过触控板不会误拖
-                        if (not in_click and three_frames == 3):
+                        suppress_tap = False
+                        if DEBUG:
+                            log(f"new contact (gap {gap*1000:.0f} ms) at ({x},{y})")
+                        continue
+
+                    # ---- 物理按键（clickpad）：pkt[2] 就是机械开关状态 ----
+                    if btn != pad_btn:
+                        pad_btn = btn
+                        drag_prev = None
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        contact_dx = contact_dy = 0
+                        if btn:
+                            # 按下：立刻按左键并保持，之后手指移动就是拖动窗口
+                            if not in_click:
+                                pad.button(True)
+                                in_click = True
+                            # 物理按键永远接管所有权：即使此时还压着一次合成轻点，
+                            # 松手也必须由"物理松开"来释放，不能留下无限期按住的左键。
+                            pad_press_click = True
+                            click_release_at = float("inf")   # 由物理按键松开决定，不做定时释放
+                            pend_x = pend_y = 0.0
+                            if DEBUG:
+                                log(f"pad press at ({x},{y})")
+                        else:
+                            if in_click and pad_press_click:
+                                pad.button(False)
+                                in_click = False
+                                pad_press_click = False
+                            contact_dx = contact_dy = 0
+                            tap_frames = 1
+                            tap_moved = 0
+                            if DEBUG:
+                                log("pad release")
+                        continue
+
+                    # ---- 拖动模式 ----
+                    # ① 物理按键按下时：不管几根手指，都按平均坐标移动指针（= 一指按住、另一指拖）
+                    # ② 三指接触（没按物理键）：macOS 风格三指拖动，自己合成按下
+                    if pad_btn or len(pts) >= 3:
+                        ax = sum(p[0] for p in pts) / float(len(pts))
+                        ay = sum(p[1] for p in pts) / float(len(pts))
+                        if pad_btn:
+                            three_frames = 0
+                        else:
+                            three_frames += 1
+                            # 连续 3 帧（~50 ms）都是三指才合成按下：手指掠过触控板不会误拖
+                            if (not in_click and three_frames == 3):
+                                pad.button(True)
+                                in_click = True
+                                pad_press_click = False
+                                drag_3f = True
+                                suppress_tap = True
+                                click_release_at = float("inf")
+                                if DEBUG:
+                                    log(f"three-finger drag start at ({ax:.0f},{ay:.0f})")
+                        if drag_prev is None:
+                            drag_prev = (ax, ay)
+                        else:
+                            ddx = ax - drag_prev[0]
+                            ddy = ay - drag_prev[1]
+                            drag_prev = (ax, ay)
+                            if abs(ddx) <= MAX_DELTA and abs(ddy) <= MAX_DELTA:
+                                pend_x += ddx
+                                pend_y += ddy
+                            else:
+                                pend_x = pend_y = 0.0
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        continue
+
+                    if drag_prev is not None:
+                        # 退出拖动：三指拖动要自己松开按键（物理按键由松手帧负责）
+                        drag_prev = None
+                        three_frames = 0
+                        if drag_3f:
+                            drag_3f = False
+                            if in_click:
+                                pend_x = pend_y = 0.0
+                                pad.button(False)
+                                in_click = False
+                            if DEBUG:
+                                log("three-finger drag end")
+
+                    if len(pts) >= 2:
+                        # 双指（或多指）接触：滚动/右键，绝不移指针
+                        x2, y2 = pts[1]
+                        ax = sum(p[0] for p in pts) / float(len(pts))
+                        ay = sum(p[1] for p in pts) / float(len(pts))
+                        prev_x, prev_y = x, y
+                        cluster = False
+                        two_frames += 1
+                        if two_prev is None:
+                            two_prev = (ax, ay)
+                            two_rest = 0.0
+                            two_moved = 0
+                            suppress_tap = True
+                            if DEBUG:
+                                log(f"two-finger start at ({ax:.0f},{ay:.0f})")
+                            continue
+                        ddx = ax - two_prev[0]
+                        ddy = ay - two_prev[1]
+                        two_prev = (ax, ay)
+                        if abs(ddx) < 400 and abs(ddy) < 400:
+                            two_moved += abs(ddx) + abs(ddy)
+                            two_rest += ddy
+                            notches = 0
+                            while two_rest >= SCROLL_STEP and notches < SCROLL_MAX:
+                                two_rest -= SCROLL_STEP
+                                notches += 1
+                            while two_rest <= -SCROLL_STEP and notches > -SCROLL_MAX:
+                                two_rest += SCROLL_STEP
+                                notches -= 1
+                            if notches:
+                                pad.wheel(notches)     # 手指向下 = 向下滚
+                            if abs(two_rest) > SCROLL_STEP * 4:
+                                two_rest = 0
+                        continue
+                    if two_prev is not None:
+                        # 多指接触结束：短、几乎没动 => 右键
+                        if 0 < two_frames <= TWO_TAP_FRAMES and two_moved <= TAP_MOVE:
+                            pad.click(BTN_RIGHT)
+                            if DEBUG:
+                                log(f"two-finger tap -> right click frames={two_frames}")
+                        two_prev = None
+                        two_frames = 0
+                        two_moved = 0
+                        two_rest = 0.0
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        tap_frames = 1
+                        tap_moved = 0
+                        pend_x = pend_y = 0.0
+                        contact_dx = contact_dy = 0
+                        continue
+                    if seq == 6:
+                        # seq==6 = 本次接触的最后一帧。没有物理按键时，轻点只能自己合成。
+                        if (prev_seq != 6 and not in_click and not cluster and not pad_btn
+                                and not suppress_tap
+                                and 0 < tap_frames <= TAP_FRAMES and tap_moved <= TAP_MOVE):
+                            # 轻点时手指的抖动会累积成光标漂移：把这次接触已经移动的量补偿回去
+                            comp_x = pend_x - contact_dx
+                            comp_y = pend_y - contact_dy
+                            pend_x = pend_y = 0.0
+                            cx = max(-200, min(200, int(comp_x)))
+                            cy = max(-200, min(200, int(comp_y)))
+                            before = (cur[0], cur[1])
+                            if cx or cy:
+                                pad.rel(cx, cy)
+                                cur[0] += cx
+                                cur[1] += cy
+                            if DEBUG:
+                                log(f"pos before={before} after={(cur[0], cur[1])}")
                             pad.button(True)
                             in_click = True
-                            pad_press_click = False
-                            drag_3f = True
-                            suppress_tap = True
-                            click_release_at = float("inf")
+                            click_release_at = time.monotonic() + HOLD
                             if DEBUG:
-                                log(f"three-finger drag start at ({ax:.0f},{ay:.0f})")
-                    if drag_prev is None:
-                        drag_prev = (ax, ay)
-                    else:
-                        ddx = ax - drag_prev[0]
-                        ddy = ay - drag_prev[1]
-                        drag_prev = (ax, ay)
-                        if abs(ddx) <= MAX_DELTA and abs(ddy) <= MAX_DELTA:
-                            pend_x += ddx
-                            pend_y += ddy
-                        else:
-                            pend_x = pend_y = 0.0
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    continue
-
-                if drag_prev is not None:
-                    # 退出拖动：三指拖动要自己松开按键（物理按键由松手帧负责）
-                    drag_prev = None
-                    three_frames = 0
-                    if drag_3f:
-                        drag_3f = False
-                        if in_click:
-                            pend_x = pend_y = 0.0
-                            pad.button(False)
-                            in_click = False
-                        if DEBUG:
-                            log("three-finger drag end")
-
-                if len(pts) >= 2:
-                    # 双指（或多指）接触：滚动/右键，绝不移指针
-                    x2, y2 = pts[1]
-                    ax = sum(p[0] for p in pts) / float(len(pts))
-                    ay = sum(p[1] for p in pts) / float(len(pts))
-                    prev_x, prev_y = x, y
-                    cluster = False
-                    two_frames += 1
-                    if two_prev is None:
-                        two_prev = (ax, ay)
-                        two_rest = 0.0
-                        two_moved = 0
-                        suppress_tap = True
-                        if DEBUG:
-                            log(f"two-finger start at ({ax:.0f},{ay:.0f})")
-                        continue
-                    ddx = ax - two_prev[0]
-                    ddy = ay - two_prev[1]
-                    two_prev = (ax, ay)
-                    if abs(ddx) < 400 and abs(ddy) < 400:
-                        two_moved += abs(ddx) + abs(ddy)
-                        two_rest += ddy
-                        notches = 0
-                        while two_rest >= SCROLL_STEP and notches < SCROLL_MAX:
-                            two_rest -= SCROLL_STEP
-                            notches += 1
-                        while two_rest <= -SCROLL_STEP and notches > -SCROLL_MAX:
-                            two_rest += SCROLL_STEP
-                            notches -= 1
-                        if notches:
-                            pad.wheel(notches)     # 手指向下 = 向下滚
-                        if abs(two_rest) > SCROLL_STEP * 4:
-                            two_rest = 0
-                    continue
-                if two_prev is not None:
-                    # 多指接触结束：短、几乎没动 => 右键
-                    if 0 < two_frames <= TWO_TAP_FRAMES and two_moved <= TAP_MOVE:
-                        pad.click(BTN_RIGHT)
-                        if DEBUG:
-                            log(f"two-finger tap -> right click frames={two_frames}")
-                    two_prev = None
-                    two_frames = 0
-                    two_moved = 0
-                    two_rest = 0.0
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    tap_frames = 1
-                    tap_moved = 0
-                    pend_x = pend_y = 0.0
-                    contact_dx = contact_dy = 0
-                    continue
-                if seq == 6:
-                    # seq==6 = 本次接触的最后一帧。没有物理按键时，轻点只能自己合成。
-                    if (prev_seq != 6 and not in_click and not cluster and not pad_btn
-                            and not suppress_tap
-                            and 0 < tap_frames <= TAP_FRAMES and tap_moved <= TAP_MOVE):
-                        # 轻点时手指的抖动会累积成光标漂移：把这次接触已经移动的量补偿回去
-                        comp_x = pend_x - contact_dx
-                        comp_y = pend_y - contact_dy
+                                log(f"tap click frames={tap_frames} moved={tap_moved} comp=({cx},{cy})")
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        tap_frames = 0
+                        tap_moved = 0
+                        contact_dx = contact_dy = 0
                         pend_x = pend_y = 0.0
-                        cx = max(-200, min(200, int(comp_x)))
-                        cy = max(-200, min(200, int(comp_y)))
-                        before = (cur[0], cur[1])
-                        if cx or cy:
-                            pad.rel(cx, cy)
-                            cur[0] += cx
-                            cur[1] += cy
+                        continue
+                    if prev_seq == 6:
+                        # 上一帧是"接触结束"标记：这一帧是新接触的起点，不做位移
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        tap_frames = 1
+                        tap_moved = 0
+                        contact_dx = contact_dy = 0
+                        pend_x = pend_y = 0.0
                         if DEBUG:
-                            log(f"pos before={before} after={(cur[0], cur[1])}")
-                        pad.button(True)
-                        in_click = True
-                        click_release_at = time.time() + HOLD
+                            log(f"resync contact at ({x},{y})")
+                        continue
+                    if not started or prev_x is None:
+                        started = True
+                        prev_x, prev_y = x, y
+                        prev_seq = seq
+                        tap_frames = 1
+                        tap_moved = 0
+                        contact_dx = contact_dy = 0
+                        continue
+                    dx = x - prev_x
+                    dy = y - prev_y
+                    prev_x, prev_y = x, y
+                    prev_seq = seq
+                    tap_frames += 1
+                    if abs(dx) > MAX_DELTA or abs(dy) > MAX_DELTA:
+                        # 跳变：重新校准，不移动，也不把队列里的余量带过去
+                        pend_x = pend_y = 0.0
+                        contact_dx = contact_dy = 0
                         if DEBUG:
-                            log(f"tap click frames={tap_frames} moved={tap_moved} comp=({cx},{cy})")
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    tap_frames = 0
-                    tap_moved = 0
-                    contact_dx = contact_dy = 0
-                    pend_x = pend_y = 0.0
-                    continue
-                if prev_seq == 6:
-                    # 上一帧是"接触结束"标记：这一帧是新接触的起点，不做位移
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    tap_frames = 1
-                    tap_moved = 0
-                    contact_dx = contact_dy = 0
-                    pend_x = pend_y = 0.0
-                    if DEBUG:
-                        log(f"resync contact at ({x},{y})")
-                    continue
-                if not started or prev_x is None:
-                    started = True
-                    prev_x, prev_y = x, y
-                    prev_seq = seq
-                    tap_frames = 1
-                    tap_moved = 0
-                    contact_dx = contact_dy = 0
-                    continue
-                dx = x - prev_x
-                dy = y - prev_y
-                prev_x, prev_y = x, y
-                prev_seq = seq
-                tap_frames += 1
-                if abs(dx) > MAX_DELTA or abs(dy) > MAX_DELTA:
-                    # 跳变：重新校准，不移动，也不把队列里的余量带过去
-                    pend_x = pend_y = 0.0
-                    contact_dx = contact_dy = 0
-                    if DEBUG:
-                        log(f"jump resync ({dx},{dy}) at ({x},{y})")
-                    continue
-                tap_moved += abs(dx) + abs(dy)
-                pend_x += dx
-                pend_y += dy
-                contact_dx += dx
-                contact_dy += dy
-            elif pkt[0] == 0x16:
-                # 状态帧 ... <caps>：最后一个字节就是键盘当前的 CapsLock 灯状态。
-                # 用它做闭环校验——发过灯帧后对不上就重发，直到键盘自己确认。
-                if len(pkt) >= 7:
-                    hw = pkt[6] & 1
-                    caps_synced[0] = True
-                    if hw != LED_SENT[0] and (time.time() - led_retry[0]) > 1.0:
-                        if led_retry[1] < 2:
-                            led_retry[0] = time.time()
-                            led_retry[1] += 1
-                            log(f"led mismatch: hw={hw} want={LED_SENT[0]}, resend #{led_retry[1]}")
-                            send_caps_led(fd, LED_SENT[0], tries=1)
-                        else:
-                            LED_SENT[0] = hw
-                            led_retry[0] = time.time()
-                            led_retry[1] = 0
-                            log(f"led adopt hw state {hw} after retries")
-                now = time.time()
-                if now - last_status > 60:
-                    log(f"status {pkt.hex()}")
-                    last_status = now
+                            log(f"jump resync ({dx},{dy}) at ({x},{y})")
+                        continue
+                    tap_moved += abs(dx) + abs(dy)
+                    pend_x += dx
+                    pend_y += dy
+                    contact_dx += dx
+                    contact_dy += dy
+                elif pkt[0] == 0x16:
+                    # 状态帧 ... <caps>：最后一个字节就是键盘当前的 CapsLock 灯状态。
+                    # 用它做闭环校验——发过灯帧后对不上就重发，直到键盘自己确认。
+                    if len(pkt) >= 7:
+                        hw = pkt[6] & 1
+                        caps_synced[0] = True
+                        now_m = time.monotonic()
+                        if hw != LED_SENT[0] and (now_m - led_retry[0]) > 1.0:
+                            if led_retry[1] < 2:
+                                led_retry[0] = now_m
+                                led_retry[1] += 1
+                                if DEBUG:
+                                    log(f"led mismatch: hw={hw} want={LED_SENT[0]}, resend #{led_retry[1]}")
+                                send_caps_led(fd, LED_SENT[0], tries=1)
+                            else:
+                                LED_SENT[0] = hw
+                                led_retry[0] = now_m
+                                led_retry[1] = 0
+                                if DEBUG:
+                                    log(f"led adopt hw state {hw} after retries")
+                    now_m = time.monotonic()
+                    if DEBUG and now_m - last_status > 60:
+                        log(f"status {pkt.hex()}")
+                        last_status = now_m
+    finally:
+        close_link(release_gpio=True)
+        attach_mon.close()
 
 
 if __name__ == "__main__":

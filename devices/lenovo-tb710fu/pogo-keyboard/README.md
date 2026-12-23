@@ -30,11 +30,13 @@ systemd unit 按仓库镜像布局集成：
 
 - **设备树**：完成 UART7、pinctrl、`serial2` alias、两路 LDO 供电和 GPIO81 `SW_TABLET_MODE` 映射，无需树外内核模块或运行时 logind 合盖绕过脚本。
 - **`tbkb.py`**：
+  - 监听 `gpio-keys` 的 `SW_TABLET_MODE`（GPIO81）：未接键盘（`tablet mode = 1`）时关闭串口与 `tx-en`、主循环无限阻塞等待事件（零轮询、零日志刷屏），吸上键盘后再打开串口；
+  - 仅在有触摸板平滑队列、待释放轻点或长按连发时使用 6 ms 短超时，空闲时避免高频唤醒；周期性 `stats` 与串口重开日志仅在开启 `TBKB_DEBUG=1` 或 `/run/tbkb-debug` 时输出；
   - 通过 sysfs 按 `a9c000.serial` 自动定位串口（回退 `/dev/ttyHS2`）；
-  - 通过 `/dev/gpiochip*`（GPIO v2 ioctl）控制 GPIO100 `tx-en`；
+  - 通过 `/dev/gpiochip*`（GPIO v2 ioctl）控制 GPIO100 `tx-en`，发 LED 帧时先 `termios.tcdrain()` 刷空发送缓冲再拉低方向脚；
   - PPP 解帧 + 滚动 XOR 解扰 + 校验和验证；
-  - `uinput` 注入键盘、触摸板、音量键（`KEY_VOLUMEUP/DOWN`）和亮度键（`KEY_BRIGHTNESSUP/DOWN`）；
-  - 通过 `systemd-logind` 动态查询当前活动会话用户（兼顾游戏模式与桌面模式）调用 `wpctl` 处理静音键，并维护 CapsLock / 静音 / 麦克风三灯闭环。
+  - `uinput` 注入键盘、触摸板、音量键（`KEY_VOLUMEUP/DOWN`）、亮度键（`KEY_BRIGHTNESSUP/DOWN`）和麦克风静音键（`KEY_MICMUTE`）；
+  - 通过 `systemd-logind` 动态查询当前活动会话用户（兼顾游戏模式与桌面模式）调用 `wpctl` 处理静音键与按 `@DEFAULT_AUDIO_SOURCE@` 实际状态同步麦克风 LED，并维护 CapsLock / 静音 / 麦克风三灯闭环。
 
 ## 已在真机验证
 
@@ -44,6 +46,6 @@ systemd unit 按仓库镜像布局集成：
 
 ## 已知限制
 
-- 麦克风键目前只切换本地 LED（声卡 DTS 暂无采集 DAI link，没有 capture 设备可切）。
+- 麦克风静音键会注入 `KEY_MICMUTE` 交由桌面/PipeWire 处理，并按 `@DEFAULT_AUDIO_SOURCE@` 的实际静音状态同步键盘 LED；由于当前 TB710FU 声卡 DTS 暂无板载麦克风采集 DAI link，未接外置（蓝牙/USB）麦克风时无采集设备可切，指示灯保持熄灭（不再伪翻转点灯）。
 - 亮度键改为注入 `KEY_BRIGHTNESSUP/DOWN` 交由桌面/合成器处理以保持滑条同步；桌面模式（KDE PowerDevil）可直接响应，游戏模式（gamescope）下的响应与 OSD 表现待真机确认。
 - LDO 常开对无键盘场景待机电流的影响待实测。

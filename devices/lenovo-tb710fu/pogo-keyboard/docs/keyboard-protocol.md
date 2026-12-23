@@ -67,12 +67,15 @@ Linux 侧的解码在 `system_files/usr/libexec/armada/tbkb.py` 的 `parse_frame
    （GPIO62/63 复用为 `qup1_se7`）、`vreg_l1b_1p8`（1.8 V）与 `vreg_l8b_1p8`（3.296 V）
    常开供电，以及将 GPIO81 从 `SW_LID` 改为 `SW_TABLET_MODE`。
 2. **方向控制**：`tx-en`（GPIO100）不在 DTS 中做 `gpio-hog`，由 `tbkb.py` 通过标准
-   Linux GPIO v2 字符设备（`/dev/gpiochip*`）控制（平时拉低收帧，写 LED 帧时拉高）。
-3. **用户态**：`tbkb.py` 按 `a9c000.serial` 打开串口 → PPP 解帧 → 校验和 → 解扰 →
+   Linux GPIO v2 字符设备（`/dev/gpiochip*`）控制（平时拉低收帧，写 LED 帧时拉高并
+   在 `termios.tcdrain()` 之后拉低）。
+3. **用户态**：`tbkb.py` 监听 `gpio-keys` 的 `SW_TABLET_MODE`（拔下时关闭串口并
+   阻塞等待，吸上后按 `a9c000.serial` 打开串口）→ PPP 解帧 → 校验和 → 解扰 →
    按 cmd 分发：
    - `0x11` → uinput 键盘事件
-   - `0x12` → consumer 功能键（音量/亮度走 uinput 标准键码，静音通过 logind 活动会话
-     调 `wpctl`，放大/收藏合成快捷键）
+   - `0x12` → consumer 功能键（音量/亮度/麦克风静音走 uinput 标准键码，扬声器静音
+     通过 logind 活动会话调 `wpctl`，麦克风 LED 按 `@DEFAULT_AUDIO_SOURCE@` 实际
+     静音状态同步，放大/收藏合成快捷键）
    - `0x13` → uinput 触摸板指针（相对增量）与按键
    - `0x16` → 状态帧（含 CapsLock 灯状态，用于 LED 闭环）
    - 回写 LED（大写/静音/麦克风）用同样的帧格式
