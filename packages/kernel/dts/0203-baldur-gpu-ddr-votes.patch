@@ -1,0 +1,32 @@
+From: Joonhoe Kim <26rote@gmail.com>
+Subject: [PATCH] arm64: dts: qcom: baldur: raise GPU DDR votes at 826-1000 MHz
+
+Use the downstream DDR bandwidth limits for the three GPU operating points
+that previously shared a 12.4 GB/s peak vote. The GMU uses a fixed peak DDR
+bandwidth request at each GPU frequency. Match the downstream limit for
+memory-bound workloads at these three operating points.
+
+Adapt tb323fu-linux patch 0227 (45b50e9673d3) to the Baldur board tree.
+Retain the existing GPU clock, regulator and ACD settings.
+
+diff --git a/arch/arm64/boot/dts/qcom/baldur-gpu.dtsi b/arch/arm64/boot/dts/qcom/baldur-gpu.dtsi
+--- a/arch/arm64/boot/dts/qcom/baldur-gpu.dtsi
++++ b/arch/arm64/boot/dts/qcom/baldur-gpu.dtsi
+@@ -17,3 +17,17 @@
+ &gpu_zap_shader {
+ 	firmware-name = "qcom/kaanapali/Lenovo/baldur/gen80200_zap.mbn";
+ };
++
++&gpu_opp_table {
++	opp-826000000 {
++		opp-peak-kBps = <16500000>;
++	};
++
++	opp-902000000 {
++		opp-peak-kBps = <16500000>;
++	};
++
++	opp-1000000000 {
++		opp-peak-kBps = <18671875>;
++	};
++};

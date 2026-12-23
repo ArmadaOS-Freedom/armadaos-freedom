@@ -1,0 +1,28 @@
+Subject: [PATCH] Input: aw86927 - expire standalone AW86937 clicks
+
+A native short click without a continuous loop never arms the state
+timer. The hardware finishes its one-shot waveform, but click_active and
+click_id remain set until some later input callback happens to expire
+them.
+
+Arm the click deadline whether or not a loop is preserved. Expiring a
+standalone click only clears software state; it does not queue another
+STOP after the hardware one-shot.
+
+---
+ drivers/input/misc/aw86927.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/drivers/input/misc/aw86927.c b/drivers/input/misc/aw86927.c
+--- a/drivers/input/misc/aw86927.c
++++ b/drivers/input/misc/aw86927.c
+@@ -846,8 +846,7 @@ static void aw86937_ff_rearm_timer_locked(struct aw86927_data *haptics)
+ 	}
+ 
+ 	if (haptics->click_active) {
+-		if (haptics->loop_id >= 0 &&
+-		    (!has_next || ktime_before(haptics->click_end_at, next_at))) {
++		if (!has_next || ktime_before(haptics->click_end_at, next_at)) {
+ 			next_at = haptics->click_end_at;
+ 			has_next = true;
+ 		}

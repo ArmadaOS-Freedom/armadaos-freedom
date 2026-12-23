@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+import sys
+from pathlib import Path
+
+
+def enabled(cmdline, compatible):
+    # Kernel command-line words use double quotes, not shell quoting.
+    word = bytearray()
+    quoted = False
+    for char in cmdline + b" ":
+        if char == ord('"'):
+            quoted = not quoted
+        elif char in b" \t\r\n\v\f" and not quoted:
+            if word == b"armada.baldur_ddr_stats=1":
+                return any(board in compatible.split(b"\0")
+                           for board in (b"lenovo,baldur", b"lenovo,tb323fu"))
+            word.clear()
+        else:
+            word.append(char)
+    return False
+
+
+try:
+    cmdline, compatible = map(Path, sys.argv[1:])
+    sys.exit(0 if enabled(cmdline.read_bytes(), compatible.read_bytes()) else 1)
+except (OSError, ValueError):
+    sys.exit(1)

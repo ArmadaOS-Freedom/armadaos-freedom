@@ -39,6 +39,7 @@ Patch12:        0012-wifi-Always-write-wpa_supplicant-as-the-backend.patch
 Patch13:        0013-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
 Patch14:        0014-power-Add-a-power_supply-battery-charge-limit-method.patch
 Patch15:        0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch
+Patch16:        0016-power-Set-Elden-battery-charge-end-threshold.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust

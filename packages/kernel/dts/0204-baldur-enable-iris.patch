@@ -1,0 +1,21 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] arm64: dts: qcom: baldur: enable Iris on the display board
+
+Use the existing Baldur video fragment now that the Kaanapali platform
+driver and SoC node are in place. The fragment selects the OEM firmware
+for TB323FU while the SoC node stays disabled for other boards.
+
+---
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur-display.dts b/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur-display.dts
+--- a/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur-display.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur-display.dts
+@@ -20,7 +20,8 @@
+ #include "baldur-haptics-flash.dtsi"
+ #include "baldur-adc.dtsi"
+ #include "baldur-skin-thermal.dtsi"
+-/* Camera and Iris require separate backports */
++/* Camera requires separate backporting. */
+ #include "baldur-ledring.dtsi"
+ #include "baldur-stats.dtsi"
++#include "baldur-video.dtsi"
+ #include "baldur-dp.dtsi"

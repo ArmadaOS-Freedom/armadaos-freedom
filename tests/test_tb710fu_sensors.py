@@ -20,11 +20,15 @@ PREPARE_UNIT = SYSTEM / 'usr/lib/systemd/system/tb710fu-sensors-prepare.service'
 GENERATOR = SYSTEM / 'usr/lib/systemd/system-generators/tb710fu-sensors-generator'
 SLEEP_HOOK = SYSTEM / 'usr/lib/systemd/system-sleep/45-tb710fu-sensors'
 RULE = SYSTEM / 'usr/lib/udev/rules.d/81-armada-tb710fu-sensors.rules'
+BALDUR_DAEMON = SYSTEM / 'usr/lib/systemd/system/tb323fu-hexagonrpcd.service'
+BALDUR_PREPARE = SYSTEM / 'usr/lib/systemd/system/tb323fu-sensors-prepare.service'
+BALDUR_RULE = SYSTEM / 'usr/lib/udev/rules.d/81-armada-tb323fu-sensors.rules'
 DTS_PATCH = REPO / 'packages/kernel/dts/sm8650-lenovo-tb710fu.dts.patch'
 
 TB710FU = b'lenovo,tb710fu\0qcom,sm8650\0'
 ELDEN = b'lenovo,elden\0qcom,sm8750\0'
-OTHER = b'lenovo,baldur\0qcom,kaanapali\0'
+BALDUR = b'lenovo,baldur\0qcom,kaanapali\0'
+OTHER = b'lenovo,unsupported\0qcom,unknown\0'
 ACTIVE = (1 << 50) | (1 << 54) | (3 << 48)
 INACTIVE = (1 << 55)
 SECTOR = 512
@@ -137,7 +141,8 @@ FAKE_LOSETUP = textwrap.dedent('''\
         assert sys.argv[2] == os.environ['FAKE_LOOP']
     else:
         assert sys.argv[1:8] == ['--find', '--show', '--read-only', '--offset',
-                                 os.environ['FAKE_VENDOR_OFFSET'], '--sizelimit', '8192']
+                                 os.environ['FAKE_VENDOR_OFFSET'], '--sizelimit',
+                                 os.environ.get('FAKE_VENDOR_SIZE', '8192')]
         print(os.environ['FAKE_LOOP'])
 ''')
 
@@ -211,6 +216,9 @@ class HelperTest(unittest.TestCase):
         (config / 'json.lst').write_text('lanai_bmi3x0_0.json\n')
         (config / 'subdir').mkdir()
         (self.vendor / 'etc/sensors/sns_reg_config').write_text('reg config')
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        rfsa.mkdir(parents=True)
+        (rfsa / 'sns_tmd3765.so').write_bytes(b'vendor-als')
         self.super = self.parts / 'super'
         self.write_super()
 
@@ -460,6 +468,46 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.partition_hashes(), before)
         self.assertIn('losetup --detach ' + str(loop), self.log.read_text())
 
+    def test_baldur_reads_ext4_vendor_without_writing_stock_partitions(self):
+        self.compatible.write_bytes(BALDUR)
+        image = bytearray(16 * SECTOR)
+        struct.pack_into('<H', image, 1080, 0xEF53)
+        lp_super(self.super, {'vendor_a': [(16, VENDOR_SECTOR)]}, image)
+        loop = self.root / 'loop'
+        loop.write_text(str(self.vendor))
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop)))
+        self.assertEqual((self.state / 'fw/sensors/sns_reg.conf').read_text(), 'reg config')
+        self.assertTrue((self.state / 'fw/sensors/config/json.lst').is_file())
+        self.assertTrue((self.state / 'registry/sns_reg_version').is_file())
+        self.assertEqual(self.partition_hashes(), before)
+        self.assertIn('losetup --detach ' + str(loop), self.log.read_text())
+
+    def test_baldur_includes_vendor_adsp_and_socinfo(self):
+        self.compatible.write_bytes(BALDUR)
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        (rfsa / 'fastrpc_shell_0').write_bytes(b'vendor-shell')
+        image = bytearray(16 * SECTOR)
+        struct.pack_into('<H', image, 1080, 0xEF53)
+        lp_super(self.super, {'vendor_a': [(16, VENDOR_SECTOR)]}, image)
+        loop = self.root / 'loop'
+        loop.write_text(str(self.vendor))
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop)))
+        self.assertEqual((self.state / 'fw/dsp/adsp/sns_tmd3765.so').read_bytes(), b'vendor-als')
+        self.assertEqual((self.state / 'fw/dsp/adsp/fastrpc_shell_0').read_bytes(), b'shell-a')
+        expected = {
+            'soc_id': '661\n', 'revision': '2.0\n', 'family': 'Snapdragon\n',
+            'machine': 'SM8850P\n', 'hw_platform': 'QRD\n',
+            'platform_version': '131072\n', 'platform_subtype_id': '0\n',
+            'platform_subtype': 'Default\n',
+        }
+        for name, content in expected.items():
+            self.assertEqual((self.state / 'fw/socinfo' / name).read_text(), content)
+        self.assertEqual((self.state / 'registry/registry/lanai_bmi3x0_0.json.cal').read_text(),
+                         '{"bias":1}')
+        self.assertEqual(self.partition_hashes(), before)
+
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
         self.write_super(tag=b'build-2')
@@ -552,6 +600,32 @@ class RealToolsTest(HelperTest):
     def test_elden_reads_ext4_vendor_without_writing_stock_partitions(self):
         pass
 
+    @unittest.skip('Baldur loop-device contract is exercised with the fake losetup')
+    def test_baldur_reads_ext4_vendor_without_writing_stock_partitions(self):
+        pass
+
+    @unittest.skip('Baldur RFSA and socinfo contract is exercised with the fake losetup')
+    def test_baldur_includes_vendor_adsp_and_socinfo(self):
+        pass
+
+    def test_baldur_real_ext4_rfsa_and_socinfo(self):
+        self.compatible.write_bytes(BALDUR)
+        rfsa = self.vendor / 'lib/rfsa/adsp'
+        (rfsa / 'fastrpc_shell_0').write_bytes(b'vendor-shell')
+        (self.parts / 'vendor-ext4').touch()
+        self.make_ext4('vendor-ext4', 'vendor')
+        image = (self.parts / 'vendor-ext4').read_bytes()
+        lp_super(self.super, {'vendor_a': [(len(image) // SECTOR, VENDOR_SECTOR)]}, image)
+        loop = self.parts / 'vendor-ext4'
+        before = self.partition_hashes()
+        self.assert_ok(self.run_helper(args=['--baldur'], FAKE_LOOP=str(loop),
+                                       FAKE_VENDOR_SIZE=str(len(image))))
+        self.assertEqual((self.state / 'fw/dsp/adsp/sns_tmd3765.so').read_bytes(), b'vendor-als')
+        self.assertEqual((self.state / 'fw/dsp/adsp/fastrpc_shell_0').read_bytes(), b'shell-a')
+        self.assertEqual((self.state / 'fw/socinfo/hw_platform').read_text(), 'QRD\n')
+        self.assertEqual((self.state / 'fw/socinfo/platform_version').read_text(), '131072\n')
+        self.assertEqual(self.partition_hashes(), before)
+
     def test_failed_extraction_keeps_previous_files(self):
         self.assert_ok(self.run_helper())
         os.remove(self.vendor / 'etc/sensors/sns_reg_config')
@@ -616,6 +690,33 @@ class IntegrationTest(unittest.TestCase):
         for path in (HELPER, GENERATOR, SLEEP_HOOK):
             self.assertTrue(os.access(path, os.X_OK), path)
 
+    def test_baldur_units_and_light_only_udev(self):
+        for unit in (BALDUR_DAEMON, BALDUR_PREPARE):
+            self.assertEqual(unit_values(unit, 'ConditionFirmware'),
+                             ['device-tree-compatible(lenovo,baldur)'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'ExecStartPre'),
+                         ['+/usr/bin/systemctl start tb323fu-sensors-prepare.service'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'Environment'),
+                         ['HEXAGONRPCD_WRITABLE_REGISTRY=/var/lib/tb323fu-sensors/registry'])
+        self.assertIn('/var/lib/tb323fu-sensors/fw',
+                      unit_values(BALDUR_DAEMON, 'ExecStart')[0])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'ReadWritePaths'),
+                         ['-/var/lib/tb323fu-sensors/registry'])
+        self.assertEqual(unit_values(BALDUR_DAEMON, 'DevicePolicy'), ['closed'])
+        self.assertEqual(unit_values(BALDUR_PREPARE, 'ExecStart'),
+                         ['/usr/libexec/tb710fu/tb710fu-sensors-prepare --baldur'])
+        self.assertEqual(unit_values(BALDUR_PREPARE, 'Type'), ['oneshot'])
+        rule = BALDUR_RULE.read_text()
+        self.assertIn('ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light"', rule)
+        self.assertNotIn('ssc-accel', rule)
+        self.assertNotIn('ssc-proximity', rule)
+        self.assertNotIn('ACCEL_MOUNT_MATRIX', rule)
+        self.assertIn('tb323fu-hexagonrpcd.service iio-sensor-proxy.service', rule)
+        self.assertIn('grep -azFxq lenovo,baldur /sys/firmware/devicetree/base/compatible', rule)
+        self.assertIn('KERNEL!="fastrpc-adsp-secure"', rule)
+        self.assertNotIn('[Install]', BALDUR_DAEMON.read_text())
+        self.assertNotIn('[Install]', BALDUR_PREPARE.read_text())
+
     def test_udev_rule(self):
         text = RULE.read_text()
         rule = [line for line in text.splitlines() if line.startswith('PROGRAM')]
@@ -655,6 +756,9 @@ class IntegrationTest(unittest.TestCase):
         elden = self.run_generator(ELDEN)
         self.assertEqual(list(elden), ['iio-sensor-proxy.service.d/50-tb322fc-ssc.conf'])
         self.assertIn('After=tb322fc-hexagonrpcd.service\n', next(iter(elden.values())))
+        baldur = self.run_generator(BALDUR)
+        self.assertEqual(list(baldur), ['iio-sensor-proxy.service.d/50-tb323fu-ssc.conf'])
+        self.assertIn('After=tb323fu-hexagonrpcd.service\n', next(iter(baldur.values())))
 
     def run_sleep_hook(self, compatible, phases, state, start_ok=True, run_dir=None,
                        queued=False):
@@ -693,6 +797,8 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'active'),
                          ([show, stop, start], False))
         self.assertEqual(self.run_sleep_hook(ELDEN, ['pre', 'post'], 'active'),
+                         ([show, stop, start], False))
+        self.assertEqual(self.run_sleep_hook(BALDUR, ['pre', 'post'], 'active'),
                          ([show, stop, start], False))
         # A pending Restart= shows as activating: stop it and resume it.
         self.assertEqual(self.run_sleep_hook(TB710FU, ['pre', 'post'], 'activating'),

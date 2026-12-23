@@ -99,6 +99,18 @@ A **TF card game library** stores games for the running system; it is separate f
 
 For a TF game library, first allocate the card's space on Android with Smart TF Card Allocator, then configure the reserved Linux partition through Freedom Controller's TF card game-library page. Initial allocation repartitions and erases the selected card; back it up first. App migration depends on Android, device firmware and app support. These tools configure storage and do not install Linux onto the card.
 
+### Turnip drivers
+
+Stable Turnip is built in and remains the default. To try the upstream driver,
+install **Armada Experimental Turnip** from **Armada Store → Turnip Drivers**.
+In Freedom Control's game or default settings, open **Advanced → Drivers**,
+select **Armada Experimental**, then restart the game.
+
+The image no longer includes Devel or WinNative. Games still set to either old
+variant use Stable until you select another driver. Removing a selected Store
+package also falls back to Stable. The experimental package is ARM64; FEX's
+x86 Vulkan drivers remain Stable.
+
 ## Development
 
 <details>

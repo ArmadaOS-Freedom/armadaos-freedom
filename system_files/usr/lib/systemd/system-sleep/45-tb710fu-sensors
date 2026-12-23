@@ -5,9 +5,10 @@
 # ADSP during s2idle (measured on the TB323FU's SSC). Start it again only if it
 # was running or about to (re)start.
 compatible=${TB710FU_DT_COMPATIBLE:-/sys/firmware/devicetree/base/compatible}
-case $(tr '\0' '\n' <"$compatible" 2>/dev/null | grep -m 1 -xE 'lenovo,(tb710fu|elden)') in
+case $(tr '\0' '\n' <"$compatible" 2>/dev/null | grep -m 1 -xE 'lenovo,(tb710fu|elden|baldur)') in
 lenovo,tb710fu) board=tb710fu ;;
 lenovo,elden) board=tb322fc ;;
+lenovo,baldur) board=tb323fu ;;
 *) exit 0 ;;
 esac
 

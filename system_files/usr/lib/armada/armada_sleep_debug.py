@@ -302,6 +302,37 @@ def fields(directory, names):
     return {name: read(directory / name) for name in names}
 
 
+def cpu_idle_snapshot():
+    started = clock()
+    cpu_root = SYS / 'devices/system/cpu'
+    settings = cpu_root / 'cpuidle'
+    state_fields = ('name', 'desc', 'disable', 'latency', 'residency',
+                    'usage', 'time', 'rejected', 's2idle/usage', 's2idle/time')
+    cpus = {}
+    for cpu in sorted(cpu_root.glob('cpu[0-9]*')):
+        if not re.fullmatch(r'cpu[0-9]+', cpu.name):
+            continue
+        states = {state.name: fields(state, state_fields)
+                  for state in sorted((cpu / 'cpuidle').glob('state[0-9]*'))
+                  if re.fullmatch(r'state[0-9]+', state.name) and state.is_dir()}
+        cpus[cpu.name] = {'online': read(cpu / 'online'), 'states': states}
+    return {
+        'scope': 'Linux CPUIdle state counters over an endpoint read',
+        'time_unit': 'microseconds',
+        'boot_id': read(PROC / 'sys/kernel/random/boot_id'),
+        'started': started,
+        'driver': read(settings / 'current_driver'),
+        'governor': (read(settings / 'current_governor_ro')
+                     or read(settings / 'current_governor')),
+        'available_governors': read(settings / 'available_governors'),
+        'allow_cluster_off': read(
+            SYS / 'module/cpuidle_psci_domain/parameters/allow_cluster_off'),
+        'online_cpus': read(cpu_root / 'online'),
+        'cpus': cpus,
+        'finished': clock(),
+    }
+
+
 def supplies():
     names = ('type', 'status', 'online', 'present', 'health', 'temp', 'current_now',
              'voltage_now', 'power_now', 'charge_counter', 'charge_now', 'charge_full',
@@ -446,7 +477,7 @@ def wifi_settings(probe, kind):
     return result
 
 
-def connectivity():
+def connectivity(phase):
     deadline = time.monotonic() + 2
 
     def query(args):
@@ -455,9 +486,11 @@ def connectivity():
             return {'status': 'capture-budget-exhausted', 'text': ''}
         return command(args, timeout=min(0.6, remaining), limit=256_000)
 
-    result = {'bluetooth': bluetooth_connections(query([
-        '/usr/bin/busctl', '--system', '--auto-start=no', '--json=short', 'call',
-        'org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects'])), 'wifi': []}
+    result = {'wifi': []}
+    if phase == 'before':
+        result['bluetooth'] = bluetooth_connections(query([
+            '/usr/bin/busctl', '--system', '--auto-start=no', '--json=short', 'call',
+            'org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects']))
     interfaces = [p for p in sorted(SYS.glob('class/net/*')) if (p / 'phy80211').exists()]
     result['wifi_interfaces_omitted'] = max(0, len(interfaces) - 4)
     for p in interfaces[:4]:
@@ -465,12 +498,16 @@ def connectivity():
                 'operstate': read(p / 'operstate'),
                 'device_power': fields(p / 'device/power', ('runtime_status', 'control', 'wakeup'))}
         item['link'] = wifi_link(query(['/usr/bin/iw', 'dev', p.name, 'link']))
-        item['power_save'] = wifi_settings(query(['/usr/bin/iw', 'dev', p.name, 'get', 'power_save']), 'power_save')
-        phy = (p / 'phy80211').resolve().name
-        item['wake_on_wlan'] = wifi_settings(query(['/usr/bin/iw', 'phy', phy, 'wowlan', 'show']), 'wake_on_wlan')
-        item['channel'] = wifi_settings(query(['/usr/bin/iw', 'dev', p.name, 'info']), 'channel')
+        if phase == 'before':
+            item['power_save'] = wifi_settings(query(['/usr/bin/iw', 'dev', p.name, 'get', 'power_save']), 'power_save')
+            phy = (p / 'phy80211').resolve().name
+            item['wake_on_wlan'] = wifi_settings(query(['/usr/bin/iw', 'phy', phy, 'wowlan', 'show']), 'wake_on_wlan')
+            item['channel'] = wifi_settings(query(['/usr/bin/iw', 'dev', p.name, 'info']), 'channel')
         result['wifi'].append(item)
-    result['scope'] = 'before kernel suspend; automatic capture follows the sleep request; read-only queries, no scan; remote UUIDs describe supported services, not active profiles'
+    if phase == 'before':
+        result['scope'] = 'before kernel suspend; automatic capture follows the sleep request; read-only queries, no scan; remote UUIDs describe supported services, not active profiles'
+    else:
+        result['scope'] = 'after resume; read-only link query, no scan; reconnection may still be in progress'
     return result
 
 
@@ -500,6 +537,9 @@ def peripherals():
             if pattern == 'class/input/event*/device':
                 values['id/bustype'] = read(p / 'id/bustype')
             result[str(p.relative_to(SYS))] = values
+    for connector in sorted(SYS.glob('class/drm/card*-*')):
+        if connector.is_dir():
+            result[str(connector.relative_to(SYS))] = fields(connector, ('status', 'enabled', 'dpms'))
     return result
 
 
@@ -578,7 +618,8 @@ def snapshot(path, phase):
               ('peripherals', peripherals), ('health', health),
               ('wake_inventory', wake_inventory), ('fake_suspend', fake_suspend), ('pstore', pstore), ('journal', journal_cursor)]
     if phase == 'before':
-        probes += [('identity', identity), ('pipewire', pipewire), ('connectivity', connectivity)]
+        probes += [('identity', identity), ('pipewire', pipewire)]
+    probes.append(('connectivity', lambda: connectivity(phase)))
     for name, probe in probes:
         group = {'started': clock(), 'status': 'in-progress'}
         snap['groups'][name] = group
@@ -751,6 +792,86 @@ def service_changes(before, after):
             for name, values in new.items()}
 
 
+def battery_summary(before, after):
+    groups = {phase: snap.get('groups', {}).get('battery', {})
+              for phase, snap in (('before', before), ('after', after))}
+    samples = {phase: group.get('data', {}) for phase, group in groups.items()}
+    supplies = {phase: {name: (item.get('type'), item.get('online'))
+                        for name, item in sample.items() if item.get('type') != 'Battery'}
+                for phase, sample in samples.items()}
+    conditions = {}
+    for phase, nodes in supplies.items():
+        if any(online == '1' for _, online in nodes.values()):
+            connected = True
+        elif groups[phase].get('status') == 'complete' and nodes and all(
+                kind and online == '0' for kind, online in nodes.values()):
+            connected = False
+        else:
+            connected = None
+        discharging = any(item.get('type') == 'Battery' and item.get('status') == 'Discharging'
+                          for item in samples[phase].values())
+        conditions[phase] = {'any_supply_online': connected, 'battery_discharging': discharging,
+                             'conflicting_or_mixed_status': connected is True and discharging}
+    inventory_changed = ({name: node[0] for name, node in supplies['before'].items()}
+                         != {name: node[0] for name, node in supplies['after'].items()})
+    window_reasons = []
+    if inventory_changed:
+        window_reasons.append('external supply inventory changed')
+    online_states = [endpoint['any_supply_online'] for endpoint in conditions.values()]
+    if True in online_states:
+        window_reasons.append('external supply online at an endpoint')
+    if None in online_states:
+        window_reasons.append('external supply state unknown at an endpoint')
+    secs = interval(before, after, 'battery')
+    if not secs or any(group.get('status') != 'complete' for group in groups.values()):
+        window_reasons.append('missing or invalid battery capture')
+
+    batteries = {}
+    names = {name for sample in samples.values() for name, item in sample.items()
+             if item.get('type') == 'Battery'}
+    for name in sorted(names):
+        start, end = (samples[phase].get(name, {}) for phase in ('before', 'after'))
+        item = {'before': start, 'after': end,
+                'window_seconds': round(secs, 3) if secs else None,
+                'short_window': secs < 300 if secs else None}
+        reasons = window_reasons.copy()
+        if not all(value.get('type') == 'Battery' and value.get('present') != '0'
+                   for value in (start, end)):
+            reasons.append('battery inventory changed')
+        elif not all(value.get('status') == 'Discharging' for value in (start, end)):
+            reasons.append('battery not discharging at both endpoints')
+
+        initial = integer(start.get('charge_counter'))
+        final = integer(end.get('charge_counter'))
+        if initial is not None and final is not None and all(
+                value.get('type') == 'Battery' for value in (start, end)):
+            change = final - initial
+            full = integer(end.get('charge_full')) or integer(end.get('charge_full_design'))
+            suspect = bool((full and full > 0 and abs(change) > full) or
+                           (change > 0 and start.get('status') == end.get('status') == 'Discharging'))
+            item['charge_counter_delta_uAh'] = change
+            item['gauge_discontinuity_suspected'] = suspect
+            if suspect:
+                reasons.append('charge counter discontinuity suspected')
+            elif change == 0:
+                reasons.append('charge counter did not resolve a change')
+        else:
+            reasons.append('charge counter unavailable')
+
+        item['estimate_scope'] = 'unavailable' if reasons else 'endpoint-only estimate'
+        item['interpretation'] = ('net battery current over the capture window, including transitions. '
+                                  'Endpoint readings do not establish continuous power state or sleep-only current.')
+        if reasons:
+            item['unavailable_reasons'] = reasons
+        else:
+            item['net_battery_current_mA'] = round(change * 3.6 / secs, 1)
+        batteries[name] = item
+    return {'battery': batteries, 'charger_conditions': conditions,
+            'charger_inventory_changed': inventory_changed,
+            'charger_endpoint_change': supplies['before'] != supplies['after'],
+            'charger_transition_scope': 'endpoint states only; intermediate changes require journal evidence'}
+
+
 def summarize(before, after, meta):
     result = {'cycle_id': meta['cycle_id'], 'outcome': meta['outcome'],
               'service_result': meta.get('service_result'),
@@ -805,37 +926,9 @@ def summarize(before, after, meta):
     pcms = data(before, 'audio', {}).get('pcms', {})
     result['open_pcms_at_prepare'] = sum(bool(v and not v.startswith('closed')) for v in pcms.values()) if pcms else None
     result['audio_attribution'] = 'PCM snapshots and owners are evidence of open devices; low DSP residency alone does not identify a cause'
-    result['battery'] = {}
-    secs = interval(before, after, 'battery')
-    for name, end in data(after, 'battery', {}).items():
-        start = data(before, 'battery', {}).get(name, {})
-        if end.get('type') != 'Battery' or not secs:
-            continue
-        b, a = integer(start.get('charge_counter')), integer(end.get('charge_counter'))
-        item = {'window_seconds': round(secs, 3), 'before': start, 'after': end}
-        if b is not None and a is not None:
-            item['charge_counter_delta_uAh'] = a - b
-            item['net_battery_current_mA'] = round((a - b) * 3.6 / secs, 1)
-            full = integer(end.get('charge_full')) or integer(end.get('charge_full_design'))
-            item['gauge_discontinuity_suspected'] = bool(
-                (full and abs(a - b) > full) or
-                (a > b and start.get('status') == end.get('status') == 'Discharging'))
-        item['interpretation'] = 'gauge estimate over capture window, including transitions; not isolated sleep current'
-        item['short_window'] = secs < 300
-        result['battery'][name] = item
-    result['charger_conditions'] = {}
-    for phase, snap in (('before', before), ('after', after)):
-        sources = data(snap, 'battery', {})
-        connected = any(x.get('online') == '1' for x in sources.values())
-        discharging = any(x.get('type') == 'Battery' and x.get('status') == 'Discharging' for x in sources.values())
-        result['charger_conditions'][phase] = {'any_supply_online': connected, 'battery_discharging': discharging,
-                                                'conflicting_or_mixed_status': connected and discharging}
-    result['charger_endpoint_change'] = data(before, 'battery', {}) != data(after, 'battery', {}) and any(
-        source.get('online') != data(before, 'battery', {}).get(name, {}).get('online')
-        for name, source in data(after, 'battery', {}).items())
+    result.update(battery_summary(before, after))
     result['service_changes'] = service_changes(before, after)
     result['blocked_tasks_scope'] = 'boundary snapshots; a blocked task alone does not establish a persistent hang'
-    result['charger_transition_scope'] = 'endpoint states only; intermediate changes require journal evidence'
     return result
 
 
@@ -1257,7 +1350,7 @@ def capture_report(before, after):
 def snapshot_report(name, before, after):
     print('\n## ' + name.replace('_', ' ').capitalize())
     old, new = data(before, name), data(after, name)
-    if name in ('identity', 'pipewire', 'connectivity'):
+    if name in ('identity', 'pipewire'):
         print('Captured before kernel suspend:')
         render(old, 2)
     elif old == new and old is not None:
@@ -1343,12 +1436,18 @@ def report_body(cycle, details=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', nargs='?', default='collect', choices=('prepare', 'begin', 'finish', 'collect', 'report', 'restore', 'stop-trace'))
+    parser.add_argument('action', nargs='?', default='collect', choices=('prepare', 'begin', 'finish', 'collect', 'report', 'restore',
+                                 'stop-trace', 'cpu-idle'))
     parser.add_argument('cycle', nargs='?')
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--details', action='store_true')
     parser.add_argument('--trace', action='store_true', help='Capture bounded device and resource transitions around sleep')
     args = parser.parse_args()
+    if args.action == 'cpu-idle':
+        if args.cycle or args.verbose or args.details or args.trace:
+            parser.error('cpu-idle takes no additional arguments')
+        print(json.dumps(cpu_idle_snapshot(), indent=2))
+        return
     if os.geteuid() != 0 and os.environ.get('ARMADA_SLEEP_DEBUG_ALLOW_NONROOT') != '1':
         parser.error('Run this command with sudo')
     os.umask(0o077)
