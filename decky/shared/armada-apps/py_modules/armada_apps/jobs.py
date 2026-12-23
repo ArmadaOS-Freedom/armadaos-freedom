@@ -77,7 +77,8 @@ def start_updates(app_ids):
     pending = updates.known()
     wanted = []
     for app_id in dict.fromkeys(app_ids):
-        app = catalog.find_app(app_id) if app_id in pending else None
+        update = pending.get(app_id)
+        app = catalog.find_app(app_id) if update and not update.get("manualOnly") else None
         if app and app.get("canInstall", True) and not catalog.present_conflicts(app, catalog.flatpak_refs()):
             wanted.append(app)
 
@@ -312,6 +313,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            name=app.get("name"),
         )
         records.record_component(job.app_id, tag, stamp)
         records.record_entry(job.app_id, app)

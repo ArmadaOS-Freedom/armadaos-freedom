@@ -28,9 +28,9 @@ BUNDLED_CATALOG_FILE = "catalog.json"
 
 # What this Store can handle. A remote catalog may name newer ones; those
 # entries stay hidden until an image ships a Store that knows them.
-INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "proton", "turnip")
+INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "compattool", "turnip")
 # Downloaded from a release feed and unpacked into a folder named after the app id.
-COMPONENT_TYPES = ("proton", "turnip")
+COMPONENT_TYPES = ("compattool", "turnip")
 CONFLICT_TYPES = ("flatpak", "appimage")
 # The fields each install type may carry. Anything else hides the entry: an
 # unknown field there could change what gets installed or removed.
@@ -42,14 +42,12 @@ INSTALL_FIELDS = {
     "appimage": {"type", "releases", "asset", "checksum", "version", "filename", "launchOptions"},
     "system": {"type", "exec", "launchOptions"},
     "deckyplugin": {"type", "releases", "asset", "checksum", "version", "dir"},
-    "proton": {"type", "releases", "asset", "checksum", "version", "path"},
+    "compattool": {"type", "releases", "asset", "checksum", "version", "path", "from"},
     "turnip": {"type", "releases", "asset", "checksum", "version", "path"},
 }
 CONFLICT_FIELDS = {"flatpak": {"type", "ref"}, "appimage": {"type", "filename"}}
 # Where retired apps go when their own section is gone.
 OTHER_CATEGORY = "other"
-CATEGORY_LANGUAGES = ("en", "zh-CN")
-
 # No ":" so catalog ids can never collide with "android:" and "android-local:".
 APP_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 # One path component the Store creates or reads: no separators, no "." or "..".
@@ -191,6 +189,8 @@ def _valid_install(install):
             return False
         if kind == "deckyplugin":
             return install.get("dir") is None or _safe_name(install["dir"])
+        if kind == "compattool" and install.get("from") != "windows":
+            return False
         if kind in COMPONENT_TYPES:
             return install.get("path") is None or _safe_path(install["path"])
         return _safe_name(install.get("filename"))
@@ -212,9 +212,9 @@ def category_problem(category):
     if category["id"] == OTHER_CATEGORY:
         return "reserved id"
     name = category.get("name")
+    # Any language key passes, so a catalog adding one does not hide the section.
     if not (_str(name, True) or (isinstance(name, dict) and _str(name.get("en"), True)
-                                 and all(key in CATEGORY_LANGUAGES and _str(text, True)
-                                         for key, text in name.items()))):
+                                 and all(_str(text, True) for text in name.values()))):
         return "bad name"
     if category.get("icon") is not None and icons.name_problem(category["icon"]):
         return "bad icon"
@@ -290,6 +290,20 @@ def _log_skip(revision, what, item_id, problem):
         print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
 
 
+def _with_translations(category):
+    """The category with nameTranslations merged into its name. They are a key
+    of their own because older Stores hide a section whose name has a language
+    they lack; those Stores show the English name instead. A malformed
+    translation is dropped."""
+    extra = category.get("nameTranslations")
+    if not isinstance(extra, dict):
+        return category
+    name = category["name"]
+    merged = {key: text for key, text in extra.items() if isinstance(key, str) and _str(text, True)}
+    merged.update({"en": name} if isinstance(name, str) else name)
+    return {**category, "name": merged}
+
+
 def catalog_categories(current=None):
     """The active catalog's categories this plugin can show, before empty ones
     are dropped."""
@@ -298,7 +312,7 @@ def catalog_categories(current=None):
     for category in current["categories"]:
         problem = category_problem(category)
         if problem is None:
-            shown.append(category)
+            shown.append(_with_translations(category))
         else:
             item_id = category.get("id") if isinstance(category, dict) else category
             _log_skip(current["revision"], "category", str(item_id), problem)

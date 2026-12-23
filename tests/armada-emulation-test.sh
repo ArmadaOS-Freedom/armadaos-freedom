@@ -121,16 +121,28 @@ setup.after_install(retroarch)
 assert setup.CORES_URL in cfg.read_text(), "empty value was not seeded"
 
 # ES-DE templates land once and are then left alone; Reset rewrites them and
-# keeps the old file.
+# keeps the old file. Existing systems without the helper still launch directly.
 es_de = catalog.find_app("es-de")
+launcher = work / "armada-image-launch"
+setup.IMAGE_LAUNCHER = launcher
 setup.after_install(es_de)
 rules = home / "ES-DE/custom_systems/es_find_rules.xml"
+systems = rules.with_name("es_systems.xml")
 assert "ARMSX2" in rules.read_text()
+original = systems.read_text()
+assert str(launcher) not in original
 rules.write_text("<ruleList/>\n")
+launcher.touch(mode=0o755)
 setup.after_install(es_de)
 assert rules.read_text() == "<ruleList/>\n", "reinstall clobbered a customised file"
+assert systems.read_text() == original, "reinstall clobbered existing launch commands"
 setup.reset_config("es-de")
 assert "ARMSX2" in rules.read_text() and (rules.parent / "es_find_rules.xml.bak").read_text() == "<ruleList/>\n"
+assert systems.with_name("es_systems.xml.bak").read_text() == original
+commands = systems.read_text()
+for emulator in ("ARMSX2", "CEMU", "VITA3K", "XENIAEDGE"):
+    assert f">{launcher} %EMULATOR_{emulator}%" in commands
+assert ">%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/pcsx2_libretro.so %ROM%" in commands
 try:
     setup.reset_config("dolphin")
     raise AssertionError("reset an app without templates")

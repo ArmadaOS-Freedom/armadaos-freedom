@@ -1,6 +1,7 @@
 import os
 import stat
 import threading
+from pathlib import Path
 
 from armada_apps import installers, userfs
 from armada_apps.paths import plugin_dir
@@ -89,7 +90,21 @@ def retroarch():
 
 STEPS = {"retroarch": retroarch}
 
+IMAGE_LAUNCHER = Path("/usr/libexec/armada/armada-image-launch")
+# These standalone commands in Freedom's ES-DE template also accept AppImages.
+ES_DE_IMAGE_COMMANDS = (
+    b"%EMULATOR_ARMSX2%", b"%EMULATOR_CEMU%", b"%EMULATOR_VITA3K%", b"%EMULATOR_XENIAEDGE%",
+)
 _seed_lock = threading.Lock()
+
+
+def _with_image_launcher(template):
+    if not (IMAGE_LAUNCHER.is_file() and os.access(IMAGE_LAUNCHER, os.X_OK)):
+        return template
+    launcher = os.fsencode(IMAGE_LAUNCHER)
+    for command in ES_DE_IMAGE_COMMANDS:
+        template = template.replace(b">" + command, b">" + launcher + b" " + command)
+    return template
 
 
 def _seed_templates(files, dest_parts, overwrite=False):
@@ -141,6 +156,8 @@ def seed_config(app_id, overwrite=False):
         return False
     folder, dest, names = TEMPLATES[app_id]
     files = {name: (plugin_dir() / "templates" / folder / name).read_bytes() for name in names}
+    if app_id == "es-de":
+        files["es_systems.xml"] = _with_image_launcher(files["es_systems.xml"])
     _seed_templates(files, dest, overwrite)
     return True
 
