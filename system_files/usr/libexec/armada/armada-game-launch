@@ -15,6 +15,7 @@ sys.path.insert(0, "/usr/lib/armada")
 import armada_appimage
 import armada_fex_thunks
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_perf
 import armada_turnip
 
@@ -323,6 +324,8 @@ def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
+
+    armada_launch_plugins.exec_wrappers(sys.argv[0], args)
 
     # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
     # set. Keep Armada's default clean while preserving an explicit user HUD.
