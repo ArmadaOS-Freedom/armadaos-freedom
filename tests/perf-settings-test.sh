@@ -337,7 +337,8 @@ check("unreadable Steam DB removes the game's copy", not game_db.exists())
 
 # --- armada-game-launch: Turnip driver selection -----------------------------
 turnip_root = pathlib.Path(WORK) / "turnip"
-good = turnip_root / "devel"
+# The resolver still supports an image that shipped a built-in variant.
+good = turnip_root / "test-variant"
 (good / "aarch64").mkdir(parents=True)
 (good / "aarch64" / at.LIBRARY).write_bytes(b"")
 (good / "icd.aarch64.json").write_text("{}")
@@ -361,38 +362,38 @@ def turnip_env(settings, preset=None):
 try:
     expected = ":".join(str(good / f"icd.{arch}.json") for arch in ("aarch64", "x86_64", "i686"))
     check("turnip variant sets both loader variables",
-          turnip_env({"turnipDriver": "devel"}) == dict.fromkeys(vk_keys, expected))
+          turnip_env({"turnipDriver": good.name}) == dict.fromkeys(vk_keys, expected))
     shader_path = pathlib.Path(WORK) / "shadercache" / "620"
     os.environ["STEAM_COMPAT_SHADER_PATH"] = str(shader_path)
-    turnip_env({"turnipDriver": "devel"})
-    devel_cache = os.environ.pop("VKD3D_SHADER_CACHE_PATH", "")
+    turnip_env({"turnipDriver": good.name})
+    variant_cache = os.environ.pop("VKD3D_SHADER_CACHE_PATH", "")
     check("a turnip variant gets its own vkd3d cache directory",
-          pathlib.Path(devel_cache).parent == shader_path and pathlib.Path(devel_cache).is_dir())
+          pathlib.Path(variant_cache).parent == shader_path and pathlib.Path(variant_cache).is_dir())
     turnip_env({"turnipDriver": "stable"})
     check("the stable driver keeps vkd3d's own cache location",
           "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     os.environ["VKD3D_SHADER_CACHE_PATH"] = "/custom"
-    turnip_env({"turnipDriver": "devel"})
+    turnip_env({"turnipDriver": good.name})
     check("an existing vkd3d cache path wins",
           os.environ.pop("VKD3D_SHADER_CACHE_PATH") == "/custom")
     os.environ["STEAM_COMPAT_SHADER_PATH"] = "relative/shadercache"
-    turnip_env({"turnipDriver": "devel"})
+    turnip_env({"turnipDriver": good.name})
     check("a relative shader path gets no vkd3d cache override",
           "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     (pathlib.Path(WORK) / "not-a-dir").write_text("")
     os.environ["STEAM_COMPAT_SHADER_PATH"] = WORK + "/not-a-dir"
     check("a failed vkd3d cache directory keeps the driver selection",
-          turnip_env({"turnipDriver": "devel"})["VK_DRIVER_FILES"] is not None
+          turnip_env({"turnipDriver": good.name})["VK_DRIVER_FILES"] is not None
           and "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     del os.environ["STEAM_COMPAT_SHADER_PATH"]
     for value in (None, "", "stable", 7):
         check(f"turnip {value!r} keeps the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
-    for value in ("missing", "no-lib", "../turnip/devel", "default"):
+    for value in ("devel", "winnative", "missing", "no-lib", "../turnip/test-variant", "default"):
         check(f"turnip {value!r} falls back to the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
     for key in vk_keys:
-        result = turnip_env({"turnipDriver": "devel"}, {key: "/custom.json"})
+        result = turnip_env({"turnipDriver": good.name}, {key: "/custom.json"})
         check(f"existing {key} wins over the turnip setting",
               result == {**dict.fromkeys(vk_keys), key: "/custom.json"})
     home = pathlib.Path(WORK) / "home"
@@ -443,12 +444,12 @@ try:
         turnip_env({"turnipDriver": "user:" + folder})
         vkd3d_dirs.add(os.environ.pop("VKD3D_SHADER_CACHE_PATH", None))
     check("distinct user drivers get distinct vkd3d caches",
-          len(vkd3d_dirs) == 2 and devel_cache not in vkd3d_dirs)
+          len(vkd3d_dirs) == 2 and variant_cache not in vkd3d_dirs)
     del os.environ["STEAM_COMPAT_SHADER_PATH"]
     for key in vk_keys:
         os.environ.pop(key, None)
     launch.apply_perf({"env": {"VK_DRIVER_FILES": "/from-settings.json"}}, None)
-    launch.apply_turnip({"turnipDriver": "devel"})
+    launch.apply_turnip({"turnipDriver": good.name})
     check("a driver override in the env settings wins over the turnip setting",
           os.environ.get("VK_DRIVER_FILES") == "/from-settings.json"
           and "VK_ICD_FILENAMES" not in os.environ)
@@ -458,14 +459,14 @@ try:
     os.environ["XDG_CACHE_HOME"] = WORK
     check("a user driver name does not resolve as a system variant",
           turnip_env({"turnipDriver": "Banners.Turnip-1"}) == dict.fromkeys(vk_keys))
-    (good / "variant.json").write_text('{"label": "Devel", "version": "26.3.0-devel"}')
+    (good / "variant.json").write_text('{"label": "Test variant", "version": "26.3.0-devel"}')
     (turnip_root / "no-lib" / "variant.json").write_text('{"label": "Broken"}')
     (turnip_root / "stable").mkdir()
     (turnip_root / "stable" / "variant.json").write_text('{"label": "Stable", "version": "26.2.3"}')
     listed = at.list_drivers(home)
     check("the picker lists exactly the drivers the launcher accepts",
           listed == [{"id": "stable", "label": "Stable", "version": "26.2.3"},
-                     {"id": "devel", "label": "Devel", "version": "26.3.0-devel"},
+                     {"id": good.name, "label": "Test variant", "version": "26.3.0-devel"},
                      {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": "27.0.0-devel"},
                      {"id": "user:fifo-meta", "label": "fifo-meta", "version": ""},
                      {"id": "user:has space (1)", "label": "has space (1)", "version": ""},
@@ -474,15 +475,19 @@ try:
     (turnip_root / "stable" / "variant.json").unlink()
     check("stable is listed even without its version file",
           at.list_drivers(home)[0] == {"id": "stable", "label": "Stable", "version": ""})
-    turnip_tweaks = {"global": {"turnipDriver": "devel"},
+    turnip_tweaks = {"global": {"turnipDriver": good.name},
                      "games": {"620": {"turnipDriver": "stable"}, "730": {"nice": 1},
-                               "840": {"enabled": False, "turnipDriver": "stable"}}}
+                               "840": {"enabled": False, "turnipDriver": "stable"},
+                               "841": {"turnipDriver": "winnative"}}}
     check("game stable overrides a global turnip variant",
           turnip_env(gt.merged_settings(turnip_tweaks, "620")) == dict.fromkeys(vk_keys))
     check("game without a turnip key inherits global",
           turnip_env(gt.merged_settings(turnip_tweaks, "730"))["VK_DRIVER_FILES"] == expected)
     check("disabled game override inherits global",
           turnip_env(gt.merged_settings(turnip_tweaks, "840"))["VK_DRIVER_FILES"] == expected)
+    check("a removed legacy override uses Stable instead of the global driver",
+          turnip_env(gt.merged_settings(turnip_tweaks, "841")) == dict.fromkeys(vk_keys)
+          and turnip_tweaks["games"]["841"]["turnipDriver"] == "winnative")
 finally:
     for key in vk_keys + cache_keys:
         os.environ.pop(key, None)

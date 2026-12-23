@@ -98,6 +98,12 @@
 
 使用 TF 游戏库时，先在 Android 端通过智能 TF 卡分配器划分空间，再到 Freedom Controller 的 TF 卡游戏库页面配置预留的 Linux 分区。首次分配会重新分区并清空所选整张卡，请先备份。应用迁移范围取决于 Android、设备固件及应用本身。这套工具用于配置存储，不会把 Linux 系统安装到 TF 卡。
 
+### Turnip 驱动
+
+Stable 随镜像提供，仍是默认驱动。要试用上游实验版，请到 **Armada Store → Turnip 驱动** 安装 **Armada Experimental Turnip**。再到 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 选择 **Armada Experimental**，重开游戏后生效。
+
+镜像不再内置 Devel 或 WinNative。仍选用这两种旧驱动的游戏会用 Stable 启动；卸载已选中的商店驱动也会回到 Stable。实验包是 ARM64 版，FEX 的 x86 Vulkan 仍使用 Stable。
+
 ## 开发与构建
 
 <details>
