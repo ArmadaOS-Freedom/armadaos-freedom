@@ -34,10 +34,24 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Both catalogs ship a name old parsers can read and both Portuguese variants.
+emulation = json.loads((store.parent / "armada-emulation" / "catalog.json").read_text(encoding="utf-8"))
 categories = doc["categories"]
-for category in categories:
-    assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+for source in (doc, emulation):
+    resolved = {c["id"]: c["name"] for c in catalog.catalog_categories({**source, "revision": "test"})}
+    for category in source["categories"]:
+        assert catalog.category_problem(category) is None, category
+        assert isinstance(category["name"], str), category
+        names = resolved[category["id"]]
+        assert names["en"] == category["name"], names
+        assert {"zh-CN", "pt-BR", "pt-PT"} <= names.keys(), names
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+legacy = {"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+          "nameTranslations": {"en": "Wrong", "pt-BR": "P", "pt-PT": "", "fr": 1}}
+resolved, = catalog.catalog_categories({"categories": [legacy], "revision": "test"})
+assert resolved["name"] == {"en": "X", "zh-CN": "Z", "pt-BR": "P"}, resolved
+assert "pt-BR" not in legacy["name"], legacy
 shown = {c["id"] for c in categories}
 assert "android" not in shown and "quiver-launcher" not in ids
 for app in apps:
@@ -788,7 +802,8 @@ assert rc.source() == rc.DEFAULT_SOURCE, "followed a symlinked override"
 override.unlink()
 os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
 
-APPS = {"id": "applications", "name": {"en": "Applications", "zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
+APPS = {"id": "applications", "name": "Applications", "icon": "layout-grid.svg",
+        "nameTranslations": {"zh-CN": "应用程序", "pt-BR": "Aplicativos", "pt-PT": "Aplicações"}}
 ANDROID = {"id": "android", "name": "Android Apps", "icon": "android.svg"}
 def entry(app_id, **extra):
     app = {"id": app_id, "name": app_id.title(), "summary": "", "category": "applications", "icon": "",
@@ -814,7 +829,11 @@ plugin = entry("decky-lsfg-vk", install={"type": "deckyplugin", "releases": pinn
 data = json.dumps(document([plugin])).encode()
 assert rc.parse_catalog(data, upstream_default=True)["apps"][0]["install"]["releases"].endswith("/latest")
 assert rc.parse_catalog(data)["apps"][0]["install"]["releases"] == pinned
-assert "android" not in {item["id"] for item in rc.parse_catalog(data)["categories"]}
+public = rc.parse_catalog(data, upstream_default=True)
+resolved, = catalog.catalog_categories({**public, "revision": "test"})
+assert resolved["id"] == "applications", resolved  # Android stays excluded.
+assert resolved["name"]["pt-BR"] == "Aplicativos", resolved
+assert resolved["name"]["pt-PT"] == "Aplicações", resolved
 without_opti = json.dumps(document([], [{"id": "plugins", "name": "Decky Plugins"}]))
 assert [a["id"] for a in rc.parse_catalog(without_opti, upstream_default=True)["apps"]] == ["optiscaler"]
 assert rc.parse_catalog(without_opti)["apps"] == []
@@ -1574,6 +1593,17 @@ assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
 assert check(entry("none", ["lenovo-tb710fu", "SM8850"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+
+def check_name(name, **extra):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": name, **extra}], "apps": []}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path)
+
+assert check_name({"en": "Applications", "zh-CN": "Z"}) == []
+assert check_name("Applications", nameTranslations={"pt-BR": "P"}) == []
+assert check_name({"en": "Applications", "pt-BR": "P"}) == [
+    "category applications: name has languages older Stores lack, use nameTranslations: pt-BR"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
 
