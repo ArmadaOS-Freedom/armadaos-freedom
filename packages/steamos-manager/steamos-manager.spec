@@ -24,6 +24,7 @@ Source5:        sm8750.toml
 Source6:        elden.toml
 Source7:        baldur.toml
 Source8:        tb710fu.toml
+Source9:        wuji.toml
 Patch1:         0001-Initial-support-for-Steam-Frame.patch
 Patch2:         0002-Factor-out-platform-profiles-into-its-own-manager.patch
 Patch3:         0003-Add-a-custom-platform-profile-mechanism.patch
@@ -39,6 +40,7 @@ Patch12:        0012-wifi-Always-write-wpa_supplicant-as-the-backend.patch
 Patch13:        0013-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
 Patch14:        0014-power-Add-a-power_supply-battery-charge-limit-method.patch
 Patch15:        0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch
+Patch16:        0016-power-Set-Elden-battery-charge-end-threshold.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust
@@ -75,7 +77,7 @@ rm -f %{buildroot}%{_datadir}/steamos-manager/devices/*.toml
 install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/steamos-manager/platform.toml
 install -dm0755 %{buildroot}%{_datadir}/steamos-manager/devices
 install -pm0644 -t %{buildroot}%{_datadir}/steamos-manager/devices \
-    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6} %{SOURCE7} %{SOURCE8}
+    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6} %{SOURCE7} %{SOURCE8} %{SOURCE9}
 
 # SteamOS-only: we run SDDM, and orca isn't installed even though libspeechd is
 rm -f %{buildroot}%{_unitdir}/sddm.service.d/reset-oneshot-boot.conf

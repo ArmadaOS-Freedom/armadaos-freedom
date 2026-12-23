@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Expose only ambient light on Wuji; do not enable motion or rotation.
+ACTION=="remove", GOTO="armada_tb324zc_sensors_end"
+SUBSYSTEM!="misc", GOTO="armada_tb324zc_sensors_end"
+KERNEL!="fastrpc-adsp-secure", GOTO="armada_tb324zc_sensors_end"
+PROGRAM=="/usr/bin/grep -azFxq lenovo,wuji /sys/firmware/devicetree/base/compatible", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tb324zc-hexagonrpcd.service iio-sensor-proxy.service"
+LABEL="armada_tb324zc_sensors_end"
