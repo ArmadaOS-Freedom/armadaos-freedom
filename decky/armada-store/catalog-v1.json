@@ -3,33 +3,41 @@
   "categories": [
     {
       "id": "applications",
-      "name": {
-        "en": "Applications",
-        "zh-CN": "应用程序"
+      "name": "Applications",
+      "nameTranslations": {
+        "zh-CN": "应用程序",
+        "pt-BR": "Aplicativos",
+        "pt-PT": "Aplicações"
       },
       "icon": "layout-grid.svg"
     },
     {
       "id": "plugins",
-      "name": {
-        "en": "Decky Plugins",
-        "zh-CN": "Decky 插件"
+      "name": "Decky Plugins",
+      "nameTranslations": {
+        "zh-CN": "Decky 插件",
+        "pt-BR": "Plugins Decky",
+        "pt-PT": "Plugins Decky"
       },
       "icon": "plug.svg"
     },
     {
       "id": "compattools",
-      "name": {
-        "en": "Compatibility Tools",
-        "zh-CN": "兼容工具"
+      "name": "Compatibility Tools",
+      "nameTranslations": {
+        "zh-CN": "兼容工具",
+        "pt-BR": "Ferramentas de Compatibilidade",
+        "pt-PT": "Ferramentas de Compatibilidade"
       },
       "icon": "layers.svg"
     },
     {
       "id": "turnip",
-      "name": {
-        "en": "Turnip Drivers",
-        "zh-CN": "Turnip 驱动"
+      "name": "Turnip Drivers",
+      "nameTranslations": {
+        "zh-CN": "Turnip 驱动",
+        "pt-BR": "Drivers Turnip",
+        "pt-PT": "Controladores Turnip"
       },
       "icon": "cpu.svg"
     }

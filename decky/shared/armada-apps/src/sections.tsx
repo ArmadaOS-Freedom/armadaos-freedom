@@ -1,8 +1,9 @@
 import { ButtonItem, DialogButton, Focusable, PanelSection, PanelSectionRow, Router } from "@decky/ui";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { AppRow } from "./components/AppRow";
 import { t } from "./i18n";
 import { backIcon, cancelIcon, updatesIcon } from "./icons";
+import { appFocusId, focusPage, handlePageBack, restoreMenuFocus, type PageFocus } from "./lib/focus";
 import { holdsCompatTool, isActive } from "./lib/updates";
 import type { CatalogApp, CatalogCategory } from "./types";
 import { UPDATES_VIEW, type useAppManager } from "./useAppManager";
@@ -34,6 +35,7 @@ export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: C
   return <>{apps.map((app) => (
     <AppRow
       key={app.id}
+      focusId={appFocusId(app.id)}
       app={app}
       job={jobs.get(app.id) || null}
       info={status?.installed?.[app.id] || null}
@@ -45,15 +47,38 @@ export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: C
   ))}</>;
 }
 
+function Page({ takeFocus, onBack, children }: {
+  takeFocus: () => PageFocus | null;
+  onBack?: () => void;
+  children: ReactNode;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pending = takeFocus();
+    if (pending && root.current) focusPage(root.current, pending.target);
+  }, [takeFocus]);
+  const content = <div ref={root} onFocus={(event) => restoreMenuFocus(event.currentTarget)}>{children}</div>;
+  if (!onBack) return content;
+  return (
+    <Focusable flow-children="column" noFocusRing onCancelActionDescription={t("common.back")}
+      onCancelButton={(event) => handlePageBack(event, onBack)}>
+      {content}
+    </Focusable>
+  );
+}
+
 // One catalog section: a back button and its apps.
 export function SectionScreen({ manager, category }: { manager: Manager; category: CatalogCategory }) {
+  const back = () => manager.setView(null);
   return (
-    <PanelSection title={categoryTitle(category, manager.locale)}>
-      <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => manager.setView(null)}>{t("common.back")}</ButtonItem>
-      </PanelSectionRow>
-      <AppRows manager={manager} apps={manager.categoryApps(category.id)} />
-    </PanelSection>
+    <Page key={category.id} onBack={back} takeFocus={manager.takePageFocus}>
+      <PanelSection title={categoryTitle(category, manager.locale)}>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={back}>{t("common.back")}</ButtonItem>
+        </PanelSectionRow>
+        <AppRows manager={manager} apps={manager.categoryApps(category.id)} />
+      </PanelSection>
+    </Page>
   );
 }
 
@@ -71,24 +96,27 @@ export function UpdatesScreen({ manager }: { manager: Manager }) {
   const { status, listed, startable, running, updateAll, cancelAll, checkForUpdates } = manager;
   const message = updatesMessage(manager);
   const busy = !!running.length;
+  const back = () => manager.setView(null);
   return (
-    <PanelSection title={t("updates.title")}>
-      <PanelSectionRow>
-        <Focusable className="armada-store-toolbar">
-          <DialogButton className="armada-store-tool" aria-label={t("common.back")}
-            onOKActionDescription={t("common.back")} onClick={() => manager.setView(null)}>{backIcon}</DialogButton>
-          <DialogButton className="armada-store-primary" disabled={!startable.length} onClick={updateAll}>
-            {startable.length ? `${t("updates.updateAll")} (${startable.length})` : t("updates.updateAll")}
-          </DialogButton>
-          <DialogButton className="armada-store-tool" aria-label={t(busy ? "updates.cancelAll" : "updates.check")}
-            onOKActionDescription={t(busy ? "updates.cancelAll" : "updates.check")}
-            disabled={!busy && (!status || status.updateCheck === "checking")}
-            onClick={busy ? cancelAll : checkForUpdates}>{busy ? cancelIcon : updatesIcon}</DialogButton>
-        </Focusable>
-      </PanelSectionRow>
-      {message && <PanelSectionRow><div className="armada-store-message">{message}</div></PanelSectionRow>}
-      <AppRows manager={manager} apps={listed} detailed />
-    </PanelSection>
+    <Page onBack={back} takeFocus={manager.takePageFocus}>
+      <PanelSection title={t("updates.title")}>
+        <PanelSectionRow>
+          <Focusable className="armada-store-toolbar">
+            <DialogButton className="armada-store-tool" aria-label={t("common.back")}
+              onOKActionDescription={t("common.back")} onClick={back}>{backIcon}</DialogButton>
+            <DialogButton className="armada-store-primary" disabled={!startable.length} onClick={updateAll}>
+              {startable.length ? `${t("updates.updateAll")} (${startable.length})` : t("updates.updateAll")}
+            </DialogButton>
+            <DialogButton className="armada-store-tool" aria-label={t(busy ? "updates.cancelAll" : "updates.check")}
+              onOKActionDescription={t(busy ? "updates.cancelAll" : "updates.check")}
+              disabled={!busy && (!status || status.updateCheck === "checking")}
+              onClick={busy ? cancelAll : checkForUpdates}>{busy ? cancelIcon : updatesIcon}</DialogButton>
+          </Focusable>
+        </PanelSectionRow>
+        {message && <PanelSectionRow><div className="armada-store-message">{message}</div></PanelSectionRow>}
+        <AppRows manager={manager} apps={listed} detailed />
+      </PanelSection>
+    </Page>
   );
 }
 
@@ -97,39 +125,45 @@ export function UpdatesScreen({ manager }: { manager: Manager }) {
 export function SectionMenu({ manager, title, children }: { manager: Manager; title: string; children?: ReactNode }) {
   const { catalog, jobs, locale, pendingUpdates, setView, categoryApps } = manager;
   return (
-    <PanelSection title={title}>
-      {catalog?.notice && <PanelSectionRow><div>{catalog.notice}</div></PanelSectionRow>}
-      {(catalog?.categories || []).map((category) => {
-        const activeJob = categoryApps(category.id)
-          .map((app) => jobs.get(app.id))
-          .find((job) => isActive(job));
-        const state = activeJob ? (activeJob.percent != null ? `${activeJob.percent}%` : "...") : "";
-        return (
-          <PanelSectionRow key={category.id}>
-            <ButtonItem layout="below" onClick={() => setView(category.id)}>
+    <Page takeFocus={manager.takePageFocus}>
+      <PanelSection title={title}>
+        {catalog?.notice && <PanelSectionRow><div>{catalog.notice}</div></PanelSectionRow>}
+        {(catalog?.categories || []).map((category) => {
+          const activeJob = categoryApps(category.id)
+            .map((app) => jobs.get(app.id))
+            .find((job) => isActive(job));
+          const state = activeJob ? (activeJob.percent != null ? `${activeJob.percent}%` : "...") : "";
+          return (
+            <PanelSectionRow key={category.id}>
+              <div data-focus-id={category.id}>
+                <ButtonItem layout="below" onClick={() => setView(category.id)}>
+                  <div className="armada-store-row">
+                    {categoryIcon(category)}
+                    <div className="armada-store-row-text">
+                      <div className="armada-store-row-name">{categoryTitle(category, locale)}</div>
+                    </div>
+                    {state && <div className="armada-store-row-state">{state}</div>}
+                  </div>
+                </ButtonItem>
+              </div>
+            </PanelSectionRow>
+          );
+        })}
+        {!!catalog?.categories.length && <PanelSectionRow>
+          <div data-focus-id={UPDATES_VIEW}>
+            <ButtonItem layout="below" onClick={() => setView(UPDATES_VIEW)}>
               <div className="armada-store-row">
-                {categoryIcon(category)}
+                {updatesIcon}
                 <div className="armada-store-row-text">
-                  <div className="armada-store-row-name">{categoryTitle(category, locale)}</div>
+                  <div className="armada-store-row-name">{t("updates.title")}</div>
                 </div>
-                {state && <div className="armada-store-row-state">{state}</div>}
+                {!!pendingUpdates.length && <div className="armada-store-badge">{pendingUpdates.length}</div>}
               </div>
             </ButtonItem>
-          </PanelSectionRow>
-        );
-      })}
-      {!!catalog?.categories.length && <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => setView(UPDATES_VIEW)}>
-          <div className="armada-store-row">
-            {updatesIcon}
-            <div className="armada-store-row-text">
-              <div className="armada-store-row-name">{t("updates.title")}</div>
-            </div>
-            {!!pendingUpdates.length && <div className="armada-store-badge">{pendingUpdates.length}</div>}
           </div>
-        </ButtonItem>
-      </PanelSectionRow>}
-      {children}
-    </PanelSection>
+        </PanelSectionRow>}
+        {children}
+      </PanelSection>
+    </Page>
   );
 }
