@@ -27,6 +27,7 @@ build() {
     rpmbuild -bb "$@" ~/rpmbuild/SPECS/"${spec}"
 }
 
+install -m0644 /work/libssc-patches/*.patch ~/rpmbuild/SOURCES/
 build libssc.spec \
     --define "commit ${LIBSSC_COMMIT}" \
     --define "upstream_version ${LIBSSC_VERSION}" \

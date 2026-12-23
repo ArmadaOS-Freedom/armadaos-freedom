@@ -1,0 +1,11 @@
+[Unit]
+Description=Queue a Decky compatibility check for Steam UI changes
+# A rate-limited worker can leave the path failed with its marker still set.
+# Pull the path into each new start transaction, even when touch is skipped.
+Wants=armada-decky-ui-pending.path
+Before=armada-decky-ui.service
+ConditionPathExists=!/run/armada-decky-ui.pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch /run/armada-decky-ui.pending

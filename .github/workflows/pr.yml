@@ -33,13 +33,13 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       refs: ${{ steps.resolve.outputs.refs }}
-      native: ${{ steps.resolve.outputs.native }}
-      cross: ${{ steps.resolve.outputs.cross }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           submodules: recursive
 
       - name: Check tablet input integration
@@ -107,6 +107,7 @@ jobs:
       - name: Check Decky bundle and updates tests
         run: |
           bash tests/decky-bundle-test.sh
+          bash tests/decky-sync-test.sh
           python3 -m unittest discover -s tests -p 'test_decky_*.py'
           python3 -m unittest discover -s tests -p 'test_update_*.py'
           TMPDIR="$RUNNER_TEMP" python3 tests/armada-reboot-edl-test.py
@@ -135,17 +136,25 @@ jobs:
           set -euo pipefail
           # Anonymous: reading a public package needs no token, and holding none
           # is what keeps this workflow unable to write.
-          native='[]'
-          cross='[]'
+          matrix='[]'
           refs=""
+          base="$(git rev-parse --verify HEAD^1)"
           for dir in packages/*/; do
             pkg="$(basename "${dir}")"
             [ -f "${dir}/build.sh" ] || continue
+            [ ! -f "${dir}/RELEASE.env" ] || continue
             hash="$(packages/package-hash.sh "${pkg}")"
             var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
 
-            status=0
-            actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            # A new package has no published Freedom repository yet. Build it
+            # from the PR instead of treating an anonymous GHCR denial as a miss.
+            existing="$(git ls-tree --name-only "$base" -- "${dir}build.sh")"
+            if [[ -z "$existing" ]]; then
+              status=3
+            else
+              status=0
+              actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            fi
             if [ "${status}" -eq 0 ]; then
               echo "::notice::${pkg} already published for this content hash (${hash}): ${actual}"
               refs="${refs}${var}=${actual}"$'\n'
@@ -156,20 +165,14 @@ jobs:
               exit "${status}"
             fi
 
-            echo "::notice::${pkg} absent from published registries for this content hash, building it (${hash})"
+            echo "::notice::${pkg} building from source (${hash})"
             refs="${refs}${var}=localhost/armada/pkg/${pkg}:${hash}"$'\n'
-            # These need an x86_64 host, so they cannot build on the arm64
-            # runner that builds the image.
             case "${pkg}" in
-              mesa-android|lepton|mesa-x86) target=cross ;;
-              *)                            target=native ;;
+              mesa-android|lepton|mesa-x86) runner=ubuntu-24.04 ;;
+              *)                            runner=ubuntu-24.04-arm ;;
             esac
-            entry="$(jq -c -n --arg p "${pkg}" --arg h "${hash}" '{package:$p, hash:$h}')"
-            if [ "${target}" = cross ]; then
-              cross="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${cross}")"
-            else
-              native="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${native}")"
-            fi
+            matrix="$(jq -c --arg p "${pkg}" --arg r "${runner}" --arg h "${hash}" \
+              '. + [{package:$p, runner:$r, hash:$h}]' <<<"${matrix}")"
           done
 
           expected=$(grep -c '^ARG [A-Z0-9_]*_REF$' Containerfile)
@@ -179,8 +182,7 @@ jobs:
             exit 1
           fi
 
-          echo "native=${native}" >> "${GITHUB_OUTPUT}"
-          echo "cross=${cross}" >> "${GITHUB_OUTPUT}"
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
           {
             echo "refs<<PKG_REFS_EOF"
             printf '%s' "${refs}"
@@ -189,19 +191,19 @@ jobs:
 
           {
             echo "### Packages"
-            echo "- built here: $(jq length <<<"${native}") native, $(jq length <<<"${cross}") cross"
-            echo "- reused from published registries: $(( got - $(jq length <<<"${native}") - $(jq length <<<"${cross}") ))"
+            echo "- built here: $(jq length <<<"${matrix}")"
+            echo "- reused from published registries: $(( got - $(jq length <<<"${matrix}") ))"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-  cross:
-    name: ${{ matrix.package }} (x86_64)
+  packages:
+    name: ${{ matrix.package }}
     needs: resolve
-    if: needs.resolve.outputs.cross != '[]'
-    runs-on: ubuntu-24.04
+    if: needs.resolve.outputs.matrix != '[]'
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.cross) }}
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,6 +232,20 @@ jobs:
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
 
+      - name: Locate buildah cache mounts
+        id: cachedir
+        run: echo "dir=/var/tmp/buildah-cache-$(id -u)" >> "${GITHUB_OUTPUT}"
+
+      # Restore only: PR-scoped saves (~1.7 GB each) would evict main's from the 10 GB quota.
+      - name: ccache
+        if: matrix.package == 'kernel' || matrix.package == 'mesa'
+        uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: ${{ steps.cachedir.outputs.dir }}
+          key: ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}
+          restore-keys: |
+            ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-
+
       - name: Build package
         env:
           PACKAGE: ${{ matrix.package }}
@@ -238,7 +254,7 @@ jobs:
           set -euxo pipefail
           # --cache-from only. Nothing here may write to the registry.
           buildah build \
-            -f packages/Containerfile \
+            -f "$(bash packages/package-containerfile.sh "$PACKAGE")" \
             --target "out-${PACKAGE}" \
             --layers \
             --cache-from "${FREEDOM_CACHE}/${PACKAGE}" \
@@ -271,11 +287,16 @@ jobs:
 
   image:
     name: Container image
-    needs: [resolve, cross]
+    needs: [resolve, packages]
+    outputs:
+      container-artifact-ids: ${{ steps.container_artifacts.outputs.ids }}
+      container-artifact-attempt: ${{ steps.container_artifacts.outputs.attempt }}
+      image-version: ${{ steps.version.outputs.version }}
+      image-revision: ${{ steps.version.outputs.revision }}
     if: >-
       !cancelled() &&
       needs.resolve.result == 'success' &&
-      (needs.cross.result == 'success' || needs.cross.result == 'skipped')
+      (needs.packages.result == 'success' || needs.packages.result == 'skipped')
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -298,14 +319,25 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
 
-      # Resolve before the image build so the OCI layers bundle the latest
-      # plugin sources instead of a cached earlier resolution.
-      - name: Resolve latest bundled plugins
+      - name: Resolve bundled plugins for the PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_plugin_sources.py
+          control_path=decky/freedom-control
+          git fetch --no-tags --depth=1 origin "${PR_BASE}"
+          base_control=$(git rev-parse "${PR_BASE}:${control_path}")
+          pr_control=$(git rev-parse "HEAD:${control_path}")
+          if [[ "${base_control}" != "${pr_control}" ]]; then
+            # Test the PR's Control revision when its gitlink changes.
+            catalogue=$(mktemp)
+            jq --arg path "${control_path}" --arg ref "${pr_control}" \
+              '(.git[] | select(.path == $path) | .branch) = $ref' \
+              decky/plugin-sources.json > "${catalogue}"
+            mv "${catalogue}" decky/plugin-sources.json
+          fi
           python3 build_files/resolve-plugin-sources.py
 
       # The resolver checked out the shipped commit; test that, not the gitlink.
@@ -343,10 +375,11 @@ jobs:
           buildah info --storage-opt=overlay.mount_program= |
             jq -e '.store.GraphStatus["Native Overlay Diff"] == "true"'
 
-      - name: Load cross-built packages
-        if: needs.cross.result == 'success'
+      - name: Load PR-built packages
+        if: needs.packages.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_MATRIX: ${{ needs.resolve.outputs.matrix }}
         run: |
           set -euxo pipefail
           # gh instead of download-artifact: this repo pins every action, and
@@ -360,28 +393,8 @@ jobs:
             [ -n "${tar}" ] || { echo "::error::${pkg}.tar missing from artifacts"; exit 1; }
             id="$(buildah pull "oci-archive:${tar}")"
             buildah tag "${id}" "localhost/armada/pkg/${pkg}:${hash}"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.cross }}')
-
-      - name: Build the remaining packages
-        if: needs.resolve.outputs.native != '[]'
-        run: |
-          set -euxo pipefail
-          source packages/toolchain.env
-          source packages/mesa-x86/BASE.env
-          while read -r pkg hash; do
-            echo "::group::${pkg}"
-            buildah build \
-              -f packages/Containerfile \
-              --target "out-${pkg}" \
-              --layers \
-              --cache-from "${FREEDOM_CACHE}/${pkg}" \
-              --cache-from "${UPSTREAM_CACHE}/${pkg}" \
-              --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
-              --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
-              -t "localhost/armada/pkg/${pkg}:${hash}" \
-              packages/
-            echo "::endgroup::"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.native }}')
+          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<"${PACKAGE_MATRIX}")
+          rm -rf "${dir}"
 
       - name: Write package refs
         run: |
@@ -445,21 +458,10 @@ jobs:
           echo "base_image=${base_image}" >> "${GITHUB_OUTPUT}"
           echo "config=${config}" >> "${GITHUB_OUTPUT}"
 
-      - name: Fetch Decky release list
+      - name: Fetch Decky release pins
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="$(tr -d '\r\n' < build_files/decky-preview-version)"
-          if [[ ! "${tag}" =~ ^v[A-Za-z0-9._+-]+$ ]]; then
-            echo "Invalid pinned Decky tag: ${tag}" >&2
-            exit 1
-          fi
-          gh api \
-            -H "Accept: application/vnd.github+json" \
-            --jq '[.]' \
-            "repos/SteamDeckHomebrew/decky-loader/releases/tags/${tag}" \
-            >"$RUNNER_TEMP/decky-releases.json"
+        run: bash .github/scripts/fetch-decky-release-pins.sh > "$RUNNER_TEMP/decky-releases.json"
 
       - name: Prepare BootTool sources
         shell: bash
@@ -469,8 +471,11 @@ jobs:
           python3 build_files/prepare-boot-tool-source.py --output "${source_dir}"
           echo "ARMADA_BOOT_TOOL_SOURCE=${source_dir}" >> "${GITHUB_ENV}"
 
+      - name: Prepare PR kernel test artifacts
+        run: mkdir -m 0755 "${RUNNER_TEMP}/pr-kernel-test"
+
       - name: Build container image
-        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           containerfiles: |
             ./Containerfile
@@ -492,6 +497,15 @@ jobs:
             --security-opt=label=disable
             --storage-opt=overlay.mount_program=
           oci: false
+
+      - name: Upload validated PR initramfs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: initramfs-pr${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/pr-kernel-test/verified/
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Validate Chunkah output
         run: |
@@ -536,19 +550,12 @@ jobs:
           jq '{layers: (.layers | length), compressed_bytes: ([.layers[].size] | add)}' \
             "${CHUNKAH_MANIFEST_FILE}" >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Export container image
-        run: |
-          skopeo copy "oci:${RUNNER_TEMP}/chunked" \
-            "oci-archive:${RUNNER_TEMP}/armada-${DISK_TAG}.tar"
-
-      - name: Upload container image
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Export and upload container image
+        id: container_artifacts
+        continue-on-error: true
+        uses: ./.github/actions/upload-pr-container
         with:
-          name: armada-container-pr${{ github.event.pull_request.number }}
-          path: ${{ runner.temp }}/armada-${{ env.DISK_TAG }}.tar
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          tag: ${{ env.DISK_TAG }}
 
       - name: Load the image for the disk build
         run: |
@@ -594,3 +601,71 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Report container artifact failure
+        if: ${{ !cancelled() && steps.container_artifacts.outcome == 'failure' }}
+        run: |
+          echo "::error::Container image artifact upload failed. See the container artifact step."
+          exit 1
+
+  offline_candidate:
+    name: Prepare offline test package
+    needs: image
+    # The package matrix can be skipped even when the image build succeeds.
+    if: ${{ !cancelled() && needs.image.result == 'success' && github.base_ref == 'main' }}
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - name: Free build space
+        uses: ublue-os/remove-unwanted-software@cc0becac701cf642c8f0a6613bbdaf5dc36b259e # v9
+        with:
+          remove-codeql: true
+      - name: Check out the image's source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.image.outputs.image-revision }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Download the OCI volumes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.image.outputs.container-artifact-ids }}
+          path: ${{ runner.temp }}/oci-volumes
+          merge-multiple: true
+          skip-decompress: true
+      - name: Build an unsigned offline test candidate
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          IMAGE_VERSION: ${{ needs.image.outputs.image-version }}
+          IMAGE_REVISION: ${{ needs.image.outputs.image-revision }}
+          ARCHIVE_ATTEMPT: ${{ needs.image.outputs.container-artifact-attempt }}
+        run: |
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+          python3 -B build_files/restore-pr-container.py \
+            --directory "${RUNNER_TEMP}/oci-volumes" \
+            --name "armada-container-pr-${PR_NUMBER}-attempt${ARCHIVE_ATTEMPT}.tar" \
+            --output "${RUNNER_TEMP}/preview.tar"
+          rm -r -- "${RUNNER_TEMP}/oci-volumes"
+          skopeo copy --preserve-digests "oci-archive:${RUNNER_TEMP}/preview.tar" \
+            "oci:${RUNNER_TEMP}/preview-oci:latest"
+          rm -- "${RUNNER_TEMP}/preview.tar"
+          digest=$(skopeo inspect --format '{{.Digest}}' "oci:${RUNNER_TEMP}/preview-oci:latest")
+          bash build_files/build-edl-package.sh --pr-offline-candidate \
+            --oci "${RUNNER_TEMP}/preview-oci" --manifest-digest "${digest}" \
+            --source-commit "${IMAGE_REVISION}" --version "${IMAGE_VERSION}" \
+            --work "${RUNNER_TEMP}/offline-build" --output "${RUNNER_TEMP}/offline-output" \
+            --origin ostree-image-signed:docker://ghcr.io/armadaos-freedom/armadaos-freedom:testing
+          mv -- "${RUNNER_TEMP}/offline-build/archive/ArmadaOS-Freedom-${IMAGE_VERSION}.zip" \
+            "${RUNNER_TEMP}/armada-offline-candidate-pr${PR_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}.zip"
+      - name: Upload the unsigned candidate for the approved-PR signer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/armada-offline-candidate-pr${{ github.event.pull_request.number }}-attempt${{ github.run_attempt }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3

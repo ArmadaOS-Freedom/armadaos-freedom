@@ -209,6 +209,10 @@ CONFIG_SND_SOC_AW88461=m               # Lenovo Y700 Gen4 (TB322FC) speaker amp
 # absent snd-seq spams udev at boot — Fedora's snd-pcm modprobe rule pulls it in
 CONFIG_SND_SEQUENCER=m
 
+# Keep menu as the default while making TEO available for opt-in testing.
+CONFIG_CPU_IDLE_GOV_MENU=y
+CONFIG_CPU_IDLE_GOV_TEO=y
+
 # ============== Gaming performance (scheduler / memory / sync) ==============
 CONFIG_PROC_CHILDREN=y
 CONFIG_UCLAMP_TASK=y                         # armada-powerd sets cpu.uclamp.min per game
@@ -236,6 +240,9 @@ CONFIG_BPF_EVENTS=y
 CONFIG_PM_DEBUG=y
 CONFIG_PM_SLEEP_DEBUG=y
 CONFIG_DYNAMIC_DEBUG=y                  # armada-sleep-debug enables TSENS messages on demand
+CONFIG_CORESIGHT=m
+CONFIG_CORESIGHT_TNOC=m                 # SM8750 trace NoC (including Elden)
+CONFIG_CORESIGHT_TPDM=m                 # Also selects the TPDA driver
 CONFIG_NTSYNC=y                              # Proton NT sync; off in arm64 defconfig
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y                     # bare LRU_GEN only builds MGLRU, this enables it
@@ -412,10 +419,16 @@ CONFIG_XFRM_USER=y
 
 # ============== netfilter / nftables (firewalld, Tailscale, WireGuard) ==============
 CONFIG_NF_CONNTRACK=m
+CONFIG_NF_CONNTRACK_MARK=y
 CONFIG_NF_NAT=m
 CONFIG_NETFILTER_XTABLES=m
 CONFIG_NF_TABLES=m
 CONFIG_NF_TABLES_INET=y
+
+CONFIG_NFT_FIB=m
+CONFIG_NFT_FIB_IPV4=m
+CONFIG_NFT_FIB_IPV6=m
+CONFIG_NFT_FIB_INET=m
 CONFIG_NFT_CT=m
 CONFIG_NFT_NAT=m
 CONFIG_NFT_MASQ=m

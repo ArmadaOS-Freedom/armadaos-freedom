@@ -451,6 +451,12 @@ class PluginSourceTests(unittest.TestCase):
             "fixture config must start with the LSFG release",
         )
         (self.source / CONFIG_RELATIVE).write_text(production, encoding="utf-8")
+        emulation = self.source / "decky" / "armada-emulation"
+        emulation.mkdir()
+        (emulation / "package.json").write_text(
+            json.dumps({"name": "armada-emulation", "version": "0.1.0"}),
+            encoding="utf-8",
+        )
         self._publish_r17()
         self.github.publish(
             "ArmadaOS-Freedom/decky-uu-accelerator",
@@ -478,7 +484,7 @@ class PluginSourceTests(unittest.TestCase):
         )
         self.assertEqual(
             [entry["name"] for entry in report["plugins"]],
-            ["DeckyClash", "UU加速器", "Freedom Control", "Armada Store"],
+            ["DeckyClash", "UU加速器", "Freedom Control", "Armada Store", "Armada Emulation"],
         )
         self._validate()
 

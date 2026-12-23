@@ -656,6 +656,18 @@ class SystemManager:
                 subprocess.SubprocessError) as error:
             return _failure("check", "check_failed", error, result)
 
+    def submit_local_update(self, operation, session_id, acknowledgement):
+        from .offline_jobs import OfflineJobManager
+
+        # Submissions return the durable receipt; the existing worker owns the
+        # transaction lock and can finish after this service or the client exits.
+        manager = OfflineJobManager()
+        if operation == "prepare":
+            return manager.submit_prepare(session_id)
+        if operation == "execute":
+            return manager.submit_execute(session_id, acknowledgement)
+        raise ValueError("Invalid local update operation")
+
     def apply(self):
         return self._execute_action("apply")
 

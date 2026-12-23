@@ -110,6 +110,10 @@
 #include "baldur-regulators.dtsi"
 #include "baldur-storage.dtsi"
 
+/* The flash and both AW86937 motors are board hardware even without MDSS. */
+#include "pmh0101.dtsi"
+#include "baldur-haptics-flash.dtsi"
+
 /* USB device mode: the eUSB2 repeater lives on pmih0108, SPMI1 SID 7 */
 #include "pmih0108-kaanapali.dtsi"
 #include "baldur-usb.dtsi"

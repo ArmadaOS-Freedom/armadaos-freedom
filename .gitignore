@@ -17,3 +17,7 @@ __pycache__/
 /decky/bundled-plugins/plugins.resolved.json
 /decky/bundled-plugins/assets/
 
+
+# Generated from the shared Decky app engine during plugin builds.
+decky/*/src/armada-apps/
+decky/*/py_modules/armada_apps/

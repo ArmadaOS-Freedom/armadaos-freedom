@@ -1,0 +1,36 @@
+---
+name: PR offline approval
+
+# A review can arrive after the PR build has finished. This small, keyless
+# notification lets the default-branch signer handle that order as well as an
+# approval that arrives before the build. The signer independently checks the
+# review, reviewer permission, current PR head and artifact before signing.
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Notify offline package signer
+    if: >-
+      github.repository == 'ArmadaOS-Freedom/armadaos-freedom' &&
+      github.event.review.state == 'approved'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record the reviewed PR and head
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          jq -n --argjson pr "${PR_NUMBER}" --arg head "${PR_HEAD}" \
+            '{pr: $pr, head: $head}' > "${RUNNER_TEMP}/approval.json"
+      - name: Hand the review notification to the signer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: armada-offline-pr-approval
+          path: ${{ runner.temp }}/approval.json
+          if-no-files-found: error
+          retention-days: 1

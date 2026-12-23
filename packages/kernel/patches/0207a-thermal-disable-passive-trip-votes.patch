@@ -1,0 +1,132 @@
+diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -302,6 +302,17 @@
+ 	return def_governor;
+ }
+ 
++bool thermal_trip_can_disable(struct thermal_zone_device *tz,
++			      const struct thermal_trip *trip)
++{
++	struct thermal_governor *governor = thermal_get_tz_governor(tz);
++
++	lockdep_assert_held(&tz->lock);
++
++	return trip->type == THERMAL_TRIP_PASSIVE &&
++	       governor && governor->trip_disabled;
++}
++
+ void thermal_governor_update_tz(struct thermal_zone_device *tz,
+ 				enum thermal_notify_event reason)
+ {
+@@ -476,15 +487,20 @@
+ 	}
+ 
+ 	if (temp == THERMAL_TEMP_INVALID) {
++		struct thermal_governor *governor = thermal_get_tz_governor(tz);
++
+ 		/*
+ 		 * If the trip is in the trips_reached list, mitigation is under
+ 		 * way for it and it needs to be stopped because the trip is
+ 		 * effectively going away.
+ 		 */
+ 		if (tz->temperature >= td->threshold)
+-			thermal_trip_crossed(tz, td, thermal_get_tz_governor(tz), false);
++			thermal_trip_crossed(tz, td, governor, false);
+ 
+ 		move_to_trips_invalid(tz, td);
++		if (thermal_trip_can_disable(tz, trip))
++			governor->trip_disabled(tz, td);
++
+ 		return;
+ 	}
+ 
+diff --git a/drivers/thermal/thermal_core.h b/drivers/thermal/thermal_core.h
+--- a/drivers/thermal/thermal_core.h
++++ b/drivers/thermal/thermal_core.h
+@@ -45,6 +45,7 @@
+  * @unbind_from_tz:	callback called when a governor is unbound from a
+  *			thermal zone.
+  * @trip_crossed:	called for trip points that have just been crossed
++ * @trip_disabled:	called to stop mitigation when a passive trip is invalidated
+  * @manage:	called on thermal zone temperature updates
+  * @update_tz:	callback called when thermal zone internals have changed, e.g.
+  *		thermal cooling instance was added/removed
+@@ -57,6 +58,8 @@
+ 	void (*trip_crossed)(struct thermal_zone_device *tz,
+ 			     const struct thermal_trip *trip,
+ 			     bool upward);
++	void (*trip_disabled)(struct thermal_zone_device *tz,
++			      const struct thermal_trip_desc *td);
+ 	void (*manage)(struct thermal_zone_device *tz);
+ 	void (*update_tz)(struct thermal_zone_device *tz,
+ 			  enum thermal_notify_event reason);
+@@ -259,6 +262,8 @@
+ 	container_of(_dev, struct thermal_cooling_device, device)
+ 
+ int thermal_zone_device_set_policy(struct thermal_zone_device *, char *);
++bool thermal_trip_can_disable(struct thermal_zone_device *tz,
++			      const struct thermal_trip *trip);
+ int thermal_build_list_of_policies(char *buf);
+ void __thermal_zone_device_update(struct thermal_zone_device *tz,
+ 				  enum thermal_notify_event event);
+diff --git a/drivers/thermal/thermal_sysfs.c b/drivers/thermal/thermal_sysfs.c
+--- a/drivers/thermal/thermal_sysfs.c
++++ b/drivers/thermal/thermal_sysfs.c
+@@ -105,13 +105,20 @@
+ {
+ 	struct thermal_trip *trip = thermal_trip_of_attr(attr, temp);
+ 	struct thermal_zone_device *tz = to_thermal_zone(dev);
++	bool disable = sysfs_streq(buf, "disabled");
+ 	int temp;
+ 
+-	if (kstrtoint(buf, 10, &temp))
++	if (disable)
++		temp = THERMAL_TEMP_INVALID;
++	else if (kstrtoint(buf, 10, &temp))
+ 		return -EINVAL;
+ 
+ 	guard(thermal_zone)(tz);
+ 
++	/* Only accept the explicit request when the governor can stop mitigation. */
++	if (disable && !thermal_trip_can_disable(tz, trip))
++		return -EOPNOTSUPP;
++
+ 	if (temp == trip->temperature)
+ 		return count;
+ 
+diff --git a/drivers/thermal/gov_step_wise.c b/drivers/thermal/gov_step_wise.c
+--- a/drivers/thermal/gov_step_wise.c
++++ b/drivers/thermal/gov_step_wise.c
+@@ -143,8 +143,29 @@
+ 	}
+ }
+ 
++static void step_wise_trip_disabled(struct thermal_zone_device *tz,
++				    const struct thermal_trip_desc *td)
++{
++	struct thermal_instance *instance;
++
++	lockdep_assert_held(&tz->lock);
++
++	list_for_each_entry(instance, &td->thermal_instances, trip_node) {
++		struct thermal_cooling_device *cdev = instance->cdev;
++
++		guard(cooling_dev)(cdev);
++		instance->initialized = false;
++		if (instance->target == THERMAL_NO_TARGET)
++			continue;
++
++		instance->target = THERMAL_NO_TARGET;
++		__thermal_cdev_update(cdev);
++	}
++}
++
+ static struct thermal_governor thermal_gov_step_wise = {
+-	.name	= "step_wise",
+-	.manage	= step_wise_manage,
++	.name		= "step_wise",
++	.manage		= step_wise_manage,
++	.trip_disabled	= step_wise_trip_disabled,
+ };
+ THERMAL_GOVERNOR_DECLARE(thermal_gov_step_wise);

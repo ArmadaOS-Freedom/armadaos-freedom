@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Armada Hardware Status
+Name[zh_CN]=Armada 硬件状态
+Comment=Read board sensors and driver status
+Comment[zh_CN]=查看板载传感器和驱动状态
+Exec=armada-hardware-status --interactive
+TryExec=armada-hardware-status
+Icon=utilities-system-monitor
+Terminal=true
+Categories=System;Monitor;

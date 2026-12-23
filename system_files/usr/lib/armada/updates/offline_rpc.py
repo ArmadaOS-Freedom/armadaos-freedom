@@ -82,7 +82,7 @@ def _session_id(params):
 
 
 def _op_info(manager, _params):
-    return manager.store.info()
+    return manager.info()
 
 
 def _op_begin(manager, params):
@@ -282,13 +282,60 @@ def serve(reader, writer, manager, *, allowed_methods=None):
             return 1
 
 
+class LocalSystemUpdateClient:
+    """Forward local update submissions from the fixed SSH RPC to system D-Bus."""
+
+    def __init__(self, call):
+        self._call = call
+
+    def info(self, manager):
+        result = manager.store.info()
+        if self._call('SupportsLocalUpdate', ()) is True:
+            return dict(result, capabilities=[*result['capabilities'], 'local-update-v1'])
+        return result
+
+    def submit_prepare(self, session_id):
+        return self._call('SubmitLocalUpdate', ('prepare', session_id, ''))
+
+    def submit_execute(self, session_id, recovery_ack):
+        document = json.dumps(recovery_ack, allow_nan=False, separators=(',', ':'))
+        return self._call('SubmitLocalUpdate', ('execute', session_id, document))
+
+
+def _call_local_update_service(method, arguments):
+    from .dbus_service import BUS_NAME, PATH, IFACE, Gio, GLib
+
+    read_only = method == 'SupportsLocalUpdate'
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    reply = bus.call_sync(
+        BUS_NAME, PATH, IFACE, method,
+        None if read_only else GLib.Variant('(sss)', arguments),
+        GLib.VariantType('(b)' if read_only else '(s)'),
+        Gio.DBusCallFlags.NONE, 5000 if read_only else 45000, None,
+    ).unpack()[0]
+    return reply if read_only else _io.strict_loads(reply)
+
+
+class _LocalUpdateRpcManager(offline_jobs.OfflineJobManager):
+    _local = LocalSystemUpdateClient(_call_local_update_service)
+
+    def info(self):
+        return self._local.info(self)
+
+    def submit_prepare(self, sessionId):
+        return self._local.submit_prepare(sessionId)
+
+    def submit_execute(self, sessionId, recovery_ack):
+        return self._local.submit_execute(sessionId, recovery_ack)
+
+
 def main(argv=None):
     if os.geteuid() != 0:
         raise PermissionError('offline update service requires euid 0')
     argv = list(sys.argv[1:]) if argv is None else list(argv)
     if not argv:
         return serve(sys.stdin.buffer, sys.stdout.buffer,
-                     offline_jobs.OfflineJobManager())
+                     _LocalUpdateRpcManager())
     if len(argv) == 3 and argv[0] == '--worker':
         operation, session_id = argv[1], argv[2]
         if (operation not in ('prepare', 'execute') or

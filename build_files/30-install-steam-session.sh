@@ -61,6 +61,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gtk2 \
     openal-soft \
     xorg-x11-server-Xwayland \
+    xprop \
     ibus \
     ibus-pinyin \
     pyzy-db-android
@@ -166,8 +167,8 @@ cat > /usr/share/fex-emu/Config.json <<'EOF'
     "Vulkan": 1,
     "GL": 1,
     "drm": 1,
-    "WaylandClient": 1,
-    "asound": 1
+    "WaylandClient": 0,
+    "asound": 0
   }
 }
 EOF

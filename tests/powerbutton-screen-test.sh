@@ -18,7 +18,11 @@ if [[ "${ARMADA_SCREEN_TEST_FIXTURE:-}" == 1 ]]; then
     log() { printf '%s\n' "$*" >>"$fixture_tmp/log"; }
     power_device() { printf '/dev/input/fake\n'; }
     armada_find_lid_dev() { return 1; }
-    armada_lid_closed() { return 1; }
+    armada_lid_closed() { [[ -f "$fixture_tmp/lid-closed" ]]; }
+    powerbutton_wake_device() {
+        [[ -p "$fixture_tmp/wakes" ]] || return 1
+        printf '%s\n' "$fixture_tmp/wakes"
+    }
     steam_uri() { printf '%s\n' "$1" >>"$fixture_tmp/steam-uris"; }
     # Builtins only: no child may survive powerbutton_stop_watchers and keep
     # reading events after a reexec.
@@ -38,7 +42,7 @@ tmp="$(mktemp -d)"
 daemon_pid=
 CASE=
 cleanup() {
-    exec 7>&- 2>/dev/null || true
+    exec 6>&- 7>&- 2>/dev/null || true
     if [[ -n "$daemon_pid" ]]; then
         kill "$daemon_pid" 2>/dev/null || true
         wait "$daemon_pid" 2>/dev/null || true
@@ -59,6 +63,15 @@ printf '%s\n' \
     'exit 0' \
     >"$tmp/bin/gamescopectl"
 chmod +x "$tmp/bin/gamescopectl"
+
+# The wake watcher execs evtest so its producer can be reaped directly.
+cat >"$tmp/bin/evtest" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == */wakes ]] || exit 1
+printf '%s\n' "$$" >"${1%/*}/wake-producer-pid"
+exec cat -- "$1"
+EOF
+chmod +x "$tmp/bin/evtest"
 
 # A real display socket, two decoys with valid-looking names, the primary
 # symlink alias, and a plain file that must not be treated as a socket.
@@ -125,6 +138,9 @@ start_case() {
     : >"$CASE/log"
     make_sockets "$CASE/runtime"
     mkfifo "$CASE/events"
+    if [[ "${2:-}" == gestures ]]; then
+        mkfifo "$CASE/wakes"
+    fi
     env \
         PATH="$tmp/bin:$PATH" \
         ARMADA_SCREEN_TEST_FIXTURE=1 \
@@ -143,6 +159,10 @@ start_case() {
     daemon_pid=$!
     # Read-write so writes never block and the daemon never sees a stray writer.
     exec 7<>"$CASE/events"
+    if [[ -p "$CASE/wakes" ]]; then
+        exec 6<>"$CASE/wakes"
+        wait_for_file "$CASE/wake-producer-pid"
+    fi
     wait_for_file "$CASE/pid"
 }
 
@@ -150,7 +170,7 @@ start_case() {
 send() { printf '%s\n' "$@" >&7; }
 
 stop_case() {
-    exec 7>&-
+    exec 6>&- 7>&-
     wait "$daemon_pid" 2>/dev/null || true
     daemon_pid=
 }
@@ -400,3 +420,63 @@ grep -Fxq 'Restart=on-failure' "$SERVICE"
 
 bash -n "$POWERBUTTOND"
 printf 'power-button display toggle tests passed\n'
+
+
+# --- exact gesture source restores once, retries and leaves long presses intact ---
+start_case double-tap gestures
+tap='Event: time 1.000000, type 1 (EV_KEY), code 194 (KEY_F24), value 1'
+wake_producer="$(<"$CASE/wake-producer-pid")"
+
+printf '%s\n' "$tap" >&6
+sleep 0.08
+(( $(call_lines) == 0 ))
+
+send 'Event: (KEY_POWER), value 1' 'Event: (KEY_POWER), value 0'
+wait_for_log 'display off (short power press)'
+(( $(call_lines) == 2 ))
+
+printf '%s\n' "${tap%1}0" "${tap%1}2" 'Event: time 1.000000, type 1 (EV_KEY), code 116 (KEY_POWER), value 1' >&6
+sleep 0.1
+(( $(call_lines) == 2 ))
+touch "$CASE/lid-closed"
+printf '%s\n' "$tap" >&6
+sleep 0.1
+(( $(call_lines) == 2 ))
+rm -f -- "$CASE/lid-closed"
+
+touch "$CASE/failstate/gamescope-1-0"
+printf '%s\n' "$tap" >&6
+wait_for_log 'double tap restore failed; next tap retries on'
+(( $(call_lines) == 4 ))
+rm -f -- "$CASE/failstate/gamescope-1-0"
+printf '%s\n' "$tap" >&6
+wait_for_log 'display on (double tap)'
+(( $(call_lines) == 6 ))
+printf '%s\n' "$tap" >&6
+sleep 0.07
+(( $(call_lines) == 6 ))
+
+send 'Event: (KEY_POWER), value 1' 'Event: (KEY_POWER), value 0'
+wait_for_calls 8
+send 'Event: (KEY_POWER), value 1'
+wait_for_log 'long press -> longpowerpress'
+printf '%s\n' "$tap" >&6
+sleep 0.08
+(( $(call_lines) == 8 ))
+send 'Event: (KEY_POWER), value 0'
+wait_for_calls 10
+[[ "$(<"$CASE/steam-uris")" == longpowerpress ]]
+
+kill -USR1 "$daemon_pid"
+attempts=200
+while [[ "$(<"$CASE/wake-producer-pid")" == "$wake_producer" ]] && (( attempts > 0 )); do
+    attempts=$((attempts - 1))
+    sleep 0.01
+done
+(( attempts > 0 ))
+! kill -0 "$wake_producer" 2>/dev/null
+wake_producer="$(<"$CASE/wake-producer-pid")"
+kill "$daemon_pid"
+stop_case
+! kill -0 "$wake_producer" 2>/dev/null
+printf 'PASS wake press routing, lid, failed restore retry, long press and watcher cleanup\n'

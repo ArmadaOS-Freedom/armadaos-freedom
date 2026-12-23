@@ -14,7 +14,8 @@
     "tests/waydroid-input-test.sh",
     "tests/waydroid-input-test.py",
     "tests/update-offline-privileges-test.py",
-    "tests/steam-pinyin-test.py"
+    "tests/steam-pinyin-test.py",
+    "tests/decky-loader-write-guard-test.sh"
   ],
   "manager_only": {
     "tests/gamescope-touch-orientation-test.py": "needs GAMESCOPE_SOURCE_DIR with a patched gamescope tree",

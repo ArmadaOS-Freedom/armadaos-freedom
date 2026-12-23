@@ -1,5 +1,5 @@
 diff --git a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
-index c62fc6d..5f05d24 100644
+index 461be3d..491976a 100644
 --- a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
 +++ b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
 @@ -95,6 +95,11 @@
@@ -15,7 +15,7 @@ index c62fc6d..5f05d24 100644
        },
        "title": "Options"
 diff --git a/src/config/mod.rs b/src/config/mod.rs
-index 714d121..c44210e 100644
+index 4a8477d..e946a9b 100644
 --- a/src/config/mod.rs
 +++ b/src/config/mod.rs
 @@ -187,6 +187,12 @@ pub struct CompositeDeviceConfigOptions {
@@ -31,7 +31,7 @@ index 714d121..c44210e 100644
  }
  
  /// Defines a platform match for loading a [CompositeDeviceConfig]
-@@ -1145,3 +1151,44 @@ impl CompositeDeviceConfig {
+@@ -1160,3 +1166,44 @@ impl CompositeDeviceConfig {
          Some(matches)
      }
  }
@@ -77,10 +77,10 @@ index 714d121..c44210e 100644
 +    }
 +}
 diff --git a/src/input/target/steam_deck.rs b/src/input/target/steam_deck.rs
-index e4199ea..1d15320 100644
+index 280da40..29e1704 100644
 --- a/src/input/target/steam_deck.rs
 +++ b/src/input/target/steam_deck.rs
-@@ -54,6 +54,9 @@ pub struct SteamDeckConfig {
+@@ -59,6 +59,9 @@ pub struct SteamDeckConfig {
      pub vendor: String,
      pub name: String,
      pub product_id: ProductId,
@@ -90,7 +90,7 @@ index e4199ea..1d15320 100644
  }
  
  impl Default for SteamDeckConfig {
-@@ -62,6 +65,7 @@ impl Default for SteamDeckConfig {
+@@ -67,6 +70,7 @@ impl Default for SteamDeckConfig {
              vendor: "InputPlumber".to_string(),
              name: "Generic Steam Controller".to_string(),
              product_id: ProductId::Generic,
@@ -99,10 +99,10 @@ index e4199ea..1d15320 100644
      }
  }
 diff --git a/src/input/target/steam_deck_uhid.rs b/src/input/target/steam_deck_uhid.rs
-index 786f205..af4e6fe 100644
+index e782832..f791e99 100644
 --- a/src/input/target/steam_deck_uhid.rs
 +++ b/src/input/target/steam_deck_uhid.rs
-@@ -48,6 +48,11 @@ use super::{
+@@ -53,6 +53,11 @@ use super::{
  // each other for chords.
  const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
  
@@ -112,10 +112,10 @@ index 786f205..af4e6fe 100644
 +const DIGITAL_STATE_END: usize = 16;
 +
  pub struct SteamDeckUhidDevice {
+     board_serial: String,
      chip_id: [u8; 15],
-     config: SteamDeckConfig,
-@@ -60,6 +65,10 @@ pub struct SteamDeckUhidDevice {
-     queued_events: Vec<ScheduledNativeEvent>,
+@@ -68,6 +73,10 @@ pub struct SteamDeckUhidDevice {
+     requested_string_attribute: StringAttribute,
      serial_number: String,
      state: PackedInputDataReport,
 +    /// Every report packed by [Self::write_state]. This is a test-only seam
@@ -125,16 +125,16 @@ index 786f205..af4e6fe 100644
  }
  
  impl SteamDeckUhidDevice {
-@@ -79,6 +88,8 @@ impl SteamDeckUhidDevice {
-             queued_events: vec![],
-             serial_number: "1NPU7PLUMB3R".to_string(),
+@@ -94,6 +103,8 @@ impl SteamDeckUhidDevice {
+             requested_string_attribute: StringAttribute::default(),
+             serial_number,
              state: PackedInputDataReport::default(),
 +            #[cfg(test)]
 +            recorded_reports: vec![],
          })
      }
  
-@@ -101,8 +112,16 @@ impl SteamDeckUhidDevice {
+@@ -119,8 +130,16 @@ impl SteamDeckUhidDevice {
  
      /// Write the current device state to the device
      fn write_state(&mut self) -> Result<(), Box<dyn Error>> {
@@ -151,7 +151,7 @@ index 786f205..af4e6fe 100644
          // Write the state to the virtual HID
          let Some(device) = self.device.as_mut() else {
              return Ok(());
-@@ -116,6 +135,14 @@ impl SteamDeckUhidDevice {
+@@ -134,6 +153,14 @@ impl SteamDeckUhidDevice {
          Ok(())
      }
  
@@ -166,7 +166,7 @@ index 786f205..af4e6fe 100644
      /// Update the internal controller state when events are emitted.
      fn update_state(&mut self, event: NativeEvent) {
          let value = event.get_value();
-@@ -705,6 +732,14 @@ impl TargetInputDevice for SteamDeckUhidDevice {
+@@ -776,6 +803,14 @@ impl TargetInputDevice for SteamDeckUhidDevice {
                  _ => {}
              };
  
@@ -181,7 +181,7 @@ index 786f205..af4e6fe 100644
              log::debug!(
                  "Found Steam Deck target config: {} {} PID: {:?}",
                  device_config.vendor,
-@@ -725,8 +760,26 @@ impl TargetInputDevice for SteamDeckUhidDevice {
+@@ -796,8 +831,26 @@ impl TargetInputDevice for SteamDeckUhidDevice {
      /// Update device state with input events
      fn write_event(&mut self, event: NativeEvent) -> Result<(), InputError> {
          log::trace!("Received event: {event:?}");
@@ -208,7 +208,7 @@ index 786f205..af4e6fe 100644
          Ok(())
      }
  
-@@ -837,10 +890,6 @@ impl TargetOutputDevice for SteamDeckUhidDevice {
+@@ -904,10 +957,6 @@ impl TargetOutputDevice for SteamDeckUhidDevice {
              return Ok(vec![]);
          };
  
@@ -219,7 +219,7 @@ index 786f205..af4e6fe 100644
          let event = match device.read() {
              Ok(event) => event,
              Err(err) => match err {
-@@ -959,3 +1008,200 @@ impl Debug for SteamDeckUhidDevice {
+@@ -1026,3 +1075,203 @@ impl Debug for SteamDeckUhidDevice {
              .finish()
      }
  }
@@ -230,10 +230,13 @@ index 786f205..af4e6fe 100644
 +    use packed_struct::types::{Integer, SizedInteger};
 +
 +    fn test_device(preserve_digital_edges: bool) -> SteamDeckUhidDevice {
-+        SteamDeckUhidDevice::new_with_config(SteamDeckConfig {
-+            preserve_digital_edges,
-+            ..Default::default()
-+        })
++        SteamDeckUhidDevice::new_with_config(
++            SteamDeckConfig {
++                preserve_digital_edges,
++                ..Default::default()
++            },
++            "freedom-touch-test",
++        )
 +        .expect("device should be created without opening UHID")
 +    }
 +

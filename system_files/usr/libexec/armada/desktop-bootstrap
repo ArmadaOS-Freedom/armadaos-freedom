@@ -51,8 +51,27 @@ armada_configure_desktop_touchscreen || \
 [[ "${rotation_complete}" != 1 || "${scale_complete}" != 1 || "${dual_complete}" != 1 ]] || exit 0
 mkdir -p "${config_dir}"
 
-for _ in {1..5}; do
-    kscreen-doctor -o >/dev/null 2>&1 && break
+# An external monitor can appear in KScreen before the built-in panel.
+output_ready() {
+    kscreen-doctor -j 2>/dev/null | python3 -c '
+import json
+import sys
+
+try:
+    outputs = json.JSONDecoder().raw_decode(sys.stdin.read().lstrip())[0]["outputs"]
+    ready = any(output["name"] == sys.argv[1] and output["connected"] is True
+                for output in outputs)
+except (ValueError, KeyError, TypeError):
+    ready = False
+sys.exit(0 if ready else 1)
+' "$1"
+}
+
+for attempt in {1..5}; do
+    output_ready "${display_connector}" && break
+    if (( attempt == 5 )); then
+        exit 0
+    fi
     sleep 2
 done
 

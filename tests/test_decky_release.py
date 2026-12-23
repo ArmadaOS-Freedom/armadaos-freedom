@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "system_files" / "u
 from updates.decky_release import (
     DeckyRelease,
     DeckyReleaseError,
-    select_preview,
+    select_release,
     verify_payload,
 )
 
@@ -43,9 +43,9 @@ def asset(tag, **kw):
     return a
 
 
-class TestSelectPreview(unittest.TestCase):
+class TestSelectRelease(unittest.TestCase):
     def select(self, releases):
-        return select_preview(releases)
+        return select_release(releases, track="preview")
 
     def test_newest_preview_skips_draft_and_orders_versions(self):
         releases = [
@@ -55,33 +55,33 @@ class TestSelectPreview(unittest.TestCase):
             rel(4, "v4", "2024-05-01T00:00:00Z"),
         ]
         r = self.select(releases)
-        self.assertEqual((r.release_id, r.tag, r.asset_id, r.size, r.sha256), (3, "v3", 700, 123, SHA))
+        self.assertEqual((r.release_id, r.tag, r.asset_id, r.size, r.sha256), (4, "v4", 700, 123, SHA))
 
-    def test_stable_promotion_matches_loader_branch1(self):
-        # Official branch1 (preview) filters only tag_name.startswith("v"),
-        # accepting published stable promotions as well as prereleases.
+    def test_stable_promotion_is_ignored_by_preview(self):
         releases = [
             rel(1, "v3.3.1-pre1", "2024-01-01T00:00:00Z", prerelease=True),
             rel(2, "v3.3.1", "2024-06-01T00:00:00Z", prerelease=False),
         ]
         r = self.select(releases)
-        self.assertEqual((r.release_id, r.tag), (2, "v3.3.1"))
+        self.assertEqual((r.release_id, r.tag), (1, "v3.3.1-pre1"))
 
-    def test_newer_prerelease_beats_older_stable(self):
+    def test_newer_prerelease_is_ignored_by_stable(self):
         releases = [
             rel(1, "v3.3.0", "2024-01-01T00:00:00Z", prerelease=False),
             rel(2, "v3.3.1-pre1", "2024-06-01T00:00:00Z", prerelease=True),
         ]
-        r = self.select(releases)
-        self.assertEqual((r.release_id, r.tag), (2, "v3.3.1-pre1"))
+        r = select_release(releases, track="stable")
+        self.assertEqual((r.release_id, r.tag), (1, "v3.3.0"))
 
     def test_stable_only_list_works(self):
         releases = [
             rel(1, "v3.3.0", "2024-01-01T00:00:00Z", prerelease=False),
             rel(2, "v3.3.1", "2024-06-01T00:00:00Z", prerelease=False),
         ]
-        r = self.select(releases)
+        r = select_release(releases, track="stable")
         self.assertEqual((r.release_id, r.tag), (2, "v3.3.1"))
+        with self.assertRaisesRegex(DeckyReleaseError, "No preview releases"):
+            self.select(releases)
 
     def test_drafts_and_non_v_tags_ignored(self):
         # v3.3.1-pre1 (id=5, May) is the newest valid published v* release;
@@ -103,7 +103,7 @@ class TestSelectPreview(unittest.TestCase):
                 assets=[{"id": 1, "name": "other", "size": 1}]),
         ]
         with self.assertRaises(DeckyReleaseError):
-            self.select(releases)
+            select_release(releases, track="stable")
 
     def test_tz_equivalent_ordering_and_tie_break(self):
         same = rel(5, "v5", "2024-05-01T01:00:00+01:00")
@@ -118,7 +118,7 @@ class TestSelectPreview(unittest.TestCase):
             rel(3, "v3.3.1-pre1", "2024-05-01T00:00:00Z", prerelease=True),
             rel(4, "v3.4.0-pre1", "2024-07-01T00:00:00Z", prerelease=True),
         ]
-        r = select_preview(releases, prerelease_only=True, pinned_tag="v3.3.1-pre1")
+        r = select_release(releases, track="preview", pinned_tag="v3.3.1-pre1")
         self.assertEqual((r.release_id, r.tag), (3, "v3.3.1-pre1"))
 
     def test_prerelease_only_excludes_stable_and_pin_excludes_others(self):
@@ -127,15 +127,15 @@ class TestSelectPreview(unittest.TestCase):
             rel(2, "v3.3.1", "2024-06-01T00:00:00Z", prerelease=False),
         ]
         with self.assertRaisesRegex(DeckyReleaseError, "pinned release"):
-            select_preview(releases, prerelease_only=True, pinned_tag="v3.3.1-pre1")
+            select_release(releases, track="preview", pinned_tag="v3.3.1-pre1")
 
     def test_pinned_tag_must_be_prerelease_when_prerelease_only(self):
         releases = [
             rel(1, "v3.3.1", "2024-06-01T00:00:00Z", prerelease=False),
         ]
         with self.assertRaises(DeckyReleaseError):
-            select_preview(releases, prerelease_only=True, pinned_tag="v3.3.1")
-        r = select_preview(releases, pinned_tag="v3.3.1")
+            select_release(releases, track="preview", pinned_tag="v3.3.1")
+        r = select_release(releases, track="stable", pinned_tag="v3.3.1")
         self.assertEqual((r.release_id, r.tag), (1, "v3.3.1"))
 
     def test_no_arm64_no_fallback(self):
@@ -152,7 +152,7 @@ class TestSelectPreview(unittest.TestCase):
             rel(2, "v3.4.0-pre1", "2024-07-01T00:00:00Z", prerelease=True,
                 assets=[{"id": 1, "name": "other", "size": 1}]),
         ]
-        r = select_preview(releases, prerelease_only=True, require_arm64=True)
+        r = select_release(releases, track="preview", require_arm64=True)
         self.assertEqual((r.release_id, r.tag), (1, "v3.3.1-pre1"))
 
     def test_require_arm64_matching_candidate_with_bad_metadata_fails(self):
@@ -162,12 +162,12 @@ class TestSelectPreview(unittest.TestCase):
                 assets=[asset("v3.4.0-pre1", digest=None)]),
         ]
         with self.assertRaisesRegex(DeckyReleaseError, "digest"):
-            select_preview(releases, prerelease_only=True, require_arm64=True)
+            select_release(releases, track="preview", require_arm64=True)
 
     def test_require_arm64_keeps_nonlist_assets_failing_later(self):
         releases = [rel(1, "v1", "2024-01-01T00:00:00Z", assets="x")]
         with self.assertRaises(DeckyReleaseError):
-            select_preview(releases, require_arm64=True)
+            select_release(releases, track="preview", require_arm64=True)
 
     def test_duplicate_asset_fails(self):
         releases = [rel(1, "v1", "2024-01-01T00:00:00Z", assets=[asset("v1"), asset("v1")])]

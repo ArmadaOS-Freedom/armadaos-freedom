@@ -9,11 +9,12 @@ import shutil
 import stat
 import tempfile
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import _io
-from .decky_release import verify_payload
+from . import _io, decky_channel, decky_ui
+from .decky_release import loader_version_is_newer, verify_payload
 from .decky_source import _validate_release
 
 
@@ -261,14 +262,44 @@ class DeckyTransaction:
             result["cleanup_pending"] = True
         return result
 
-    def install(self, release, payload: Path) -> dict:
+    def install(
+        self,
+        release,
+        payload: Path,
+        *,
+        expected_track: str | None = None,
+        read_executable_version: Callable[[], str | None] | None = None,
+        only_ui_mismatch: bool = False,
+    ) -> dict:
         with self._locked():
+            if expected_track is not None:
+                track = decky_channel.current_track()
+                if track != expected_track:
+                    raise decky_channel.ChannelChangedError(track)
             self._setup()
             if os.path.lexists(self.pending):
                 raise RuntimeError("Recovery required before another install")
             txdir = None
             try:
                 release = _validate_release(release)
+                # Steam can replace its UI during a download or while we wait
+                # for another update. Recheck it under the shared lock.
+                ui = decky_ui.detect_ui()
+                current = read_executable_version() if read_executable_version else None
+                installed_ui = decky_ui.loader_ui(current)
+                target_ui = decky_ui.loader_ui(release.tag)
+                if only_ui_mismatch and (ui is None or installed_ui == ui or not current):
+                    return {"state": "up_to_date"}
+                if ui and target_ui != ui:
+                    raise RuntimeError("Steam UI changed; check for Decky updates again")
+                if not ui and installed_ui and target_ui and installed_ui != target_ui:
+                    raise RuntimeError("Waiting for the Steam UI update to finish")
+                if (
+                    expected_track == "preview"
+                    and installed_ui == target_ui
+                    and loader_version_is_newer(current, release.tag)
+                ):
+                    return {"state": "up_to_date"}
                 txid = uuid.uuid4().hex
                 txdir = self.txroot / txid
                 txdir.mkdir(mode=0o700)

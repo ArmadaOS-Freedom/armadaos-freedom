@@ -1,0 +1,228 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Connect Steam's Game Mode display setting to a supported Y700 light sensor."""
+
+import json
+import logging
+import math
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+
+LOG = logging.getLogger("armada-steam-adaptive-brightness")
+SENSOR = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+BINDING = "armadaAdaptiveBrightnessChanged"
+SCRIPT = Path(__file__).resolve().parents[2] / "share/armada/steam-adaptive-brightness.js"
+RETRY_SECONDS = 3
+
+
+class AdaptiveBrightness:
+    def __init__(self, sensor_call, set_brightness):
+        self.sensor_call = sensor_call
+        self.set_brightness = set_brightness
+        self.owner = None
+        self.claimed = False
+        self.applied = None
+
+    def update(self, owner, present, enabled, unit, lux):
+        if owner != self.owner:
+            self.owner = owner
+            self.claimed = False
+            self.applied = None
+        if not (owner and present and enabled):
+            self.release()
+            return
+        if not self.claimed:
+            self.sensor_call("ClaimLight")
+            self.claimed = True
+        if unit != "lux" or lux is None or not math.isfinite(lux) or lux < 0:
+            return
+
+        # More of the slider range is needed at low lux, where small changes
+        # in illumination are noticeable. Clamp above outdoor shade.
+        target = 0.12 + 0.83 * math.log1p(min(lux, 3000)) / math.log1p(3000)
+        if self.applied is None or abs(target - self.applied) >= 0.02:
+            self.set_brightness(target)
+            self.applied = target
+
+    def release(self):
+        if self.claimed:
+            self.sensor_call("ReleaseLight")
+            self.claimed = False
+        self.applied = None
+
+
+def main():
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLibUnix", "2.0")
+    from gi.repository import Gio, GLib, GLibUnix
+    from websocket import WebSocketException
+
+    # Use the existing guarded Steam CEF transport for the session user.
+    sys.path.insert(0, "/usr/lib/armada")
+    from updates import steam_bridge
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    source = SCRIPT.read_text(encoding="utf-8")
+    proxy = Gio.DBusProxy.new_for_bus_sync(
+        Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+        None, SENSOR, SENSOR_PATH, SENSOR, None,
+    )
+
+    class Session:
+        def __init__(self):
+            self.ws = None
+            self.sensor_retry = 0
+            self.command_id = 0
+            self.available = None
+            self.enabled = False
+            self.light = AdaptiveBrightness(self.sensor_call, self.set_brightness)
+
+        @staticmethod
+        def sensor_call(method):
+            proxy.call_sync(method, None, Gio.DBusCallFlags.NO_AUTO_START, 3000, None)
+
+        @staticmethod
+        def prop(name):
+            value = proxy.get_cached_property(name)
+            return value.unpack() if value is not None else None
+
+        def send(self, method, **params):
+            self.command_id += 1
+            self.ws.send(json.dumps({"id": self.command_id, "method": method, "params": params}))
+            return self.command_id
+
+        def evaluate(self, expression):
+            return self.send("Runtime.evaluate", expression=expression, returnByValue=True)
+
+        def set_brightness(self, target):
+            self.evaluate(f"globalThis.ArmadaAdaptiveBrightness?.setBrightness({target:.4f})")
+
+        def refresh(self, *_args):
+            owner = proxy.get_name_owner()
+            available = bool(owner and self.prop("HasAmbientLight"))
+            try:
+                if self.ws is not None and available != self.available:
+                    self.evaluate(f"globalThis.ArmadaAdaptiveBrightness?.setAvailable({json.dumps(available)})")
+                    self.available = available
+                self.light.update(
+                    owner, available, self.enabled,
+                    self.prop("LightLevelUnit"), self.prop("LightLevel"),
+                )
+            except GLib.Error as error:
+                if not self.sensor_retry:
+                    LOG.warning("Light sensor request failed: %s", error.message)
+                    self.sensor_retry = GLib.timeout_add_seconds(RETRY_SECONDS, self.retry_sensor)
+            except (OSError, WebSocketException):
+                self.disconnect()
+
+        def retry_sensor(self):
+            self.sensor_retry = 0
+            self.refresh()
+            return GLib.SOURCE_REMOVE
+
+        @staticmethod
+        def target():
+            pages = steam_bridge._http_get_discovery()
+            if not isinstance(pages, list):
+                raise steam_bridge.BridgeError("invalid Steam target list")
+            for page in pages:
+                if (isinstance(page, dict) and page.get("type") == "page"
+                        and page.get("title") == "SharedJSContext"
+                        and steam_bridge._valid_target_url(page.get("url"))
+                        and steam_bridge._valid_ws_url(page.get("webSocketDebuggerUrl"))):
+                    return page["webSocketDebuggerUrl"]
+            raise steam_bridge.BridgeError("Steam Game Mode UI is not ready")
+
+        def connect(self):
+            try:
+                steam_bridge._verify_guard(os.geteuid())
+                self.ws = steam_bridge._default_ws_factory(self.target())()
+                self.ws.settimeout(None)
+                self.available = bool(proxy.get_name_owner() and self.prop("HasAmbientLight"))
+                self.send("Runtime.enable")
+                self.send("Runtime.addBinding", name=BINDING)
+                install_id = self.evaluate(f"({source})({json.dumps(self.available)})")
+                threading.Thread(target=self.listen, args=(self.ws, install_id), daemon=True).start()
+            except (OSError, ValueError, WebSocketException, steam_bridge.BridgeError) as error:
+                LOG.debug("Waiting for Steam: %s", error)
+                self.disconnect()
+            return GLib.SOURCE_REMOVE
+
+        def listen(self, ws, install_id):
+            try:
+                while ws.connected:
+                    message = json.loads(ws.recv())
+                    if not isinstance(message, dict):
+                        continue
+                    method = message.get("method")
+                    if method == "Runtime.executionContextsCleared":
+                        break
+                    if message.get("id") == install_id:
+                        if message.get("result", {}).get("result", {}).get("value") is not True:
+                            break
+                    if method == "Runtime.bindingCalled":
+                        params = message.get("params", {})
+                        state = params.get("payload")
+                        if params.get("name") == BINDING and state in ("on", "off"):
+                            GLib.idle_add(self.preference_changed, ws, state)
+            except (OSError, ValueError, WebSocketException):
+                pass
+            GLib.idle_add(self.connection_lost, ws)
+
+        def preference_changed(self, ws, state):
+            if ws is self.ws:
+                self.enabled = state == "on"
+                self.refresh()
+            return GLib.SOURCE_REMOVE
+
+        def connection_lost(self, ws):
+            if ws is self.ws:
+                self.disconnect()
+            return GLib.SOURCE_REMOVE
+
+        def disconnect(self, *, restart=True):
+            if self.ws is not None:
+                if not restart:
+                    try:
+                        self.evaluate("globalThis.ArmadaAdaptiveBrightness?.dispose()")
+                    except (OSError, WebSocketException):
+                        pass
+                try:
+                    self.ws.abort()
+                except OSError:
+                    pass
+                self.ws.shutdown()
+                self.ws = None
+            self.enabled = False
+            self.available = None
+            self.refresh()
+            if restart:
+                GLib.timeout_add_seconds(RETRY_SECONDS, self.connect)
+
+    session = Session()
+    proxy.connect("notify::g-name-owner", session.refresh)
+    proxy.connect("g-properties-changed", session.refresh)
+    loop = GLib.MainLoop()
+
+    def stop(*_args):
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, stop)
+    try:
+        session.connect()
+        loop.run()
+    finally:
+        session.disconnect(restart=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

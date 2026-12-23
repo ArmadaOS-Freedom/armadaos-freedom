@@ -1,0 +1,125 @@
+Subject: [PATCH] wlserver: restore native touch on return to Steam UI
+
+Steam can leave its session-wide left-click emulation active when a
+game exits and Big Picture regains input focus. For sessions started
+with passthrough, route new Steam UI contacts as native touch and let
+games keep Steam's requested click mode. Carry the Steam UI focus flag
+when an Xwayland surface arrives after focus was assigned.
+
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -348,6 +348,7 @@
+ 
+ int g_nXWaylandCount = 1;
+ bool g_bNoTouchPointerEmulation = true;
++bool g_bSteamUITouchPassthrough = false;
+ 
+ float g_flMaxWindowScale = FLT_MAX;
+ 
+@@ -905,7 +906,9 @@
+ 				} else if (strcmp(opt_name, "hdr-debug-heatmap") == 0) {
+ 					cv_composite_debug |= CompositeDebugFlag::Heatmap;
+ 				} else if (strcmp(opt_name, "default-touch-mode") == 0) {
+-					gamescope::cv_touch_click_mode = (gamescope::TouchClickMode) parse_integer( optarg, opt_name );
++					const auto eMode = static_cast<gamescope::TouchClickMode>( parse_integer( optarg, opt_name ) );
++					gamescope::cv_touch_click_mode = eMode;
++					g_bSteamUITouchPassthrough = eMode == gamescope::TouchClickModes::Passthrough;
+ 				} else if (strcmp(opt_name, "generate-drm-mode") == 0) {
+ 					g_eGamescopeModeGeneration = parse_gamescope_mode_generation( optarg );
+ 				} else if (strcmp(opt_name, "fake-output-mm") == 0) {
+diff --git a/src/main.hpp b/src/main.hpp
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -211,6 +211,7 @@
+ 
+ extern int g_nXWaylandCount;
+ extern bool g_bNoTouchPointerEmulation;
++extern bool g_bSteamUITouchPassthrough;
+ 
+ extern uint32_t g_preferVendorID;
+ extern uint32_t g_preferDeviceID;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -6699,7 +6699,8 @@
+ 		// If we already focused on our side and are handling this late,
+ 		// let wayland know now.
+ 		if ( w == pCurrentFocus->inputFocusWindow )
+-			wlserver_mousefocus( main_surface, INT32_MAX, INT32_MAX );
++			wlserver_mousefocus( main_surface, INT32_MAX, INT32_MAX,
++				window_is_steam( w ) && !w->isSteamStreamingClientVideo );
+ 
+ 		steamcompmgr_win_t *keyboardFocusWindow = pCurrentFocus->inputFocusWindow;
+ 
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -4252,6 +4252,11 @@
+ 
+ 		gamescope::TouchClickMode eMode = GetBackend()->GetTouchClickMode();
+ 
++		// Steam can leave a game's left-click mode set after its UI regains focus.
++		if ( g_bSteamUITouchPassthrough && wlserver.mouse_focus_is_steam &&
++		     eMode == gamescope::TouchClickModes::Left )
++			eMode = gamescope::TouchClickModes::Passthrough;
++
+ 		// Steam emulates a pointer for X11 windows; an xdg-shell window reads wl_touch itself.
+ 		if ( eMode != gamescope::TouchClickModes::Disabled &&
+ 		     get_wl_surface_info( wlserver.mouse_focus_surface )->xdg_surface )
+diff --git a/tests/test_in_game_swipes.py b/tests/test_in_game_swipes.py
+--- a/tests/test_in_game_swipes.py
++++ b/tests/test_in_game_swipes.py
+@@ -281,6 +281,7 @@
+ static double focusedWindowScaleX = 1.0;
+ static double focusedWindowScaleY = 1.0;
+ static std::atomic<bool> g_bPendingTouchMovement{ false };
++static bool g_bSteamUITouchPassthrough = false;
+ static bool pending_gesture_x = false;
+ static bool pending_gesture_y = false;
+ 
+@@ -318,6 +319,8 @@
+             cv_touch_gestures = std::string( argv[++i] ) == "1";
+         else if ( op == "child" )
+             cv_touch_gestures_in_game = std::string( argv[++i] ) == "1";
++        else if ( op == "steam-ui-passthrough" )
++            g_bSteamUITouchPassthrough = true;
+         else if ( op == "focus" )
+         {
+             wlserver.mouse_focus_is_steam = std::string( argv[++i] ) == "steam";
+@@ -508,6 +511,35 @@
+         )
+         self.assertEqual(self.menus(output), [], output)
+ 
++    def test_game_left_click_mode_does_not_carry_over_to_steam_ui(self):
++        output = self.run_fixture(
++            "steam-ui-passthrough", "mode", "left", "focus", "game",
++            "down", "0.5", "0.5", "1", "up", "1",
++            "focus", "steam", "down", "0.5", "0.5", "2",
++            "motion", "0.6", "0.5", "2", "up", "2",
++            "focus", "game", "down", "0.5", "0.5", "3", "up", "3",
++        )
++        self.assertEqual([line.split()[:2] for line in output if line.startswith("touch ")],
++                         [["touch", "2"]], output)
++        self.assertEqual([line.split()[:2] for line in output if line.startswith("touch_down ")],
++                         [["touch_down", "2"]], output)
++        self.assertEqual([line for line in output if line.startswith("touch_up ")],
++                         ["touch_up 2"], output)
++        self.assertEqual(len([line for line in output if line.startswith("button ")]), 4, output)
++        self.assertEqual(len([line for line in output if line.startswith("warp ")]), 2, output)
++
++    def test_steam_ui_preserves_explicit_modes(self):
++        for mode in ("hover", "right", "middle", "trackpad", "disabled"):
++            with self.subTest(mode=mode):
++                output = self.run_fixture("steam-ui-passthrough", "focus", "steam",
++                                          *self.edge_ops(mode, 0.5, 0.6))
++                self.assertFalse(any(line.startswith("touch_down ") for line in output), output)
++                if mode != "disabled":
++                    self.assert_mode_effect(mode, output)
++        output = self.run_fixture("focus", "steam", *self.edge_ops("left", 0.5, 0.6))
++        self.assert_mode_effect("left", output)
++        self.assertFalse(any(line.startswith("touch_down ") for line in output), output)
++
+     def test_steam_ui_still_recognizes_edge_swipes_with_child_off(self):
+         for start_x, move_x, menu in ((0.02, 0.20, "main"), (0.98, 0.80, "qam")):
+             output = self.run_fixture(

@@ -316,6 +316,25 @@ class RefTransport:
         return self.responses.get(path, (404, b'{"message": "Not Found"}'))
 
 
+class ChangeTitleTest(unittest.TestCase):
+    def test_change_title(self):
+        cases = [
+            (
+                "Merge pull request #298 from org/fix/decky\n\nfix(decky): 修复内置插件\n\nSome details",
+                ("修复内置插件", "298"),
+            ),
+            ("feat: 加入模拟器 (#289)", ("加入模拟器", "289")),
+            ("支持唤醒\n\nDetails", ("支持唤醒", None)),
+            (
+                "Merge pull request #123 from org/private-name",
+                ("合并请求 #123", "123"),
+            ),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(publication._change_title(message), expected)
+
+
 class PublicationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -516,6 +535,7 @@ class PublicationTest(unittest.TestCase):
             "tag": RELEASE_TAG,
             "releaseId": 4242,
             "isDraft": True,
+            "needsNotes": True,
             "targetCommitish": "a" * 40,
             "assets": [],
         })
@@ -528,6 +548,126 @@ class PublicationTest(unittest.TestCase):
         state = publication.release_state(self._plan_assets(), viewed)
         self.assertEqual(state["state"], "incomplete")
         self.assertEqual(state["missing"], ["pkg.zip.001", "pkg.zip.002"])
+
+    def test_only_blank_and_legacy_drafts_need_notes(self):
+        for draft, body, expected in [
+            (True, None, True),
+            (True, " \n", True),
+            (True, f"Signed Freedom update package {RELEASE_TAG}.", True),
+            (True, "## 手写说明", False),
+            (False, "", False),
+        ]:
+            with self.subTest(draft=draft, body=body):
+                entry = dict(_release_entry(RELEASE_TAG, draft=draft), body=body)
+                view, _ = self._view({1: _listing_page(entry)})
+                self.assertEqual(view["needsNotes"], expected)
+
+    def test_notes_compare_signed_revisions_and_skip_merged_branch_details(self):
+        artifact = self.artifact()
+        plan = publication.verify_package_directory(artifact.root, trusted_key=self.pub)
+        source, _, _ = self._published_channel(artifact)
+        source.repository = REPOSITORY
+        source.downloads.clear()  # Expired release assets are not a prerequisite.
+        base = plan["sourceRevision"]
+        plan.update(sourceRevision="b" * 40, releaseTag="new", releaseId="new")
+        side, direct, head = "c" * 40, "d" * 40, plan["sourceRevision"]
+        commits = [
+            {"sha": direct, "parents": [{"sha": base}],
+             "commit": {"message": "修复唤醒\n\nInternal details"}},
+            {"sha": side, "parents": [{"sha": direct}],
+             "commit": {"message": "unpublished work-in-progress"}},
+            {"sha": head, "parents": [{"sha": direct}, {"sha": side}],
+             "commit": {"message": "Merge pull request #298 from org/topic\n\n"
+                                   "fix(decky): 修复内置插件\n\nMore details"}},
+        ]
+        pages = [
+            {"status": "ahead", "total_commits": 3, "commits": commits[:2]},
+            {"status": "ahead", "total_commits": 3, "commits": commits[2:]},
+        ]
+        source.get_json = mock.Mock(side_effect=pages)
+        notes = publication.release_notes(source, plan, trusted_key=self.pub)
+        self.assertEqual(source.head_reads, 1)
+        self.assertEqual(source.file_reads, [
+            ("testing.json", "commit-1"), ("testing.json.sig", "commit-1")])
+        for page in (1, 2):
+            source.get_json.assert_any_call(
+                f"/repos/{REPOSITORY}/compare/{base}...{head}?per_page=100&page={page}")
+        self.assertIn(artifact.package["releaseId"], notes)
+        self.assertIn(f"/compare/{base}...{head}", notes)
+        self.assertIn("修复内置插件", notes)
+        self.assertIn("/pull/298", notes)
+        self.assertIn("修复唤醒", notes)
+        self.assertIn(f"/commit/{direct}", notes)
+        for omitted in ("unpublished", "org/topic", "Internal details", "More details", str(artifact.root)):
+            self.assertNotIn(omitted, notes)
+        for asset in plan["assets"]:
+            self.assertIn(_release_url("new", asset["name"]), notes)
+        self.assertIn(plan["assets"][0]["sha256"], notes)
+        self.assertIn(plan["supportedModels"][0], notes)
+
+    def test_first_release_and_rebuild_do_not_fabricate_changes(self):
+        artifact = self.artifact()
+        plan = publication.verify_package_directory(artifact.root, trusted_key=self.pub)
+        source, _, _ = self._published_channel(artifact)
+        source.repository = REPOSITORY
+        rebuild = publication.release_notes(source, plan, trusted_key=self.pub)
+        self.assertIn("源码提交相同", rebuild)
+        self.assertNotIn("/compare/", rebuild)
+        source.head = None
+        first = publication.release_notes(source, plan, trusted_key=self.pub)
+        self.assertIn("首次发布", first)
+        self.assertIn(plan["sourceRevision"], first)
+
+    def test_changelog_groups_titles_once_and_handles_reverting_to_older_builds(self):
+        git = FakeChannelSource({}, {})
+        git.repository = REPOSITORY
+        base = "a" * 40
+        previous = {"releaseId": "old", "sourceRevision": base}
+        messages = [
+            "fix(mesa): 升级至 26.3.1 并修复 Turnip 渲染 (#281)",
+            "feat(store): 支持应用批量更新 (#293)",
+            "fix(kernel): 修复 USB 休眠 (#299)",
+            "fix(audio): 左右声道 (#285)",
+            "fix(updater): 离线升级 (#226)",
+            "fix(decky): 修复插件同步 (#298)",
+            "build(deps): bump sigstore/cosign-installer (#263)",
+        ]
+        parent = base
+        commits = []
+        for i, message in enumerate(messages):
+            head = f"{i:040x}"
+            commits.append({"sha": head, "parents": [{"sha": parent}],
+                            "commit": {"message": message}})
+            parent = head
+        git.get_json = lambda path: dict(
+            status="ahead", total_commits=len(commits), commits=commits)
+        text = "\n".join(publication._changelog(git, previous, head))
+        self.assertIn("本版亮点", text)
+        self.assertEqual(text.count("/pull/"), len(messages))
+        self.assertIn("游戏与图形", text)
+        self.assertIn("插件与应用", text)
+        self.assertIn("构建与维护", text)
+        self.assertEqual(text.count("修复插件同步"), 1)
+        git.get_json = lambda path: {"status": "behind", "commits": []}
+        rollback = "\n".join(publication._changelog(git, previous, head))
+        self.assertIn("回退", rollback)
+        self.assertIn(f"/compare/{head}...{base}", rollback)
+
+    def test_comparison_rejects_missing_pages(self):
+        git = FakeChannelSource({}, {})
+        git.repository = REPOSITORY
+        git.get_json = lambda path: dict(status="ahead", total_commits=3, commits=[])
+        with self.assertRaisesRegex(publication.PublicationError, "incomplete"):
+            publication._release_changes(git, "a" * 40, "b" * 40)
+
+    def test_invalid_previous_signature_stops_note_generation(self):
+        artifact = self.artifact()
+        plan = publication.verify_package_directory(artifact.root, trusted_key=self.pub)
+        source, _, _ = self._published_channel(artifact)
+        source.repository = REPOSITORY
+        source.files["testing.json"] += b" "
+        with self.assertRaisesRegex(publication.PublicationError, "verification failed"):
+            publication.release_notes(source, plan, trusted_key=self.pub)
 
     def test_release_view_keeps_partial_draft_assets(self):
         uploaded = {
@@ -1504,6 +1644,16 @@ class WorkflowConsistencyTest(unittest.TestCase):
             "Verify signed package and parts",
         ):
             self.assertNotIn("ARMADA_RELEASE_TOKEN", self._step_text(text, step), step)
+
+    def test_release_uses_generated_notes_for_new_and_resumed_drafts(self):
+        workflow = (ROOT / ".github/workflows/publish-update-channel.yml").read_text(
+            encoding="utf-8")
+        step = self._step_text(workflow, "Reconcile the package release")
+        self.assertLess(step.index("release-binding"), step.index("release-notes"))
+        self.assertLess(step.index("release-notes"), step.index("gh release create"))
+        self.assertIn("--notes-file", step)
+        self.assertNotIn("--notes \"Signed Freedom", step)
+        self.assertIn(".needsNotes", step)
 
     def test_resumed_draft_publication_binds_the_verified_revision(self):
         text = (ROOT / ".github/workflows/publish-update-channel.yml").read_text(

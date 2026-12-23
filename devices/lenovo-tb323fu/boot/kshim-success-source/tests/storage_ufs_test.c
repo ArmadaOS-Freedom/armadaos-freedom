@@ -13,6 +13,9 @@ struct fixture {
     unsigned char disk[4096];
     uint32_t boot_lun;
     int ignore_boot_lun_write;
+    int huge;                 /* READ CAPACITY reports 2^32 + 2 blocks. */
+    unsigned char last_op;    /* Opcode of the last READ/WRITE. */
+    uint64_t last_lba;
 };
 #define TUR_ALWAYS 0xFFFFFFFFu
 static uint32_t le32(const unsigned char *p)
@@ -74,15 +77,34 @@ static int wr(void *p,uint32_t o,uint32_t v) {
         }
         if(op==0x9e) { /* READ CAPACITY(16), one LUN with eight4K blocks. */
             assert(q[17]==0x10 && q[29]==32 && q[1]==0x40);
-            memset(arena+4096,0,32);arena[4103]=7;be32(arena+4104,4096);
-        } else if(op==0x88) {
-            assert(q[1]==0x40 && q[31]==0);
-            assert(le32(arena+2048)==0x10001000);
-            assert(le32(arena+2060)==4095);
-            memcpy(arena+4096,f->disk,4096);
-        } else if(op==0x8a) {
-            assert(q[1]==0x20 && (q[17]&8)); /* FUA */
-            memcpy(f->disk,arena+4096,4096);
+            memset(arena+4096,0,32);
+            if(f->huge){arena[4099]=1;arena[4103]=1;} /* last LBA 2^32+1 */
+            else arena[4103]=7;
+            be32(arena+4104,4096);
+        } else if(op==0x28||op==0x2a) {
+            /* READ(10)/WRITE(10): 32-bit LBA in CDB bytes 2-5, one block in
+             * bytes 7-8, no group number or control bits. */
+            uint64_t lba=(uint64_t)q[18]<<24|(uint64_t)q[19]<<16|(uint64_t)q[20]<<8|q[21];
+            assert(q[22]==0 && q[23]==0 && q[24]==1 && q[25]==0);
+            for(unsigned i=26;i<32;++i)assert(q[i]==0);
+            f->last_op=op;f->last_lba=lba;
+            if(op==0x28){
+                assert(q[1]==0x40 && q[17]==0);
+                assert(le32(arena+2048)==0x10001000);
+                assert(le32(arena+2060)==4095);
+                memcpy(arena+4096,f->disk,4096);
+            } else {
+                assert(q[1]==0x20 && q[17]==8); /* FUA */
+                memcpy(f->disk,arena+4096,4096);
+            }
+        } else if(op==0x88||op==0x8a) {
+            /* The 16-byte forms are only for a block beyond 32 bits. */
+            uint64_t lba=0;for(unsigned i=18;i<26;++i)lba=lba<<8|q[i];
+            assert(lba>UINT32_MAX);
+            assert(q[26]==0&&q[27]==0&&q[28]==0&&q[29]==1&&q[31]==0);
+            f->last_op=op;f->last_lba=lba;
+            if(op==0x88){assert(q[1]==0x40 && q[17]==0);memcpy(arena+4096,f->disk,4096);}
+            else {assert(q[1]==0x20 && q[17]==8);memcpy(f->disk,arena+4096,4096);}
         } else assert(op==0 || op==0x35);
         if(f->short_data){rsp[1]|=0x20;be32(rsp+12,4);}
     } else assert(q[0]==0);
@@ -187,7 +209,9 @@ int main(void) {
     assert(data[0]==0xa5&&data[4095]==0xa5);
     unsigned submissions=f.submits;
     assert(kshim_block_read(&l.block,8,1,data)==KSHIM_STORAGE_RANGE&&f.submits==submissions);
+    assert(f.last_op==0x28&&f.last_lba==3);
     memset(data,0x5a,4096);assert(kshim_block_write(&l.block,4,1,data)==0&&f.disk[4095]==0x5a);
+    assert(f.last_op==0x2a&&f.last_lba==4);
     assert(kshim_block_flush(&l.block)==0);
     assert(kshim_ufs_release(&h)==0);
     assert(f.reg[0x50/4]==0x11110000&&f.reg[0x54/4]==2&&f.reg[0x60/4]==1);
@@ -214,6 +238,20 @@ int main(void) {
     assert(kshim_ufs_nop(&h)!=0);assert(kshim_ufs_release(&h)==0);
     init(&f);claim(&f,&h);f.bad_ocs=1;
     assert(kshim_ufs_nop(&h)!=0);assert(kshim_ufs_release(&h)==0);
+    /* A block beyond 32 bits needs the 16-byte forms; the block just below
+     * the boundary still uses READ(10)/WRITE(10). A two-block transfer that
+     * crosses the boundary switches per block. */
+    init(&f);f.huge=1;claim(&f,&h);
+    assert(kshim_ufs_open_lun(&h,0,true,&l)==0);
+    assert(l.block.block_count==0x100000002ull);
+    assert(kshim_block_read(&l.block,0xFFFFFFFFull,1,data)==0);
+    assert(f.last_op==0x28&&f.last_lba==0xFFFFFFFFull);
+    assert(kshim_block_read(&l.block,0x100000000ull,1,data)==0);
+    assert(f.last_op==0x88&&f.last_lba==0x100000000ull);
+    {static unsigned char two[8192];
+    assert(kshim_block_write(&l.block,0xFFFFFFFFull,2,two)==0);
+    assert(f.last_op==0x8a&&f.last_lba==0x100000000ull);}
+    assert(kshim_ufs_release(&h)==0);
     init(&f);claim(&f,&h);assert(kshim_ufs_open_lun(&h,0,false,&l)==0);
     assert(kshim_block_write(&l.block,0,1,data)==KSHIM_STORAGE_READ_ONLY);
     f.short_data=1;memset(data,0xcc,4096);

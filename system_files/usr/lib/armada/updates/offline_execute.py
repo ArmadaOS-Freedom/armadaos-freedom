@@ -424,11 +424,9 @@ def _execute_offline_update(*, work_dir=None, recovery_ack,
                     'armadaBootSwitch': switch,
                 })
                 try:
-                    boot_disk_switch.activate(
-                        Path(plan['sysrootPath']), initial, switch, trusted_key=trusted_key,
-                        receipt={key: status[key] for key in
-                                 ('transactionId', 'planSha256', 'fromSlot', 'targetSlot')},
-                        reclaim_failed_target=True)
+                    system_transaction._activate_armada_boot(
+                        Path(plan['sysrootPath']), initial, switch, status,
+                        trusted_key=trusted_key, reclaim_failed_target=True)
                 except boot_disk_switch.BootDiskSwitchUncertainError:
                     selector_started = True
                     raise
@@ -461,26 +459,10 @@ def _execute_offline_update(*, work_dir=None, recovery_ack,
             report = offline_boot_writer.write_offline_boots(
                 ctx['trust'], ctx['candidates'], commit=commit, progress=progress)
             boots_written = True
-            if ( not isinstance(report, dict) or
-                    report.get('phase') != 'dual_boots_written' or
-                    report.get('model') != initial['model'] or
-                    not physical_slots.same_physical_identity(
-                        report.get('physical'), initial) or
-                    report.get('transactionUuid') != ctx['tx'] or
-                    report.get('deployment') != plan['newDeployment'] or
-                    report.get('fromSlot') != actual or
-                    report.get('slotOrder') != [inactive, actual] or
-                    set(report.get('writes', {})) != {'a', 'b'}):
-                raise ValueError('offline dual boot write report mismatch')
-            for slot in _SLOTS:
-                evidence = report['writes'][slot]
-                claim = boot_candidate._verify_claim(evidence['candidate'],
-                                                     'write evidence %s' % slot)
-                if (evidence['sourceBootSha256'] != plan['originalBootSha256'][slot] or
-                        evidence['bytesWritten'] != claim['bytes'] or
-                        claim['sha256'] != plan['newBootSha256'][slot] or
-                        evidence['readbackSha256'] != plan['newBootSha256'][slot]):
-                    raise ValueError('offline boot write evidence mismatch for slot %s' % slot)
+            system_transaction._check_dual_write_report(
+                report, initial=initial, actual=actual, inactive=inactive,
+                tx=ctx['tx'], target_deployment=plan['newDeployment'],
+                old_sha=plan['originalBootSha256'], new_sha=plan['newBootSha256'])
             report_validated = True
             status['bootWriteState'] = 'written'
             system_transaction._save_json(work, 'write-report.json', report)

@@ -45,27 +45,31 @@ case "$model" in
     *) profile= ;;
 esac
 
-# An exact NUL-separated "lenovo,elden" (Gen4) or "lenovo,tb710fu"
-# compatible token identifies the board even when its model string is
-# unrecognized, and takes precedence over a conflicting model. An explicit
-# nonempty ARMADA_MODEL stays the top-priority override, so the compatible is
-# only consulted for a detected model.
+# The board compatible identifies the Lenovo tablet when its model text
+# varies. An explicit ARMADA_MODEL still takes precedence.
 if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
     while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
-        if [[ "$entry" == "lenovo,elden" ]]; then
-            profile=lenovo-tb322fc
-            break
-        fi
-        if [[ "$entry" == "lenovo,tb710fu" ]]; then
-            profile=lenovo-tb710fu
-            break
-        fi
+        case "$entry" in
+            lenovo,elden) profile=lenovo-tb322fc; break ;;
+            lenovo,baldur|lenovo,tb323fu) profile=lenovo-tb323fu; break ;;
+            lenovo,tb710fu) profile=lenovo-tb710fu; break ;;
+        esac
     done <"$dt_root/compatible"
 fi
 
 if [[ -n "$profile" && -r "$device_dir/$profile.conf" ]]; then
     source "$device_dir/$profile.conf"
 fi
+
+# Offer these landscape sizes in Steam's per-game properties on the internal panel.
+case "${ARMADA_DEVICE_ID:-}" in
+    lenovo-tb322fc|lenovo-tb323fu)
+        ARMADA_Y700_GAME_RESOLUTIONS="2560x1600 2280x1425 1920x1200 1920x1080 1600x1000 1600x900 1520x952 1280x800 1280x720 1024x640 960x540 800x500"
+        ;;
+    *)
+        ARMADA_Y700_GAME_RESOLUTIONS=""
+        ;;
+esac
 
 mem_sleep=${ARMADA_MEM_SLEEP_PATH:-/sys/power/mem_sleep}
 mem_sleep_modes=
@@ -96,7 +100,8 @@ fi
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.
-# BIG includes the prime cores; PRIME is the strict subset. Empty
+# BIG includes the prime cores; PRIME is the strict subset.
+# An optional MIDDLE group is exposed as the legacy big preset. Empty
 # ARMADA_IRQ_CORES means no IRQ restriction.
 case "${ARMADA_SOC_CLASS:-}" in
     SM8250)
@@ -127,10 +132,29 @@ case "${ARMADA_SOC_CLASS:-}" in
         ;;
 esac
 
+# Only profile and image data, never service state, so tags hold for the image.
+tags=()
+if [[ "$ARMADA_DEVICE_ID" != unknown ]]; then
+    ARMADA_VENDOR_ID=${ARMADA_VENDOR_ID:-${ARMADA_DEVICE_ID%%-*}}
+    tags+=(${ARMADA_VENDOR_ID:+"$ARMADA_VENDOR_ID"} "$ARMADA_DEVICE_ID" ${ARMADA_SOC_CLASS:+"$ARMADA_SOC_CLASS"})
+fi
+[[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]] && tags+=(dual-screen)
+[[ "${ARMADA_HDR_NITS:-0}" =~ ^[0-9]+$ && "${ARMADA_HDR_NITS:-0}" -gt 0 ]] && tags+=(hdr)
+# Each feature's data is keyed as its service reads it: ssc by id, the rest by model.
+[[ "$ARMADA_DEVICE_ID" != unknown && -d "${ARMADA_SSC_DIR:-/usr/share/armada/ssc}/$ARMADA_DEVICE_ID" ]] &&
+    tags+=(gyro)
+[[ -n "$model" ]] && grep -qxF "  $model:" "${ARMADA_DSP_CONF:-/usr/share/hexagon-dsp/conf.d/armada.yaml}" 2>/dev/null &&
+    tags+=(npu)
+[[ -n "$model" ]] && grep -qF "\"$model\"" "${ARMADA_LIGHTING_PROFILES:-/usr/share/armada-rgb/profiles.json}" 2>/dev/null &&
+    tags+=(rgb)
+ARMADA_DEVICE_TAGS=$(IFS=,; echo "${tags[*]}")
+
 vars=(
     ARMADA_DEVICE_ID
     ARMADA_DEVICE_NAME
     ARMADA_SOC_CLASS
+    ARMADA_VENDOR_ID
+    ARMADA_DEVICE_TAGS
     ARMADA_PROTON_DEFAULTS
     ARMADA_SUSPEND_MODE
     ARMADA_SYNC_SUSPEND
@@ -148,6 +172,7 @@ vars=(
     ARMADA_PANEL_ORIENTATION
     ARMADA_GAMESCOPE_USE_ROTATION_SHADER
     ARMADA_GAMESCOPE_FAKE_OUTPUT_MM
+    ARMADA_Y700_GAME_RESOLUTIONS
     ARMADA_HDR_NITS
     ARMADA_GAMEPAD_QUIRK
     ARMADA_BUILTIN_GAMEPAD
@@ -155,6 +180,7 @@ vars=(
     ARMADA_USB_NETWORK
     ARMADA_LITTLE_CORES
     ARMADA_BIG_CORES
+    ARMADA_MIDDLE_CORES
     ARMADA_PRIME_CORES
     ARMADA_IRQ_CORES
 )

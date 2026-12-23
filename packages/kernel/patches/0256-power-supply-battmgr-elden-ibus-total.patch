@@ -1,0 +1,159 @@
+Subject: [PATCH] power: supply: add opt-in Elden total USB input current
+
+The TB322FC vendor charger exposes ibus_total via GLINK GET opcode 0x60,
+property 0x30. Standard USB_CURR_NOW misses most bus current when the
+charge pumps handle input. Route current_now to the vendor measurement
+on Elden when explicitly enabled. Keep vendor acknowledgements separate
+and serialize transactions with the existing battery manager lock.
+
+Long-edge low-load and charge-pump measurements confirm the mA
+conversion. Keep the path opt-in while short-edge input, bypass and
+resume behavior are verified.
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -101,6 +101,10 @@
+ #define WLS_BOOST_EN			6
+ 
+ #define BATTMGR_CHG_CTRL_LIMIT_EN	0x48
++
++/* Lenovo vendor charger properties (TB322FC stock qti_battery_charger). */
++#define BATTMGR_ELDEN_PROPERTY_GET	0x60
++#define ELDEN_IBUS_TOTAL		0x30
+ #define CHARGE_CTRL_START_THR_MIN	50
+ #define CHARGE_CTRL_START_THR_MAX	95
+ #define CHARGE_CTRL_END_THR_MIN		55
+@@ -313,6 +317,10 @@
+ 	unsigned int current_max;
+ };
+ 
++static bool elden_ibus;
++module_param(elden_ibus, bool, 0444);
++MODULE_PARM_DESC(elden_ibus, "Use the Elden vendor USB input current reading");
++
+ struct qcom_battmgr {
+ 	struct device *dev;
+ 	struct pmic_glink_client *client;
+@@ -328,6 +336,10 @@
+ 
+ 	int error;
+ 	struct completion ack;
++	struct completion elden_ibus_ack;
++	int elden_ibus_error;
++	u32 elden_ibus_raw;
++	bool elden_ibus_enabled;
+ 
+ 	bool service_up;
+ 	bool current_inverted;
+@@ -350,22 +362,28 @@
+ 
+ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t len)
+ {
++	const struct pmic_glink_hdr *hdr = data;
++	struct completion *ack = &battmgr->ack;
++	int *error = &battmgr->error;
+ 	unsigned long left;
+ 	int ret;
+ 
+-	reinit_completion(&battmgr->ack);
+-
+-	battmgr->error = 0;
++	if (le32_to_cpu(hdr->opcode) == BATTMGR_ELDEN_PROPERTY_GET) {
++		ack = &battmgr->elden_ibus_ack;
++		error = &battmgr->elden_ibus_error;
++	}
++	reinit_completion(ack);
++	*error = 0;
+ 
+ 	ret = pmic_glink_send(battmgr->client, data, len);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	left = wait_for_completion_timeout(&battmgr->ack, HZ);
++	left = wait_for_completion_timeout(ack, HZ);
+ 	if (!left)
+ 		return -ETIMEDOUT;
+ 
+-	return battmgr->error;
++	return *error;
+ }
+ 
+ static int qcom_battmgr_request_property(struct qcom_battmgr *battmgr, int opcode,
+@@ -1053,6 +1071,29 @@
+ 	return ret;
+ }
+ 
++static int qcom_battmgr_elden_usb_current_now(struct qcom_battmgr *battmgr,
++					       union power_supply_propval *val)
++{
++	u32 raw;
++	int ret;
++
++	mutex_lock(&battmgr->lock);
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_ELDEN_PROPERTY_GET,
++					    ELDEN_IBUS_TOTAL, 0);
++	if (!ret)
++		raw = READ_ONCE(battmgr->elden_ibus_raw);
++	mutex_unlock(&battmgr->lock);
++
++	if (ret)
++		return -ENODATA;
++	if (raw > INT_MAX / 1000)
++		return -ENODATA;
++
++	/* IBUS_TOTAL is returned in mA; power_supply uses uA. */
++	val->intval = raw * 1000;
++	return 0;
++}
++
+ static int qcom_battmgr_usb_get_property(struct power_supply *psy,
+ 					 enum power_supply_property psp,
+ 					 union power_supply_propval *val)
+@@ -1066,6 +1107,8 @@
+ 	if (battmgr->variant == QCOM_BATTMGR_SC8280XP ||
+ 	    battmgr->variant == QCOM_BATTMGR_X1E80100)
+ 		ret = qcom_battmgr_bat_sc8280xp_update(battmgr, psp);
++	else if (psp == POWER_SUPPLY_PROP_CURRENT_NOW && battmgr->elden_ibus_enabled)
++		return qcom_battmgr_elden_usb_current_now(battmgr, val);
+ 	else
+ 		ret = qcom_battmgr_usb_sm8350_update(battmgr, psp);
+ 	if (ret)
+@@ -1632,6 +1675,20 @@
+ 			break;
+ 		}
+ 		break;
++	case BATTMGR_ELDEN_PROPERTY_GET:
++		if (!battmgr->elden_ibus_enabled)
++			return;
++		if (payload_len != sizeof(resp->intval) ||
++		    le32_to_cpu(resp->intval.property) != ELDEN_IBUS_TOTAL) {
++			battmgr->elden_ibus_error = -EPROTO;
++		} else if (le32_to_cpu(resp->intval.result)) {
++			battmgr->elden_ibus_error = -EREMOTEIO;
++		} else {
++			WRITE_ONCE(battmgr->elden_ibus_raw, le32_to_cpu(resp->intval.value));
++			battmgr->elden_ibus_error = 0;
++		}
++		complete(&battmgr->elden_ibus_ack);
++		return;
+ 	case BATTMGR_USB_PROPERTY_SET:
+ 		if (payload_len != sizeof(resp->intval) ||
+ 		    le32_to_cpu(resp->intval.property) != USB_INPUT_CURR_LIMIT) {
+@@ -1823,6 +1880,8 @@
+ 							      "qcom,battery-current-inverted");
+ 	battmgr->baldur_usb_current_limit =
+ 		of_machine_is_compatible("lenovo,baldur");
++	battmgr->elden_ibus_enabled =
++		elden_ibus && of_machine_is_compatible("lenovo,elden");
+ 
+ 	psy_cfg.drv_data = battmgr;
+ 	psy_cfg.fwnode = dev_fwnode(&adev->dev);
+@@ -1834,6 +1893,7 @@
+ 
+ 	mutex_init(&battmgr->lock);
+ 	init_completion(&battmgr->ack);
++	init_completion(&battmgr->elden_ibus_ack);
+ 
+ 	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
+ 	if (match)

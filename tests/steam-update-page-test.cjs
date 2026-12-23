@@ -115,7 +115,7 @@ async function setupSyntheticSteamDom(page, options = {}) {
               requiresReboot: false,
               currentVersion: '2.0.0',
               targetVersion: '2.0.1',
-              channel: 'prerelease'
+              channel: 'stable'
             }
           }
         }
@@ -257,7 +257,7 @@ async function setupSyntheticSteamDom(page, options = {}) {
                   requiresReboot: false,
                   currentVersion: '2.0.0',
                   targetVersion: '2.0.1',
-                  channel: 'prerelease'
+                  channel: state.status.components.system.result.channel === 'stable' ? 'stable' : 'preview'
                 };
           }, 20);
         } else if (req.method === 'StartSystemUpdate') {
@@ -911,7 +911,7 @@ test('13: superseded expected job consumes its completed entry while the newer j
     const current = document.querySelector('.armada-row[data-comp="system"]');
     const pill = current.querySelector('.armada-status-pill');
     const btn = current.querySelector('.armada-btn-primary');
-    return pill.textContent === 'Applying update...' && btn.style.display === 'none';
+    return pill.textContent === 'Updating system...' && btn.style.display === 'none';
   }, null, { timeout: 5000 });
 
   // A's terminal entry is available while a newer job B still owns the row.
@@ -952,7 +952,7 @@ test('13: superseded expected job consumes its completed entry while the newer j
     const current = document.querySelector('.armada-row[data-comp="system"]');
     const pill = current.querySelector('.armada-status-pill');
     const btn = current.querySelector('.armada-btn-primary');
-    return pill.textContent === 'Update available' && btn.style.display !== 'none' &&
+    return pill.textContent === 'System update available' && btn.style.display !== 'none' &&
       !btn.disabled && current.textContent.includes('3.5.2');
   }, null, { timeout: 5000 });
 
@@ -969,18 +969,36 @@ test('13: superseded expected job consumes its completed entry while the newer j
   }, null, { timeout: 5000 });
   const secondStartedId = await second.page.evaluate(() => window.fixture.state.status.components.system.jobId);
 
-  await second.page.evaluate((jobId) => {
+  const deckyView = await second.page.evaluate(async (jobId) => {
+    window.fixture.state.holdMethods.RefreshStatus = true;
     window.fixture.setBackendComponent('system', {
       busy: false,
       jobId: 'job_newer',
       operation: null,
       completed: {
-        [jobId]: { component: 'system', state: 'completed', phase: 'update', requiresReboot: false }
+        [jobId]: {
+          component: 'system', state: 'completed', phase: 'update', requiresReboot: false, channel: 'stable'
+        }
       },
-      result: { state: 'update_available', targetVersion: '3.5.2', requiresReboot: false }
+      result: { state: 'update_available', targetVersion: '3.5.2', requiresReboot: false, channel: 'testing' }
     });
-    return window.ArmadaUpdatesPage.refresh();
+    window.fixture.setBackendComponent('decky', {
+      result: { state: 'update_available', targetVersion: '2.1.0-rc.1', channel: 'preview' }
+    });
+    await window.ArmadaUpdatesPage.refresh();
+
+    // Read both rows from this poll before the timer can replace A's outcome.
+    const decky = document.querySelector('.armada-row[data-comp="decky"]');
+    const action = decky.querySelector('.armada-btn-primary');
+    return {
+      priorOutcomeVisible: document.querySelector('.armada-row[data-comp="system"] .armada-status-pill')
+        .textContent === 'Operation completed',
+      previewAvailable: decky.textContent.includes('2.1.0-rc.1') &&
+        action.style.display !== 'none' && !action.disabled && action.textContent === 'Update Decky Loader'
+    };
   }, secondStartedId);
+  assert.deepEqual(deckyView, { priorOutcomeVisible: true, previewAvailable: true },
+    'The current Decky update must be visible during the historical system completion');
 
   await second.page.waitForFunction(() => {
     const current = document.querySelector('.armada-row[data-comp="system"]');
@@ -1227,4 +1245,89 @@ test('client row stays actionable after an unreadable apply baseline and retries
   await page.waitForFunction(() => window.fixture.state.applyCalls === 1,
     null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => window.fixture.state.nativeCheckCalls), 0);
+});
+
+test('system and Decky updates have distinct labels in English and Chinese', async (t) => {
+  for (const [locale, systemStatus, systemAction, deckyStatus, deckyAction, channel] of [
+    ['en-US', 'System update available', 'Update system', 'Decky Loader update available', 'Update Decky Loader', 'Stable'],
+    ['zh-CN', '发现系统更新', '更新系统', '发现 Decky 插件平台更新', '更新 Decky 插件平台', '稳定版']
+  ]) {
+    const { page } = await createTestPage(t, locale);
+    await setupSyntheticSteamDom(page);
+    await page.evaluate(() => {
+      window.fixture.setBackendComponent('decky', {result: {state: 'update_available', channel: 'stable'}});
+      return window.ArmadaUpdatesPage.refresh();
+    });
+    const system = page.locator('.armada-row[data-comp="system"]');
+    const decky = page.locator('.armada-row[data-comp="decky"]');
+    assert.equal(await system.locator('.armada-status-pill').textContent(), systemStatus);
+    assert.equal(await system.locator('.armada-btn-primary').textContent(), systemAction);
+    assert.equal(await decky.locator('.armada-status-pill').textContent(), deckyStatus);
+    assert.equal(await decky.locator('.armada-btn-primary').textContent(), deckyAction);
+    assert.equal(await decky.locator('.armada-meta-val').last().textContent(), channel);
+    if (locale === 'zh-CN') await captureScreenshotIfEnv(page, 'freedom-update-zh-preview');
+  }
+});
+
+test('Decky repair remains distinct from a platform update', async (t) => {
+  const { page } = await createTestPage(t, 'en-US');
+  await setupSyntheticSteamDom(page);
+  const row = page.locator('.armada-row[data-comp="decky"]');
+  await page.evaluate(() => { window.fixture.state.holdMethods.StartDeckyAction = true; });
+  const repair = row.locator('.armada-btn-primary');
+  assert.equal(await repair.textContent(), 'Repair platform');
+  await repair.click();
+  await row.locator('.armada-btn-danger').click();
+  assert.equal(await row.locator('.armada-status-pill').textContent(), 'Repairing Decky Loader...');
+  const calls = await page.evaluate(() => window.fixture.state.bridgeCalls.filter(call => call.method === 'StartDeckyAction'));
+  assert.deepEqual(calls.map(call => call.argument), ['repair']);
+});
+
+test('stale Decky update hidden after system switches to testing channel', async (t) => {
+  const { page } = await createTestPage(t, 'en-US');
+  await setupSyntheticSteamDom(page);
+  await page.evaluate(() => {
+    window.fixture.setBackendComponent('decky', { result: { state: 'update_available', channel: 'stable', targetVersion: '2.9.0' } });
+  });
+  await page.evaluate(() => window.ArmadaUpdatesPage.refresh());
+  await page.waitForFunction(() => document.querySelector('.armada-row[data-comp="decky"]').textContent.includes('2.9.0'));
+  await page.locator('.armada-row[data-comp="decky"] .armada-btn-primary').click();
+  await page.waitForFunction(() => document.querySelector('.armada-row[data-comp="decky"] .armada-btn-danger') !== null);
+  assert.ok(await page.locator('.armada-row[data-comp="decky"] .armada-btn-danger').isVisible());
+  await page.evaluate(() => {
+    window.fixture.state.holdMethods.RefreshStatus = true;
+    window.fixture.setBackendComponent('system', { result: { channel: 'testing' } });
+  });
+  await page.evaluate(() => window.ArmadaUpdatesPage.refresh());
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.armada-row[data-comp="decky"]');
+    return row && !row.textContent.includes('2.9.0');
+  });
+  const row = page.locator('.armada-row[data-comp="decky"]');
+  assert.ok(!(await row.textContent()).includes('2.9.0'));
+  const staleConfirm = row.locator('.armada-btn-danger');
+  assert.equal(await staleConfirm.isVisible(), false);
+  assert.equal(await staleConfirm.isDisabled(), true);
+  await staleConfirm.evaluate(button => button.click());
+  assert.ok(!(await row.locator('.armada-btn-primary').isVisible()));
+  const bridgeCalls = await page.evaluate(() => window.fixture.state.bridgeCalls);
+  assert.equal(bridgeCalls.filter(call => call.method === 'StartDeckyAction').length, 0);
+  assert.equal(await row.locator('.armada-meta-val').last().textContent(), 'Preview');
+  assert.equal(bridgeCalls.filter(call => call.method === 'RefreshStatus' && call.argument === 'decky').length, 1);
+
+  await page.evaluate(() => {
+    window.fixture.setBackendComponent('decky', {
+      jobId: 'preview_check',
+      result: { state: 'update_available', channel: 'preview', targetVersion: '3.0.0-rc.1' }
+    });
+    window.fixture.replyOne('RefreshStatus', { jobId: 'preview_check' });
+  });
+  const update = row.locator('.armada-btn-primary');
+  await update.waitFor({ state: 'visible' });
+  assert.match(await row.textContent(), /3\.0\.0-rc\.1/);
+  assert.equal(await update.textContent(), 'Update Decky Loader');
+  await update.click();
+  await row.locator('.armada-btn-danger').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() =>
+    window.fixture.state.bridgeCalls.filter(call => call.method === 'StartDeckyAction').length), 0);
 });

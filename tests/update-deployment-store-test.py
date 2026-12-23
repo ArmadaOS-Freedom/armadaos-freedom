@@ -121,6 +121,7 @@ class DeploymentStoreIntegrationTests(unittest.TestCase):
             "site=retained\n", encoding="utf-8"
         )
         self.markers = {
+            self.root / "var/lib/armada/update-channel": b"beta\n",
             self.root / "var/root-marker": b"root var\n",
             self.root / "var/home/game-marker": b"game\n",
             self.root / "ostree/deploy/default/var/home/personal-marker": b"personal\n",
@@ -204,6 +205,9 @@ class DeploymentStoreIntegrationTests(unittest.TestCase):
         (source / "usr/share/revision").write_text(
             revision + "\n", encoding="utf-8"
         )
+        channel_seed = source / "var/lib/armada/update-channel"
+        channel_seed.parent.mkdir(parents=True, exist_ok=True)
+        channel_seed.write_bytes(b"stable\n")
         manifest = boot_payload.create_manifest(source)
         manifest_path = source / "usr/share/armada/update-boot/manifest.json"
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")

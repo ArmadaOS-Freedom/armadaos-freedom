@@ -8,12 +8,14 @@ import os
 import pathlib
 import shutil
 import socket
-import stat
 import sys
 import time
 
 sys.path.insert(0, "/usr/lib/armada")
+import armada_appimage
+import armada_fex_thunks
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_perf
 import armada_turnip
 
@@ -21,7 +23,7 @@ import armada_turnip
 BASE_FEX_CONFIG = pathlib.Path("/usr/share/fex-emu/Config.json")
 FEX_PROFILES_CONFIG = pathlib.Path("/usr/share/armada/fex-profiles.json")
 PROTON_INJECT_SRC = pathlib.Path("/usr/share/armada/proton-inject/x86_64-linux-gnu")
-SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
+SYSTEM_EXEC_PATHS = armada_appimage.SYSTEM_EXEC_PATHS
 # The guest rootfs's stock Turnip, for x86 games; absent on the host, so native loaders skip it.
 GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json",
@@ -32,38 +34,6 @@ VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 # settings say, and always written as an explicit 0; see thunk_settings.
 UNSUPPORTED_THUNKS = frozenset(("asound", "WaylandClient"))
 
-def is_appimage(command):
-    try:
-        fd = os.open(command, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return False
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        header = os.read(fd, 11)
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-
-    return (
-        len(header) == 11
-        and header[:4] == b"\x7fELF"
-        and header[8:10] == b"AI"
-        and header[10] in (1, 2)
-    )
-
-
-def prepare_appimage_path(args):
-    if not any(is_appimage(arg) for arg in args):
-        return
-
-    paths = [*SYSTEM_EXEC_PATHS]
-
-    if existing := os.environ.get("PATH"):
-        paths.append(existing)
-
-    os.environ["PATH"] = os.pathsep.join(paths)
 
 def appid():
     for key in ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"):
@@ -86,22 +56,58 @@ def load_fex_contract():
     return contract
 
 
-def thunk_settings(settings, modules):
+def thunk_settings(settings, defaults):
     # asound and WaylandClient are unsupported for now (upstream compatibility
     # faults), while older bundled defaults or legacy tweaks may still ask for
     # them. Skip only those two so every other module the FEX config lists
-    # keeps its default-on/explicit-off semantics instead of being narrowed by
+    # keeps its base default and per-game override instead of being narrowed by
     # a whitelist.
     thunks = settings.get("thunks")
     if not isinstance(thunks, dict):
         thunks = {}
-    result = {name: 1 if thunks.get(name, True) else 0
-              for name in modules if name not in UNSUPPORTED_THUNKS}
+    result = {name: 1 if thunks.get(name, default) else 0
+              for name, default in defaults.items() if name not in UNSUPPORTED_THUNKS}
     # FEX applies Config.json in layers and a missing ThunksDB key inherits the
-    # previous layer's value; the shipped base enables both, so they are always
+    # previous layer's value, so unsupported thunks are always
     # written explicitly as off even when this layer never listed them.
     result.update({name: 0 for name in UNSUPPORTED_THUNKS})
     return result
+
+
+def steam_fex_tool(env):
+    for tool in env.get("STEAM_COMPAT_TOOL_PATHS", "").split(":"):
+        if tool and (pathlib.Path(tool) / "fex-compat-tool").is_file():
+            return pathlib.Path(tool)
+    return None
+
+
+def install_steam_thunk_db(env):
+    # Steam's FEX reads its own ThunksDB, then the game's, which wins per thunk.
+    # Write only Armada's thunks, built from Steam's current entries.
+    data_path = env.get("STEAM_COMPAT_DATA_PATH")
+    tool = steam_fex_tool(env)
+    if not data_path or not pathlib.Path(data_path).is_absolute() or not tool:
+        return
+    target = pathlib.Path(data_path) / "fex-emu" / "ThunksDB.json"
+    try:
+        text, _ = armada_fex_thunks.merged_text(tool / "usr/share/fex-emu/ThunksDB.json", only_ours=True)
+    except Exception:
+        # A stale copy would override Steam's current DB.
+        target.unlink(missing_ok=True)
+        raise
+    wanted = text.encode()
+    try:
+        if target.read_bytes() == wanted:
+            return
+    except OSError:
+        pass
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".ThunksDB.json.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(wanted)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def cache_dir(name):
@@ -136,7 +142,7 @@ def apply_fex(settings, game_id, profiles, env):
     allowed = set().union(*(profile["config"].keys() for profile in profiles.values()))
     fex_config = resolve_fex_config(settings, profiles)
     config.setdefault("Config", {}).update({k: v for k, v in fex_config.items() if k in allowed})
-    config["ThunksDB"] = thunk_settings(settings, config.get("ThunksDB", {}).keys())
+    config["ThunksDB"] = thunk_settings(settings, config.get("ThunksDB", {}))
 
     config_dir = cache_dir("armada-fex")
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -319,6 +325,8 @@ def main():
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
 
+    armada_launch_plugins.exec_wrappers(sys.argv[0], args)
+
     # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
     # set. Keep Armada's default clean while preserving an explicit user HUD.
     os.environ.setdefault("DXVK_HUD", "none")
@@ -333,7 +341,12 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: failed to apply settings: {exc}", file=sys.stderr)
 
-    prepare_appimage_path(args)
+    try:
+        install_steam_thunk_db(os.environ)
+    except Exception as exc:
+        print(f"armada-game-launch: thunk DB skipped: {exc}", file=sys.stderr)
+
+    armada_appimage.prepare_appimage_path(args)
 
     if not os.environ.get("PATH"):
         os.environ["PATH"] = os.pathsep.join(SYSTEM_EXEC_PATHS)
@@ -358,6 +371,21 @@ def main():
         repair_wedged_controller()
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
+
+    # Per-game environment overrides take precedence over the default cleanup.
+    try:
+        env = settings.get("env")
+        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+    except Exception as exc:
+        filtered = False
+        print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
+
+    # The mount helper watches this process through exec and Steam's exit sequence.
+    try:
+        args = armada_appimage.run_appimage_mounted(args, before_apprun=filtered)
+    except Exception as exc:
+        print(f"armada-game-launch: AppImage mount skipped: {exc}", file=sys.stderr)
 
     try:
         os.execv(args[0], args)

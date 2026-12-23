@@ -8,9 +8,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0002-fix-force-feedback-reset-effects-when-replacing-targets.patch`
   source: armada
-- `patches/0003-feat-Hardware-Support-Add-AYN-Thor-Lite.patch`
-  source: https://github.com/ShadowBlip/InputPlumber/pull/746
-  notes: AYN Thor Lite support
 
 - `patches/0004-add-dbus-touch-events.patch`
   source: armadaos-freedom
@@ -40,3 +37,13 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   profile opts in. Unit tests in `src/input/target/steam_deck_uhid.rs` cover
   opt-in button/hat/trigger edges, default-off behavior, duplicate-state and
   pure-analog suppression, and frame wraparound.
+  Rebased onto 0.83.0. The tests supply the persistent controller ID expected by the new constructor.
+
+## IIO trigger packaging
+
+InputPlumber 0.83's BMI IIO driver requires IIO configfs and hrtimer trigger
+support (`iio_trig_hrtimer` when built as a module). Freedom's 7.2.6 configuration
+leaves IIO software triggers and IIO configfs disabled. The RPM drops the upstream boot-time
+module-load rule. The shipped Freedom Touch and G9 profiles use evdev or
+hidraw. Supporting a BMI IIO profile on a future device requires kernel
+IIO configfs and hrtimer trigger support first.

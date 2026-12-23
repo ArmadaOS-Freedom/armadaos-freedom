@@ -1,4 +1,4 @@
-name: Update Decky Preview Pin
+name: Update Decky Pins
 
 on:
   schedule:
@@ -16,7 +16,12 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [preview, stable]
     env:
+      DECKY_TRACK: ${{ matrix.track }}
       PYTHONPATH: system_files/usr/lib/armada
     steps:
       - name: Checkout
@@ -27,33 +32,34 @@ jobs:
 
       - name: Check
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           releases="${RUNNER_TEMP}/decky-releases.json"
           pinned="${RUNNER_TEMP}/decky-pinned-release.json"
-          pin="$(tr -d '\r\n' < build_files/decky-preview-version)"
+          pin="$(tr -d '\r\n' < build_files/decky-${DECKY_TRACK}-version)"
           if [[ ! "${pin}" =~ ^v[A-Za-z0-9._+-]+$ ]]; then
             echo "Invalid pinned Decky tag: ${pin}" >&2
             exit 1
           fi
-          curl --retry 5 -fLsS \
+          gh api --paginate --slurp \
             -H 'Accept: application/vnd.github+json' \
             -H 'X-GitHub-Api-Version: 2022-11-28' \
-            'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100' \
-            -o "${releases}"
+            'repos/SteamDeckHomebrew/decky-loader/releases?per_page=100' | jq -e 'add // []' > "${releases}"
           curl --retry 5 -fLsS \
             -H 'Accept: application/vnd.github+json' \
             -H 'X-GitHub-Api-Version: 2022-11-28' \
             "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/${pin}" \
             -o "${pinned}"
-          tag="$(python3 .github/scripts/refresh-decky-preview.py "${releases}" "${pinned}")"
+          tag="$(python3 .github/scripts/refresh-decky-preview.py "${releases}" "${pinned}" --track "${DECKY_TRACK}")"
           if [ -n "${tag}" ]; then
             echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Test
         if: steps.check.outputs.tag != ''
-        run: python3 tests/test_decky_release.py
+        run: python3 -m unittest discover -s tests -p 'test_decky_re*.py'
 
       - name: Publish
         if: steps.check.outputs.tag != ''
@@ -68,9 +74,9 @@ jobs:
           fi
           command -v gh >/dev/null || { echo "::error::gh not available"; exit 1; }
 
-          branch="automation/decky-preview-${NEW_TAG}"
-          title="更新 Decky Loader ARM64 preview 到 ${NEW_TAG}"
-          pin_path="build_files/decky-preview-version"
+          branch="automation/decky-${DECKY_TRACK}-${NEW_TAG}"
+          title="更新 Decky Loader ARM64 ${DECKY_TRACK} 到 ${NEW_TAG}"
+          pin_path="build_files/decky-${DECKY_TRACK}-version"
           gh auth setup-git
 
           same_pr="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
@@ -83,10 +89,10 @@ jobs:
             exit 0
           fi
 
-          git config user.name "decky-preview-bot"
-          git config user.email "decky-preview-bot@users.noreply.github.com"
+          git config user.name "decky-${DECKY_TRACK}-bot"
+          git config user.email "decky-${DECKY_TRACK}-bot@users.noreply.github.com"
           git add "${pin_path}"
-          git commit -m "chore(decky): pin preview to ${NEW_TAG}"
+          git commit -m "chore(decky): pin ${DECKY_TRACK} to ${NEW_TAG}"
 
           commit_sha="$(git rev-parse HEAD)"
 
@@ -122,11 +128,11 @@ jobs:
             git push origin "HEAD:refs/heads/${branch}"
           fi
 
-          issue_number=$(gh issue list --state open --json number,title --limit 100 | jq -r --arg title "Decky Loader ARM64 preview $NEW_TAG" '[.[] | select(.title == $title)][0].number // ""')
+          issue_number=$(gh issue list --state open --json number,title --limit 100 | jq -r --arg title "Decky Loader ARM64 ${DECKY_TRACK} $NEW_TAG" '[.[] | select(.title == $title)][0].number // ""')
           if [ -z "${issue_number}" ]; then
             issue_url="$(gh issue create \
-              --title "Decky Loader ARM64 preview ${NEW_TAG}" \
-              --body "Decky Loader ARM64 preview 已更新到 ${NEW_TAG}。这一 issue 由自动流程创建，用于跟踪对应 PR。")"
+              --title "Decky Loader ARM64 ${DECKY_TRACK} ${NEW_TAG}" \
+              --body "Decky Loader ARM64 ${DECKY_TRACK} 已更新到 ${NEW_TAG}。这一 issue 由自动流程创建，用于跟踪对应 PR。")"
             issue_number="$(basename "${issue_url}")"
           fi
 
@@ -134,4 +140,4 @@ jobs:
             --base main \
             --head "${branch}" \
             --title "${title}" \
-            --body "$(printf '## 什么问题\n\nDecky Loader ARM64 preview 已更新到 %s，%s 仍固定在旧 tag。\n\n## 解决方式\n\n更新 %s 中的 pin。\n\nFixes #%s\n\nAI 辅助：Codex\n' "${NEW_TAG}" "${pin_path}" "${pin_path}" "${issue_number}")"
+            --body "$(printf '## 什么问题\n\nDecky Loader ARM64 %s 已更新到 %s，%s 仍固定在旧 tag。\n\n## 解决方式\n\n更新 %s 中的 pin。\n\nFixes #%s\n' "${DECKY_TRACK}" "${NEW_TAG}" "${pin_path}" "${pin_path}" "${issue_number}")"

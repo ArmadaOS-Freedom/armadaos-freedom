@@ -211,14 +211,18 @@
           "qcom/sm8650/xiaoxin/gt/adsp.mbn",
           "qcom/sm8650/xiaoxin/gt/adsp_dtb.mbn",
           "qcom/sm8650/xiaoxin/gt/cdsp.mbn",
-          "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn"
+          "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn",
+          "qca/hmtbtfw20.tlv",
+          "qca/hmtnv20.bin"
         ],
         "earlyDrivers": [
           "qcom_pil_info",
           "qcom_common",
           "qcom_sysmon",
           "qcom_q6v5",
-          "qcom_q6v5_pas"
+          "qcom_q6v5_pas",
+          "hci_uart",
+          "btqca"
         ],
         "firmwareSha256": {
           "qcom/sm8650/xiaoxin/gt/adsp.mbn": "cc8b25cc2216b276dba53fec5ca0f50440f725f9fc83a531dec4ffbab02c3c88",

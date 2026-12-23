@@ -20,6 +20,7 @@ ARG INPUTPLUMBER_REF
 ARG STEAMOS_MANAGER_REF
 ARG NETWORKMANAGER_REF
 ARG WPA_SUPPLICANT_REF
+ARG WIREPLUMBER_REF
 ARG SCX_SCHEDS_REF
 ARG JUPITER_HW_SUPPORT_REF
 ARG MESA_ANDROID_REF
@@ -65,6 +66,8 @@ FROM ${NETWORKMANAGER_REF} AS networkmanager
 
 FROM ${WPA_SUPPLICANT_REF} AS wpa_supplicant
 
+FROM ${WIREPLUMBER_REF} AS wireplumber
+
 FROM ${SCX_SCHEDS_REF} AS scx-scheds
 
 FROM ${JUPITER_HW_SUPPORT_REF} AS jupiter-hw-support
@@ -99,11 +102,17 @@ COPY decky/freedom-control/decky/armada-control/package.json decky/freedom-contr
 RUN npm ci
 COPY decky/freedom-control/decky/armada-control/ ./
 RUN npm test && npm run build
+COPY decky/shared/ /build/shared/
 WORKDIR /build/armada-store
 COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
-RUN npm run build
+RUN npm test && npm run build
+WORKDIR /build/armada-emulation
+COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
+RUN npm ci
+COPY decky/armada-emulation/ ./
+RUN npm test && npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.401 AS boot-tool-builder
 
@@ -245,6 +254,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=steamos-manager,source=/rpms,target=/packages/steamos-manager \
     --mount=type=bind,from=networkmanager,source=/rpms,target=/packages/networkmanager \
     --mount=type=bind,from=wpa_supplicant,source=/rpms,target=/packages/wpa_supplicant \
+    --mount=type=bind,from=wireplumber,source=/rpms,target=/packages/wireplumber \
     --mount=type=bind,from=scx-scheds,source=/rpms,target=/packages/scx-scheds \
     --mount=type=bind,from=jupiter-hw-support,source=/rpms,target=/packages/jupiter-hw-support \
     --mount=type=bind,from=mesa-android,source=/,target=/packages/mesa-android \
@@ -261,6 +271,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=pipewire,source=/rpms,target=/packages/pipewire \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

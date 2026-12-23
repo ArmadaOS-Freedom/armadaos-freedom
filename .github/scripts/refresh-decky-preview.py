@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refresh the pinned Decky Loader ARM64 preview tag from GitHub releases JSON.
+"""Refresh a pinned Decky Loader ARM64 release tag from GitHub releases JSON.
 
-Reads the current pin, selects the newest eligible preview release from the
+Reads the current pin, selects the newest eligible release for the requested track from the
 release list, compares it against the pinned release fetched directly by tag,
 and rewrites the pin only when the new release advances (newer published_at, or
 equal date with larger release id). Prints the resulting tag on stdout only when
@@ -16,14 +16,13 @@ import json
 from pathlib import Path
 import sys
 
-from updates.decky_release import DeckyRelease, DeckyReleaseError, select_preview
+from updates.decky_release import DeckyRelease, DeckyReleaseError, select_release
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PIN_PATH = REPO_ROOT / "build_files" / "decky-preview-version"
 
 
-def _read_pin() -> str:
-    raw = PIN_PATH.read_text(encoding="utf-8")
+def _read_pin(pin_path: Path) -> str:
+    raw = pin_path.read_text(encoding="utf-8")
     tag = raw.rstrip("\n")
     if not tag or "\n" in tag or "\r" in tag or tag != raw.split("\n", 1)[0]:
         raise SystemExit("Pin file must contain exactly one non-empty line")
@@ -44,7 +43,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("releases_json", type=Path, help="GitHub releases JSON list")
     parser.add_argument("pinned_json", type=Path, help="GitHub pinned release JSON object")
+    parser.add_argument("--track", choices=("stable", "preview"), default="preview")
     args = parser.parse_args()
+    pin_path = REPO_ROOT / "build_files" / f"decky-{args.track}-version"
 
     try:
         data = json.loads(args.releases_json.read_text(encoding="utf-8"))
@@ -62,14 +63,14 @@ def main() -> int:
         return 1
 
     try:
-        pin = _read_pin()
+        pin = _read_pin(pin_path)
     except OSError as exc:
         print(f"error: cannot read pin: {exc}", file=sys.stderr)
         return 1
 
     try:
-        latest = select_preview(data, prerelease_only=True, require_arm64=True)
-        current = select_preview([pinned_doc], prerelease_only=True, pinned_tag=pin)
+        latest = select_release(data, track=args.track, require_arm64=True)
+        current = select_release([pinned_doc], track=args.track, pinned_tag=pin)
     except DeckyReleaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -87,7 +88,7 @@ def main() -> int:
 
     cmp = _compare(latest, current)
     if cmp > 0:
-        PIN_PATH.write_text(latest.tag + "\n", encoding="utf-8")
+        pin_path.write_text(latest.tag + "\n", encoding="utf-8")
         print(latest.tag)
         return 0
     if cmp == 0:

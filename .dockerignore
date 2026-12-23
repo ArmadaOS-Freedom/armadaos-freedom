@@ -1,5 +1,10 @@
 **/node_modules
+**/__pycache__
 decky/freedom-control/decky/armada-control/dist
+decky/armada-store/dist
+decky/armada-emulation/dist
+decky/*/src/armada-apps
+decky/*/py_modules/armada_apps
 # Submodule Git metadata carries absolute host paths; keep it out of the context.
 .git
 **/.git

@@ -342,6 +342,52 @@ class ImageSourceIntegrationTests(unittest.TestCase):
         self.assertEqual(store_fix.tree_digest(case.current_path / "etc"), etc_before)
         case._assert_user_data_unchanged()
 
+    def test_failed_pull_retries_in_same_stage_and_imports(self):
+        case = self._fixture()
+        commit = case.commits[1]
+        pkg = self._pkg(commit)
+        raw, sig = self._signed(pkg)
+        channel = self._channel(pkg, raw, sig)
+        routes = self._routes(raw, sig, channel)
+        refs_before = store_fix.run("ostree", "refs", f"--repo={case.root / 'ostree' / 'repo'}")
+        repos = []
+        succeed = self._fake_pull(commit)
+
+        def flaky(repo, origin, work):
+            repos.append(repo)
+            if len(repos) == 1:
+                # A partial download: content lands in the stage, then the
+                # connection drops and the command exits with status 1.
+                store_fix.run(
+                    "ostree", "pull-local", f"--repo={repo}", "--untrusted",
+                    "--disable-verify-bindings",
+                    str(case.root / "ostree" / "repo"), commit,
+                )
+                (work / "pull.log").write_bytes(b"connection timed out\n")
+                (work / "commit").write_text("stale\n", encoding="ascii")
+                raise image_source.CommandFailedError("command failed with status 1", 1)
+            # The retry sees what the failed attempt already committed.
+            self.assertIn(commit, store_fix.run("ostree", "show", f"--repo={repo}", commit))
+            self.assertFalse((work / "commit").exists())
+            return succeed(repo, origin, work)
+
+        work = self.base / "work-flaky"
+        with mock.patch.object(image_source, "_pull", side_effect=flaky), \
+             mock.patch.object(image_source, "_sleep") as sleep:
+            result = self._fetch(routes, work)
+        self.assertEqual(result["commit"], commit)
+        self.assertEqual(len(repos), 2)
+        self.assertEqual(repos[0], repos[1])
+        sleep.assert_called_once_with(image_source._PULL_RETRY_DELAYS[0])
+        self.assertEqual((work / "pull-1.log").read_bytes(), b"connection timed out\n")
+        self.assertEqual(Path(result["pullLog"]), work / "pull.log")
+        self.assertFalse((work / "staging-repo").exists())
+        self.assertEqual(
+            store_fix.run("ostree", "refs", f"--repo={case.root / 'ostree' / 'repo'}"),
+            refs_before,
+        )
+        self.assertEqual(case._bindings(), [case.initial_binding])
+
     # -- 2: rejections before any pull -------------------------------------
     def test_authentication_failures_never_pull_or_create_work(self):
         case = self._fixture()
@@ -678,6 +724,159 @@ class PullCommandTests(unittest.TestCase):
         (self.work / "commit").write_text("a" * 300, encoding="ascii")
         with self.assertRaises(image_source.ImageSourceError):
             image_source._read_commit(self.work)
+
+
+class PullRetryTests(unittest.TestCase):
+    ORIGIN = PullCommandTests.ORIGIN
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="imgsrc-retry-")
+        self.addCleanup(self.tmp.cleanup)
+        self.work = Path(self.tmp.name) / "work"
+        self.work.mkdir(mode=0o700)
+        self.repo = Path(self.tmp.name) / "stage"
+
+    def _run(self, statuses):
+        procs = []
+        for status in statuses:
+            proc = mock.MagicMock()
+            proc.wait.return_value = status
+            procs.append(proc)
+        with mock.patch.object(image_source.subprocess, "Popen", side_effect=procs) as popen, \
+             mock.patch.object(image_source, "_sleep") as sleep, \
+             mock.patch.object(image_source, "_layer_refs", return_value=set()), \
+             mock.patch.object(image_source.os, "killpg") as killpg:
+            try:
+                result = image_source._pull_with_retry(self.repo, self.ORIGIN, self.work)
+                error = None
+            except image_source.ImageSourceError as exc:
+                result, error = None, exc
+        killpg.assert_not_called()
+        return result, error, popen, sleep
+
+    def _argv(self, popen):
+        return [call.args[0] for call in popen.call_args_list]
+
+    def test_positive_status_retries_until_success(self):
+        result, error, popen, sleep = self._run([1, 1, 0])
+        self.assertIsNone(error)
+        self.assertEqual(result, self.work / "pull.log")
+        self.assertEqual(popen.call_count, 3)
+        argvs = self._argv(popen)
+        self.assertTrue(all(argv == argvs[0] for argv in argvs))
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list],
+            list(image_source._PULL_RETRY_DELAYS),
+        )
+        for name in ("pull.log", "pull-1.log", "pull-2.log"):
+            self.assertTrue((self.work / name).is_file(), name)
+
+    def test_retries_are_bounded_and_keep_last_error(self):
+        result, error, popen, sleep = self._run([1, 2, 5])
+        self.assertIsNone(result)
+        self.assertIsInstance(error, image_source.CommandFailedError)
+        self.assertEqual(error.status, 5)
+        self.assertEqual(popen.call_count, len(image_source._PULL_RETRY_DELAYS) + 1)
+        self.assertEqual(sleep.call_count, len(image_source._PULL_RETRY_DELAYS))
+
+    def test_signal_status_is_not_retried(self):
+        result, error, popen, sleep = self._run([-15])
+        self.assertIsInstance(error, image_source.CommandFailedError)
+        self.assertEqual(popen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertFalse((self.work / "pull-1.log").exists())
+
+    def test_stale_digest_file_removed_before_retry(self):
+        (self.work / "commit").write_text("0f" * 32 + "\n", encoding="ascii")
+        result, error, popen, sleep = self._run([1, 0])
+        self.assertIsNone(error)
+        self.assertFalse((self.work / "commit").exists())
+
+    def test_timeout_is_not_retried(self):
+        proc = mock.MagicMock()
+        proc.wait.side_effect = [subprocess.TimeoutExpired("pull", 1), 0]
+        with mock.patch.object(image_source.subprocess, "Popen", return_value=proc) as popen, \
+             mock.patch.object(image_source, "_sleep") as sleep, \
+             mock.patch.object(image_source, "_layer_refs", return_value=set()), \
+             mock.patch.object(image_source.os, "killpg"):
+            with self.assertRaisesRegex(image_source.ImageSourceError, "timed out"):
+                image_source._pull_with_retry(self.repo, self.ORIGIN, self.work)
+        self.assertEqual(popen.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_spawn_failure_is_not_retried(self):
+        with mock.patch.object(image_source.subprocess, "Popen", side_effect=OSError(2)) as popen, \
+             mock.patch.object(image_source, "_sleep") as sleep, \
+             mock.patch.object(image_source, "_layer_refs", return_value=set()):
+            with self.assertRaisesRegex(image_source.ImageSourceError, "cannot start"):
+                image_source._pull_with_retry(self.repo, self.ORIGIN, self.work)
+        self.assertEqual(popen.call_count, 1)
+        sleep.assert_not_called()
+
+
+class DropFailedLayersTests(unittest.TestCase):
+    """Real staging repository: which layer refs survive a failed attempt."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="imgsrc-drop-")
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.repo = base / "stage"
+        subprocess.run(["ostree", "init", f"--repo={self.repo}", "--mode=bare-user"], check=True)
+        self.tree = base / "tree"
+        self.tree.mkdir()
+        (self.tree / "f").write_text("x\n")
+        self.log = base / "pull-1.log"
+
+    def _layer(self, hex_char):
+        digest = "sha256:" + hex_char * 64
+        ref = image_source._layer_ref(digest.encode())
+        subprocess.run(
+            ["ostree", "commit", f"--repo={self.repo}", f"--branch={ref}",
+             f"--tree=dir={self.tree}", "--no-bindings"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+        return digest, ref
+
+    def test_named_new_layer_is_dropped_and_others_kept(self):
+        _, old = self._layer("a")
+        before = image_source._layer_refs(self.repo)
+        _, good = self._layer("b")
+        bad_digest, bad = self._layer("c")
+        self.log.write_bytes(
+            b"error: Importing: Parsing layer blob " + bad_digest.encode()
+            + b": failed to invoke method FinishPipe: corrupted blob\n"
+        )
+        dropped = image_source._drop_failed_layers(self.repo, before, self.log)
+        self.assertEqual(dropped, [bad])
+        self.assertEqual(image_source._layer_refs(self.repo), {old, good})
+
+    def test_named_layer_from_earlier_attempt_is_kept(self):
+        old_digest, old = self._layer("a")
+        before = image_source._layer_refs(self.repo)
+        self.log.write_bytes(b"Parsing layer blob " + old_digest.encode() + b": timed out\n")
+        self.assertEqual(image_source._drop_failed_layers(self.repo, before, self.log), [])
+        self.assertEqual(image_source._layer_refs(self.repo), {old})
+
+    def test_unnamed_failure_drops_every_new_layer(self):
+        _, old = self._layer("a")
+        before = image_source._layer_refs(self.repo)
+        _, new1 = self._layer("b")
+        _, new2 = self._layer("c")
+        self.log.write_bytes(b"error: something unexpected\n")
+        dropped = image_source._drop_failed_layers(self.repo, before, self.log)
+        self.assertEqual(dropped, sorted([new1, new2]))
+        self.assertEqual(image_source._layer_refs(self.repo), {old})
+
+    def test_network_drop_without_new_layer_changes_nothing(self):
+        _, old = self._layer("a")
+        before = image_source._layer_refs(self.repo)
+        self.log.write_bytes(
+            b"error: Importing: Parsing layer blob sha256:" + b"d" * 64
+            + b": incomplete deflate stream: retryable error: connection timed out\n"
+        )
+        self.assertEqual(image_source._drop_failed_layers(self.repo, before, self.log), [])
+        self.assertEqual(image_source._layer_refs(self.repo), {old})
 
 
 if __name__ == "__main__":

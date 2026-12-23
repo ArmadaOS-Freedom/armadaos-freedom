@@ -15,12 +15,12 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN"].map(async (locale) => [
+  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
     `./locales/${locale}`,
-    await compileModule(`../src/locales/${locale}.ts`),
+    await compileModule(`../src/armada-apps/locales/${locale}.ts`),
   ]),
 ));
-const i18nSource = await readFile(new URL("../src/i18n.ts", import.meta.url), "utf8");
+const i18nSource = await readFile(new URL("../src/armada-apps/i18n.ts", import.meta.url), "utf8");
 let i18nOutput = ts.transpileModule(i18nSource, { compilerOptions, fileName: "i18n.ts" }).outputText;
 for (const [modulePath, moduleUrl] of Object.entries(localeModuleUrls)) {
   i18nOutput = i18nOutput.replace(`from "${modulePath}"`, `from "${moduleUrl}"`);
@@ -37,15 +37,17 @@ const {
   t,
 } = await import(moduleUrl);
 
-// Dictionary parity: identical keys and identical {placeholders} in both locales.
-assert.deepEqual(Object.keys(localeStrings["zh-CN"]), Object.keys(localeStrings.en));
+// Dictionary parity: identical keys and identical {placeholders} in every locale.
 const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
-for (const key of Object.keys(localeStrings.en)) {
-  assert.deepEqual(
-    placeholders(localeStrings["zh-CN"][key]),
-    placeholders(localeStrings.en[key]),
-    `placeholder mismatch for ${key}`,
-  );
+for (const locale of ["zh-CN", "pt-BR", "pt-PT"]) {
+  assert.deepEqual(Object.keys(localeStrings[locale]), Object.keys(localeStrings.en), `key mismatch for ${locale}`);
+  for (const key of Object.keys(localeStrings.en)) {
+    assert.deepEqual(
+      placeholders(localeStrings[locale][key]),
+      placeholders(localeStrings.en[key]),
+      `placeholder mismatch for ${locale} ${key}`,
+    );
+  }
 }
 
 // Simplified Chinese aliases, casing, and underscore separators.
@@ -58,6 +60,17 @@ assert.equal(localeFromLanguage("zh-CN"), "zh-CN");
 assert.equal(localeFromLanguage("zh-Hans"), "zh-CN");
 assert.equal(localeFromLanguage("zh_SG"), "zh-CN");
 assert.equal(localeFromLanguage("ZH-cn"), "zh-CN");
+// Portuguese: Steam's brazilian and portuguese plus BCP 47 tags.
+assert.equal(localeFromLanguage("brazilian"), "pt-BR");
+assert.equal(localeFromLanguage("pt_BR"), "pt-BR");
+assert.equal(localeFromLanguage("portuguese"), "pt-PT");
+assert.equal(localeFromLanguage("pt"), "pt-PT");
+assert.equal(localeFromLanguage("pt-PT"), "pt-PT");
+assert.equal(resolveLocale({ steamLanguage: "brazilian", browserLanguages: ["en-US"] }), "pt-BR");
+assert.equal(resolveLocale({ deckyLocales: ["pt-PT"], browserLanguages: ["pt-BR"] }), "pt-PT");
+assert.equal(translate("pt-BR", "actions.switchToolVersion", { version: "11-14" }), "Mudar para a versão 11-14");
+assert.equal(translate("pt-BR", "jobs.downloading"), "Baixando");
+assert.equal(translate("pt-PT", "jobs.downloading"), "A transferir");
 // Traditional Chinese and unknown languages fall back to English.
 assert.equal(localeFromLanguage("tchinese"), "en");
 assert.equal(localeFromLanguage("klingon"), "en");

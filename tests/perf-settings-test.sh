@@ -53,6 +53,7 @@ printf '{"global":{}}\n' > "$TWEAKS_FIXTURE"
 
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import configparser
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -238,32 +239,6 @@ launch = load_script("armada-game-launch")
 with open(os.path.join(LIBEXEC, "armada-game-launch"), "rb") as f:
     check("wrapper interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
 
-appimage = pathlib.Path(WORK) / "test.AppImage"
-appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x02")
-not_appimage = pathlib.Path(WORK) / "not-an-appimage"
-not_appimage.write_bytes(b"#!/bin/sh\n")
-fifo = pathlib.Path(WORK) / "argv-fifo"
-os.mkfifo(fifo)
-check("non-regular argv rejected", not launch.is_appimage(str(fifo)))
-saved_path = os.environ.get("PATH")
-try:
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
-    check("AppImage command chain gets system PATH first",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(not_appimage)])
-    check("non-AppImage PATH unchanged", os.environ["PATH"] == "/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin:/bin"
-    launch.prepare_appimage_path([str(appimage)])
-    check("existing PATH preserved as suffix",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
-finally:
-    if saved_path is None:
-        os.environ.pop("PATH", None)
-    else:
-        os.environ["PATH"] = saved_path
-
 # --- armada-game-launch: appid() skips literal "0" -------------------------
 saved_appid = {k: os.environ.get(k) for k in
                ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")}
@@ -330,9 +305,40 @@ check("thunks missing from the base FEX config become explicit zero keys",
       launch.thunk_settings({"thunks": {"asound": True}}, {"GL": 1}) ==
       {"GL": 1, "asound": 0, "WaylandClient": 0})
 
+check("thunk settings override base FEX config defaults",
+      launch.thunk_settings({"thunks": {"Vulkan": True}}, {"Vulkan": 0, "GL": 1, "drm": 0}) ==
+      {"Vulkan": 1, "GL": 1, "drm": 0, "asound": 0, "WaylandClient": 0})
+
+launch.armada_fex_thunks.OVERLAYS = pathlib.Path(ROOT) / "system_files/usr/share/armada/fex-thunk-overlays.json"
+fex_tool = pathlib.Path(WORK) / "FEX-Emu"
+steam_db = fex_tool / "usr/share/fex-emu/ThunksDB.json"
+steam_db.parent.mkdir(parents=True)
+(fex_tool / "fex-compat-tool").touch()
+steam_db.write_text(json.dumps({"DB": {
+    "Vulkan": {"Library": "libvulkan-guest.so", "Overlay": ["@PREFIX_LIB@/libvulkan.so.1", "@HOME@/pinned"]},
+    "cuda": {"Library": "libcuda-guest.so", "Overlay": ["@PREFIX_LIB@/libcuda.so"]}}}))
+compat = pathlib.Path(WORK) / "compatdata" / "620"
+game_db = compat / "fex-emu" / "ThunksDB.json"
+def install_db(tools):
+    launch.install_steam_thunk_db({"STEAM_COMPAT_DATA_PATH": str(compat), "STEAM_COMPAT_TOOL_PATHS": tools})
+    return json.loads(game_db.read_text())["DB"] if game_db.exists() else None
+check("no thunk DB for games not on Steam's FEX", install_db(f"{WORK}/Proton") is None)
+db = install_db(f"{WORK}/Proton:{fex_tool}")
+check("game thunk DB holds only Armada's thunks plus extra library dirs",
+      list(db) == ["Vulkan"] and "@HOME@/pinned" in db["Vulkan"]["Overlay"] and
+      "/usr/lib/libvulkan.so.1" in db["Vulkan"]["Overlay"])
+text, missing = launch.armada_fex_thunks.merged_text(steam_db)
+check("full merge keeps other thunks and reports missing ones",
+      "cuda" in json.loads(text)["DB"] and missing == ["GL", "drm"])
+steam_db.write_text("{")
+with contextlib.suppress(ValueError):
+    install_db(str(fex_tool))
+check("unreadable Steam DB removes the game's copy", not game_db.exists())
+
 # --- armada-game-launch: Turnip driver selection -----------------------------
 turnip_root = pathlib.Path(WORK) / "turnip"
-good = turnip_root / "devel"
+# The resolver still supports an image that shipped a built-in variant.
+good = turnip_root / "test-variant"
 (good / "aarch64").mkdir(parents=True)
 (good / "aarch64" / at.LIBRARY).write_bytes(b"")
 (good / "icd.aarch64.json").write_text("{}")
@@ -356,38 +362,38 @@ def turnip_env(settings, preset=None):
 try:
     expected = ":".join(str(good / f"icd.{arch}.json") for arch in ("aarch64", "x86_64", "i686"))
     check("turnip variant sets both loader variables",
-          turnip_env({"turnipDriver": "devel"}) == dict.fromkeys(vk_keys, expected))
+          turnip_env({"turnipDriver": good.name}) == dict.fromkeys(vk_keys, expected))
     shader_path = pathlib.Path(WORK) / "shadercache" / "620"
     os.environ["STEAM_COMPAT_SHADER_PATH"] = str(shader_path)
-    turnip_env({"turnipDriver": "devel"})
-    devel_cache = os.environ.pop("VKD3D_SHADER_CACHE_PATH", "")
+    turnip_env({"turnipDriver": good.name})
+    variant_cache = os.environ.pop("VKD3D_SHADER_CACHE_PATH", "")
     check("a turnip variant gets its own vkd3d cache directory",
-          pathlib.Path(devel_cache).parent == shader_path and pathlib.Path(devel_cache).is_dir())
+          pathlib.Path(variant_cache).parent == shader_path and pathlib.Path(variant_cache).is_dir())
     turnip_env({"turnipDriver": "stable"})
     check("the stable driver keeps vkd3d's own cache location",
           "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     os.environ["VKD3D_SHADER_CACHE_PATH"] = "/custom"
-    turnip_env({"turnipDriver": "devel"})
+    turnip_env({"turnipDriver": good.name})
     check("an existing vkd3d cache path wins",
           os.environ.pop("VKD3D_SHADER_CACHE_PATH") == "/custom")
     os.environ["STEAM_COMPAT_SHADER_PATH"] = "relative/shadercache"
-    turnip_env({"turnipDriver": "devel"})
+    turnip_env({"turnipDriver": good.name})
     check("a relative shader path gets no vkd3d cache override",
           "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     (pathlib.Path(WORK) / "not-a-dir").write_text("")
     os.environ["STEAM_COMPAT_SHADER_PATH"] = WORK + "/not-a-dir"
     check("a failed vkd3d cache directory keeps the driver selection",
-          turnip_env({"turnipDriver": "devel"})["VK_DRIVER_FILES"] is not None
+          turnip_env({"turnipDriver": good.name})["VK_DRIVER_FILES"] is not None
           and "VKD3D_SHADER_CACHE_PATH" not in os.environ)
     del os.environ["STEAM_COMPAT_SHADER_PATH"]
     for value in (None, "", "stable", 7):
         check(f"turnip {value!r} keeps the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
-    for value in ("missing", "no-lib", "../turnip/devel", "default"):
+    for value in ("devel", "winnative", "missing", "no-lib", "../turnip/test-variant", "default"):
         check(f"turnip {value!r} falls back to the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
     for key in vk_keys:
-        result = turnip_env({"turnipDriver": "devel"}, {key: "/custom.json"})
+        result = turnip_env({"turnipDriver": good.name}, {key: "/custom.json"})
         check(f"existing {key} wins over the turnip setting",
               result == {**dict.fromkeys(vk_keys), key: "/custom.json"})
     home = pathlib.Path(WORK) / "home"
@@ -406,7 +412,9 @@ try:
     for folder, content in user_libs.items():
         (user_root / folder).mkdir(parents=True)
         (user_root / folder / at.LIBRARY).write_bytes(content)
-    (user_root / "Banners.Turnip-1" / "meta.json").write_text('{"name": "Banners Linux"}')
+    (user_root / "Banners.Turnip-1" / "meta.json").write_text(
+        '{"name": "Banners Linux", "mesaVersion": "27.0.0-devel"}')
+    (user_root / "has space (1)" / "meta.json").write_text('{"name": 1, "mesaVersion": true}')
     for special in ("fifo-lib", "link-lib", "fifo-meta", "huge-meta", "n" * 101):
         (user_root / special).mkdir()
     os.mkfifo(user_root / "fifo-lib" / at.LIBRARY)
@@ -436,12 +444,12 @@ try:
         turnip_env({"turnipDriver": "user:" + folder})
         vkd3d_dirs.add(os.environ.pop("VKD3D_SHADER_CACHE_PATH", None))
     check("distinct user drivers get distinct vkd3d caches",
-          len(vkd3d_dirs) == 2 and devel_cache not in vkd3d_dirs)
+          len(vkd3d_dirs) == 2 and variant_cache not in vkd3d_dirs)
     del os.environ["STEAM_COMPAT_SHADER_PATH"]
     for key in vk_keys:
         os.environ.pop(key, None)
     launch.apply_perf({"env": {"VK_DRIVER_FILES": "/from-settings.json"}}, None)
-    launch.apply_turnip({"turnipDriver": "devel"})
+    launch.apply_turnip({"turnipDriver": good.name})
     check("a driver override in the env settings wins over the turnip setting",
           os.environ.get("VK_DRIVER_FILES") == "/from-settings.json"
           and "VK_ICD_FILENAMES" not in os.environ)
@@ -451,15 +459,15 @@ try:
     os.environ["XDG_CACHE_HOME"] = WORK
     check("a user driver name does not resolve as a system variant",
           turnip_env({"turnipDriver": "Banners.Turnip-1"}) == dict.fromkeys(vk_keys))
-    (good / "variant.json").write_text('{"label": "Devel", "version": "26.3.0-devel"}')
+    (good / "variant.json").write_text('{"label": "Test variant", "version": "26.3.0-devel"}')
     (turnip_root / "no-lib" / "variant.json").write_text('{"label": "Broken"}')
     (turnip_root / "stable").mkdir()
     (turnip_root / "stable" / "variant.json").write_text('{"label": "Stable", "version": "26.2.3"}')
     listed = at.list_drivers(home)
     check("the picker lists exactly the drivers the launcher accepts",
           listed == [{"id": "stable", "label": "Stable", "version": "26.2.3"},
-                     {"id": "devel", "label": "Devel", "version": "26.3.0-devel"},
-                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": ""},
+                     {"id": good.name, "label": "Test variant", "version": "26.3.0-devel"},
+                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": "27.0.0-devel"},
                      {"id": "user:fifo-meta", "label": "fifo-meta", "version": ""},
                      {"id": "user:has space (1)", "label": "has space (1)", "version": ""},
                      {"id": "user:huge-meta", "label": "huge-meta", "version": ""}]
@@ -467,15 +475,19 @@ try:
     (turnip_root / "stable" / "variant.json").unlink()
     check("stable is listed even without its version file",
           at.list_drivers(home)[0] == {"id": "stable", "label": "Stable", "version": ""})
-    turnip_tweaks = {"global": {"turnipDriver": "devel"},
+    turnip_tweaks = {"global": {"turnipDriver": good.name},
                      "games": {"620": {"turnipDriver": "stable"}, "730": {"nice": 1},
-                               "840": {"enabled": False, "turnipDriver": "stable"}}}
+                               "840": {"enabled": False, "turnipDriver": "stable"},
+                               "841": {"turnipDriver": "winnative"}}}
     check("game stable overrides a global turnip variant",
           turnip_env(gt.merged_settings(turnip_tweaks, "620")) == dict.fromkeys(vk_keys))
     check("game without a turnip key inherits global",
           turnip_env(gt.merged_settings(turnip_tweaks, "730"))["VK_DRIVER_FILES"] == expected)
     check("disabled game override inherits global",
           turnip_env(gt.merged_settings(turnip_tweaks, "840"))["VK_DRIVER_FILES"] == expected)
+    check("a removed legacy override uses Stable instead of the global driver",
+          turnip_env(gt.merged_settings(turnip_tweaks, "841")) == dict.fromkeys(vk_keys)
+          and turnip_tweaks["games"]["841"]["turnipDriver"] == "winnative")
 finally:
     for key in vk_keys + cache_keys:
         os.environ.pop(key, None)
@@ -577,16 +589,41 @@ check("device-env Gen4 big", gen4.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env Gen4 prime", gen4.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env Gen4 little unrestricted", gen4.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 irq unrestricted", gen4.get("ARMADA_IRQ_CORES") == "''")
+check("device-env Gen4 middle", gen4.get("ARMADA_MIDDLE_CORES") == "0-5")
+check("device-env Odin3 has no middle group", odin3.get("ARMADA_MIDDLE_CORES") == "''")
+gen5 = {
+    "ARMADA_BIG_CORES": "0-7", "ARMADA_MIDDLE_CORES": "0-5", "ARMADA_PRIME_CORES": "6-7",
+}
+for device, topology in (("Gen4", gen4), ("Gen5", gen5)):
+    check(f"{device} big preference selects only middle cores",
+          ap.sanitize_perf({"cores": "big", "gamescopeCores": "big"}, topology) ==
+          {"cores": list(range(6)), "gamescopeCores": list(range(6))})
+    check(f"{device} all and prime retain their masks",
+          ap.sanitize_perf({"cores": "all", "gamescopeCores": "prime"}, topology) ==
+          {"cores": ALL, "gamescopeCores": [6, 7]})
+    check(f"{device} custom core order is preserved",
+          ap.resolve_cores("7,2-4", topology) == [7, 2, 3, 4])
+check("Odin3 still resolves the broad big group",
+      ap.resolve_cores("big", {"ARMADA_BIG_CORES": odin3["ARMADA_BIG_CORES"]}) == ALL)
 # The profile must not hard-assign CPU vars, so custom and explicitly empty
 # environment overrides survive.
 gen4_override = run_device_env("Lenovo Legion Y700 Gen4", {
     "ARMADA_BIG_CORES": "4-7", "ARMADA_PRIME_CORES": "7",
-    "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
+    "ARMADA_MIDDLE_CORES": "", "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
 })
 check("device-env Gen4 custom big survives",
       gen4_override.get("ARMADA_BIG_CORES") == "4-7")
 check("device-env Gen4 custom prime survives",
       gen4_override.get("ARMADA_PRIME_CORES") == "7")
+check("device-env Gen4 explicit-empty middle falls back to configured big",
+      gen4_override.get("ARMADA_MIDDLE_CORES") == "''" and
+      ap.resolve_cores("big", dict(gen4_override, ARMADA_MIDDLE_CORES="")) == [4, 5, 6, 7])
+with _mock.patch.dict(os.environ, {
+    "ARMADA_DEVICE_DIR": devices_dir, "ARMADA_MODEL": "Lenovo Legion Y700 Gen4",
+    "ARMADA_MIDDLE_CORES": "5,0-4",
+}), _mock.patch.object(ap, "DEVICE_ENV_HELPER", device_env_script):
+    check("device-env Gen4 explicit middle order survives",
+          ap.resolve_cores("big") == [5, 0, 1, 2, 3, 4])
 check("device-env Gen4 explicit-empty little survives",
       gen4_override.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 explicit-empty irq survives",
@@ -1018,8 +1055,8 @@ finally:
 sys.path.insert(0, os.path.join(ROOT, "decky/freedom-control/decky/armada-control/py_modules"))
 from armada_control import power as plugin_power
 
-plugin_power.FACTORY_POWER_CONFIG = plugin_power.Path(factory)
-plugin_power.POWER_CONFIG = plugin_power.Path(os.path.join(WORK, "etc-armada-power.conf"))
+plugin_power.FACTORY_POWER_CONFIG = pathlib.Path(factory)
+plugin_power.POWER_CONFIG = pathlib.Path(os.path.join(WORK, "etc-armada-power.conf"))
 data = plugin_power.parse_power()
 factory_data = plugin_power.parse_power(plugin_power.FACTORY_POWER_CONFIG)
 check("plugin exposes the shipped eco governor unmodified",

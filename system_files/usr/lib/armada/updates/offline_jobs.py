@@ -504,6 +504,9 @@ class OfflineJobManager:
             self.store.update_receipt(
                 session, self._dispatch_failed(session, current, exc))
 
+    def info(self):
+        return self.store.info()
+
     def submit_prepare(self, sessionId):
         with self.store.session_lock(sessionId) as session:
             receipt = self.store.read_receipt(session)

@@ -1,0 +1,182 @@
+From 535cdd1b84b9097e3410b3ee22f0cf768a713de8 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 26 Oct 2026 21:24:15 -0400
+Subject: [PATCH] sensor: fail an open that is never confirmed
+
+An open finished only when a configuration or measurement report
+arrived. If none came, the open never completed and the sync wrappers
+waited forever. When the enable request failed, the task was freed
+while its report handler stayed connected, so a later report used the
+freed task.
+
+Give the open a deadline in the task's context, finish it through one
+path whichever of the report, the failed request or the deadline comes
+first, and log the request error before handing it to the task. While
+an open is pending, ignore reports other than its own confirmation and
+refuse a second open.
+
+Preserve the existing service-discovery deadline in the pinned source.
+---
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -24,6 +24,8 @@
+ 
+ #define MAX_RETRIES 100
+ #define SENSOR_SERVICE_TIMEOUT_S 30
++/* Matches the QMI request timeout in libssc-client.c */
++#define OPEN_TIMEOUT_S 10
+ 
+ enum {
+ 	PROP_NAME = 1,
+@@ -63,6 +65,8 @@
+ 	gboolean service_available;
+ 	guint service_retries;
+ 	guint discovery_timeout_id;
++	ReportReceivedContext *open_ctx;
++	GSource *open_timeout;
+ } SSCSensorPrivate;
+ 
+ static void async_initable_iface_init (GAsyncInitableIface *iface);
+@@ -166,16 +170,61 @@
+ 	return g_task_propagate_boolean (G_TASK (result), error);
+ }
+ 
++/* Finish a pending open exactly once, whichever of its events comes first */
++static void
++open_complete (SSCSensor *self, GError *error)
++{
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (self);
++	ReportReceivedContext *ctx = priv->open_ctx;
++
++	if (!ctx) {
++		g_clear_error (&error);
++		return;
++	}
++
++	priv->open_ctx = NULL;
++	if (priv->open_timeout) {
++		g_source_destroy (priv->open_timeout);
++		g_clear_pointer (&priv->open_timeout, g_source_unref);
++	}
++	if (priv->report_id) {
++		g_signal_handler_disconnect (priv->client, priv->report_id);
++		priv->report_id = 0;
++	}
++
++	if (error)
++		g_task_return_error (ctx->task, error);
++	else
++		g_task_return_boolean (ctx->task, TRUE);
++	g_clear_object (&ctx->task);
++	g_slice_free (ReportReceivedContext, ctx);
++}
++
++static gboolean
++open_timeout (gpointer user_data)
++{
++	SSCSensor *self = SSC_SENSOR (g_task_get_source_object (G_TASK (user_data)));
++
++	open_complete (self, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
++						  "Sensor did not confirm it was enabled"));
++	return G_SOURCE_REMOVE;
++}
++
+ static void
+ sensor_open_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
+ {
+-	GTask *task = G_TASK (user_data);
++	g_autoptr (GTask) task = G_TASK (user_data);
++	SSCSensor *sensor = SSC_SENSOR (g_task_get_source_object (task));
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (sensor);
+ 	GError *error = NULL;
+ 
+ 	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_task_return_error (task, error);
+-		g_clear_object (&task);
+ 		g_debug ("Sensor enable request failed: %s", error->message);
++		/* A report or the timeout may have finished this open already */
++		if (priv->open_ctx && priv->open_ctx->task == task)
++			open_complete (sensor, error);
++		else
++			g_error_free (error);
+ 		return;
+ 	}
+ 
+@@ -204,6 +253,13 @@
+ 		return;
+ 	}
+ 
++	if (priv->open_ctx) {
++		g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PENDING,
++					 "Sensor is already being opened");
++		g_object_unref (task);
++		return;
++	}
++
+ 	g_info ("Enabling sensor (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT ") in '%s' mode", priv->uid_high, priv->uid_low, priv->stream_type == SSC_STREAM_TYPE_CONTINUOUS? "continuous" : "on-change");
+ 
+ 	/*
+@@ -239,6 +295,10 @@
+ 	ctx = g_slice_new (ReportReceivedContext);
+ 	ctx->task = task;
+ 	ctx->sensor = self;
++	priv->open_ctx = ctx;
++	/* Runs in the task's context, like its other callbacks */
++	priv->open_timeout = g_timeout_source_new_seconds (OPEN_TIMEOUT_S);
++	g_task_attach_source (task, priv->open_timeout, open_timeout);
+ 
+ 	/* Start listening for report signals */
+ 	priv->report_id = g_signal_connect (priv->client,
+@@ -253,7 +313,7 @@
+ 			 buf,
+ 			 g_task_get_cancellable (task),
+ 			 (GAsyncReadyCallback)sensor_open_ready,
+-			 task);
++			 g_object_ref (task));
+ }
+ 
+ gboolean
+@@ -287,6 +347,10 @@
+ 
+ 	priv = ssc_sensor_get_instance_private (ctx->sensor);
+ 
++	/* An open only waits for its sensor to confirm it is enabled */
++	if (ctx == priv->open_ctx && msg_id != SSC_MSG_RESPONSE_ENABLE_REPORT &&
++	    msg_id != SSC_MSG_REPORT_MEASUREMENT && msg_id != SSC_MSG_REPORT_MEASUREMENT_PROXIMITY)
++		return;
+ 
+ 	/* Discover response */
+ 	if (uid_high == SSC_SENSOR_UID_SUID_HIGH && uid_low == SSC_SENSOR_UID_SUID_LOW && msg_id == SSC_MSG_RESPONSE_SUID) {
+@@ -474,13 +538,8 @@
+ 		g_debug ("  sample-rate: %f Hz", config_msg->has_sample_rate ? config_msg->sample_rate : 0.0);
+ 
+ 		/* Configuration updated, complete task and stop listening */
+-		if (ctx->task) {
+-			g_clear_signal_handler (&priv->report_id, self);
+-			g_clear_handle_id (&priv->discovery_timeout_id, g_source_remove);
+-			g_task_return_boolean (ctx->task, TRUE);
+-			g_clear_object (&ctx->task);
+-			g_slice_free (ReportReceivedContext, ctx);
+-		}
++		if (ctx == priv->open_ctx)
++			open_complete (ctx->sensor, NULL);
+ 
+ 		ssc_config_response__free_unpacked (config_msg, NULL);
+ 		return;
+@@ -493,13 +552,8 @@
+ 	} else if (uid_high == priv->uid_high && uid_low == priv->uid_low && (msg_id == SSC_MSG_REPORT_MEASUREMENT || msg_id == SSC_MSG_REPORT_MEASUREMENT_PROXIMITY)) {
+ 		g_debug ("Measurement received for '%s' sensor (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT "), assuming enabled", priv->data_type, priv->uid_high, priv->uid_low);
+ 
+-		if (ctx->task) {
+-			g_clear_signal_handler (&priv->report_id, self);
+-			g_clear_handle_id (&priv->discovery_timeout_id, g_source_remove);
+-			g_task_return_boolean (ctx->task, TRUE);
+-			g_clear_object (&ctx->task);
+-			g_slice_free (ReportReceivedContext, ctx);
+-		}
++		if (ctx == priv->open_ctx)
++			open_complete (ctx->sensor, NULL);
+ 	}
+ }
+ 

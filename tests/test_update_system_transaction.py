@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 import uuid
@@ -23,6 +24,7 @@ for entry in (ROOT / 'system_files/usr/lib/armada', ROOT / 'tests'):
 
 import armada_os
 import test_update_boot_writer as wf
+import test_update_offline_prepare as offline_fixture
 import test_update_slot_activation as af
 import test_update_trial_store as jf
 from updates import (
@@ -34,6 +36,7 @@ from updates import (
     deployment_store,
     image_source,
     offline_boot_writer,
+    package_contract,
     physical_slots,
     runtime_health,
     system_transaction as tx_mod,
@@ -347,6 +350,42 @@ class SystemTransactionTests(unittest.TestCase):
                         self.assertEqual(record.transaction_uuid,
                                          uuid.UUID(status['transactionId']).bytes)
                         act_test._assert_all_closed(case)
+
+    def test_online_and_local_package_bind_the_same_authenticated_target(self) -> None:
+        with tempfile.TemporaryDirectory() as key_dir:
+            offline = offline_fixture.OfflinePrepareTest()
+            offline.priv_key, offline.pub_key = offline_fixture.release_fixture._generate_keypair(
+                Path(key_dir), 'shared-source')
+            document, signature, _ = offline._signed_package()
+            package = package_contract.load_package(
+                document, signature, trusted_key=offline.pub_key)
+
+            with ExitStack() as stack:
+                _, _, _, _, root, work = self._prepare(stack)
+                stack.enter_context(mock.patch.object(
+                    image_source, 'fetch_online_image', return_value={
+                        'package': package,
+                        'commit': package['ostreeCommit'],
+                        'originRef': offline_fixture.ORIGIN_REF,
+                    }))
+                online = self._run(root, work)
+                online_plan = json.loads((work / 'plan.json').read_bytes())
+                online_target = dict(deployment_store.append_verified_deployment.call_args.kwargs)
+
+            with offline._case(document=document, signature_b64=signature) as env:
+                local = env.run()
+                local_plan = json.loads((env.work / 'plan.json').read_bytes())
+                local_target = dict(env.deploy.call_args.kwargs)
+                env.assert_untouched()
+
+        self.assertEqual(online['newDeployment'], local['newDeployment'])
+        for key in ('releaseId', 'version', 'sourceRevision', 'ociDigest', 'ostreeCommit'):
+            self.assertEqual(online_plan[key], local_plan[key], key)
+        self.assertEqual(local['bootWriteState'], 'not_started')
+        online_target.pop('sysroot_path')
+        local_target.pop('sysroot_path')
+        self.assertEqual(online_target, local_target)
+        self.assertEqual(local_target['target_commit'], package['ostreeCommit'])
 
     def test_online_transaction_supplies_current_commit(self) -> None:
         with ExitStack() as stack:
@@ -724,8 +763,57 @@ class SystemTransactionTests(unittest.TestCase):
             self.assertIsNone(store.load(
                 case.journal.fd, case.journal.part, case.board).record)
 
+    def test_journal_descriptor_barrier_failure_fails_closed(self) -> None:
+        # The barrier flushes the descriptor before the first journal byte is
+        # written.  If it fails nothing may be written, so the transaction is
+        # safely restorable rather than ambiguous.
+        with ExitStack() as stack:
+            act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
+            running = 'ab'[case.current]
+            inactive = 'ab'[1 - case.current]
+            running_before = self._boot_bytes(case, running, 512)
+            inactive_before = self._boot_bytes(case, inactive, 512)
+            real_fsync = os.fsync
+            journal_ino = os.fstat(case.journal.fd).st_ino
+            calls = {'n': 0}
+
+            def fail_first_journal_fsync(fd):
+                if os.fstat(fd).st_ino == journal_ino:
+                    calls['n'] += 1
+                    if calls['n'] == 1:
+                        raise OSError(
+                            errno.EIO, 'simulated descriptor barrier failure')
+                return real_fsync(fd)
+
+            stack.enter_context(mock.patch.object(
+                store.os, 'fsync', side_effect=fail_first_journal_fsync))
+            with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
+                self._run(sysroot, work)
+            res = ctx.exception.result
+            self.assertEqual(calls['n'], 1)
+            self.assertEqual(res['state'], 'failed')
+            self.assertFalse(res['requiresReboot'])
+            self.assertEqual(res['bootWriteState'], 'restored')
+            self.assertEqual(res['bootRestoreState'], 'restored')
+            self.assertEqual(res['slotResults'][inactive]['status'], 'restored')
+            self.assertEqual(self._boot_bytes(case, inactive, 512), inactive_before)
+            self.assertEqual(self._boot_bytes(case, running, 512), running_before)
+            self.assertIsNone(store.load(
+                case.journal.fd, case.journal.part, case.board).record)
+            self.assertEqual(
+                os.pread(case.journal.fd, rec.RECORD_BYTES,
+                         store.REGION_OFFSET + rec.TAIL_OFFSET_A),
+                bytes(rec.RECORD_BYTES),
+            )
+            self.assertEqual(
+                os.pread(case.journal.fd, rec.RECORD_BYTES,
+                         store.REGION_OFFSET + rec.TAIL_OFFSET_B),
+                bytes(rec.RECORD_BYTES),
+            )
+
     def test_journal_marker_fsync_failure_is_ambiguous(self) -> None:
-        # The very first journal fsync flushes the logical-empty marker before
+        # The descriptor durability barrier is the first journal fsync and
+        # succeeds.  The second one flushes the logical-empty marker before
         # copy A is touched, so no record can be durable yet.
         with ExitStack() as stack:
             act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
@@ -734,10 +822,14 @@ class SystemTransactionTests(unittest.TestCase):
             running_before = self._boot_bytes(case, running, 512)
             real_fsync = os.fsync
             journal_ino = os.fstat(case.journal.fd).st_ino
+            calls = {'n': 0}
 
             def fail_journal_fsync(fd):
                 if os.fstat(fd).st_ino == journal_ino:
-                    raise OSError(errno.EIO, 'simulated journal fsync failure')
+                    calls['n'] += 1
+                    if calls['n'] == 2:
+                        raise OSError(
+                            errno.EIO, 'simulated journal fsync failure')
                 return real_fsync(fd)
 
             stack.enter_context(mock.patch.object(
@@ -745,6 +837,7 @@ class SystemTransactionTests(unittest.TestCase):
             with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
                 self._run(sysroot, work)
             res = ctx.exception.result
+            self.assertEqual(calls['n'], 2)
             self.assertEqual(res['state'], 'recovery_required')
             self.assertFalse(res['requiresReboot'])
             self.assertEqual(res['bootWriteState'], 'uncertain')
@@ -770,9 +863,10 @@ class SystemTransactionTests(unittest.TestCase):
             )
 
     def test_journal_record_fsync_failure_after_marker_is_ambiguous(self) -> None:
-        # The marker fsync succeeds and only the record fsync fails, so the
-        # PREPARED bytes are visible in copy A while their durability is
-        # unproven.  That is ambiguous, never a committed or restorable state.
+        # The descriptor barrier and marker fsyncs succeed and only the third
+        # journal fsync (the record) fails, so the PREPARED bytes are visible
+        # in copy A while their durability is unproven.  That is ambiguous,
+        # never a committed or restorable state.
         with ExitStack() as stack:
             act_test, case, trust, candidates, sysroot, work = self._prepare(stack)
             running = 'ab'[case.current]
@@ -782,19 +876,19 @@ class SystemTransactionTests(unittest.TestCase):
             journal_ino = os.fstat(case.journal.fd).st_ino
             calls = {'n': 0}
 
-            def fail_second_journal_fsync(fd):
+            def fail_third_journal_fsync(fd):
                 if os.fstat(fd).st_ino == journal_ino:
                     calls['n'] += 1
-                    if calls['n'] == 2:
+                    if calls['n'] == 3:
                         raise OSError(errno.EIO, 'simulated record fsync failure')
                 return real_fsync(fd)
 
             stack.enter_context(mock.patch.object(
-                store.os, 'fsync', side_effect=fail_second_journal_fsync))
+                store.os, 'fsync', side_effect=fail_third_journal_fsync))
             with self.assertRaises(tx_mod.SystemTransactionError) as ctx:
                 self._run(sysroot, work)
             res = ctx.exception.result
-            self.assertEqual(calls['n'], 2)
+            self.assertEqual(calls['n'], 3)
             self.assertEqual(res['state'], 'recovery_required')
             self.assertFalse(res['requiresReboot'])
             self.assertEqual(res['bootWriteState'], 'uncertain')

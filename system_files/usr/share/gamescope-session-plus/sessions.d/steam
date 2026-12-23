@@ -31,9 +31,20 @@ function short_session_recover {
 }
 
 function post_gamescope_start {
+	local server
+	if [[ "${ARMADA_DEVICE_ID:-}" == lenovo-tb322fc || "${ARMADA_DEVICE_ID:-}" == lenovo-tb323fu ]] &&
+		server=$(LC_ALL=C /usr/bin/xprop -root GAMESCOPE_XWAYLAND_SERVER_ID 2>/dev/null) &&
+		[[ "$server" == 'GAMESCOPE_XWAYLAND_SERVER_ID(CARDINAL) = 0' ]]; then
+		/usr/bin/xprop -root -f GAMESCOPE_STEAM_MAX_HEIGHT 32c -set GAMESCOPE_STEAM_MAX_HEIGHT 1200 ||
+			printf '%s\n' 'Could not set the Steam UI height limit.' >&2
+	fi
+
 	# Run steam-tweaks if exists
 	if command -v steam-tweaks > /dev/null; then
 		steam-tweaks
+	fi
+	if [[ ( "${ARMADA_DEVICE_ID:-}" == lenovo-tb322fc || "${ARMADA_DEVICE_ID:-}" == lenovo-tb323fu ) && -n "${ARMADA_Y700_GAME_RESOLUTIONS:-}" ]]; then
+		/usr/bin/python3 /usr/libexec/armada/steam-game-resolutions --watch "${ARMADA_Y700_GAME_RESOLUTIONS}" &
 	fi
 }
 

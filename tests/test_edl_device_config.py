@@ -211,6 +211,8 @@ TB710FU_PROFILE = {
             "qcom/sm8650/xiaoxin/gt/adsp_dtb.mbn",
             "qcom/sm8650/xiaoxin/gt/cdsp.mbn",
             "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn",
+            "qca/hmtbtfw20.tlv",
+            "qca/hmtnv20.bin",
         ],
         "earlyDrivers": [
             "qcom_pil_info",
@@ -218,6 +220,8 @@ TB710FU_PROFILE = {
             "qcom_sysmon",
             "qcom_q6v5",
             "qcom_q6v5_pas",
+            "hci_uart",
+            "btqca",
         ],
         "firmwareSha256": {
             "qcom/sm8650/xiaoxin/gt/adsp.mbn": "cc8b25cc2216b276dba53fec5ca0f50440f725f9fc83a531dec4ffbab02c3c88",
@@ -497,6 +501,17 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
         for name in dsp:
             self.assertEqual(boot["firmwareSha256"].get(name), sums[name], name)
         self.assertIn("qcom_q6v5_pas", boot["earlyDrivers"])
+
+    def test_tb710fu_early_bluetooth_firmware(self):
+        # The shared initramfs carries hci_uart/btqca (TB322FC needs them early), so the WCN7850 is set up
+        # there too and requests its patch and NVM once; without them hci0 comes up with the ROM placeholder
+        # address before bluetoothd starts (#233).
+        configuration = HELPER.load_configuration(CONFIG_PATH)
+        boot = configuration["profiles"]["TB710FU"]["bootRequirements"]
+        for name in ("qca/hmtbtfw20.tlv", "qca/hmtnv20.bin"):
+            self.assertIn(name, boot["earlyFirmware"])
+        for driver in ("hci_uart", "btqca"):
+            self.assertIn(driver, boot["earlyDrivers"])
 
 
 class SelectionTests(unittest.TestCase):

@@ -314,6 +314,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lore.kernel.org/r/20260729110455.641256-1-kuldeep.singh@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20260729110455.641256-1-kuldeep.singh@oss.qualcomm.com
   notes: Refreshed only its include context for Linux 7.2; runtime-PM and interconnect behavior is unchanged.
+- `patches/0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch`
+  source: https://github.com/armada-os/armada/pull/799
+  upstream: local
+  notes: Keep received state across ordinary SSR-ACK interrupts so remote sensor notifications are not interpreted as restart edges.
 - `patches/0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch`
   source: https://github.com/ROCKNIX/distribution/commit/f955f5b6137554253e4d52bbe72f9b4936fb253d
   upstream: not submitted
@@ -347,6 +351,30 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://lkml.iu.edu/2610.2/01240.html
   upstream: https://lkml.iu.edu/2610.2/01240.html
   notes: Backport Joonhoe Kim's UFS clock-scaling/device-command deadlock fix to 7.2.6, with context refreshed. Acquire the clock-scaling lock (and write-booster mutex where needed) before quiescing the shared tagset; unquiesce before releasing the locks, including error cleanup.
+- `patches/0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch`
+  source: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
+  upstream: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
+- `patches/0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch`
+  source: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
+  upstream: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
+- `patches/0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch`
+  source: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
+  upstream: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
+- `patches/0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch`
+  source: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
+  upstream: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
+- `patches/0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch`
+  source: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
+  upstream: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
+- `patches/0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch`
+  source: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
+  upstream: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
+- `patches/0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch`
+  source: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
+  upstream: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
+- `patches/0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch`
+  source: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
+  upstream: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
 - `patches/0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch`
   source: armada
   upstream: local
@@ -436,6 +464,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch`
   source: armada
   upstream: local
+- `patches/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch`
+  source: https://github.com/armada-os/armada/pull/758
+  upstream: local
+  notes: Propagate firmware errors from the charge threshold setters so a failed request is visible to userspace.
 - `patches/0900-power-supply-qcom-battmgr-log-usb-adapter-type.patch`
   source: armada
   upstream: local
@@ -826,7 +858,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0505-arm64-emulate-unaligned-atomics.patch`
   source: https://github.com/bylaws/linux/commit/7ae989a43ae7e3cb8007ac21c28dacc24c9d8320
   upstream: unknown
-  notes: Rebased patch context for Linux 7.2.3 and Armada's compat-input patch; the unaligned-atomic handler is unchanged.
+  notes: Rebased patch context for Linux 7.2.3 and Armada's compat-input patch; the strict split-lock semaphore is a mutex that fails page faults fast, and split operations probe both halves for write first and undo the first half when the second cannot be stored.
 - `patches/0505a-arm64-unaligned-atomics-cover-the-load128-store-exclusive.patch`
   source: armada
   upstream: local
@@ -864,6 +896,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8750-lenovo-elden.dts.patch`
   source: armada
   notes: Runtime RAM and simplefb template; disables the unverified fixed reservations and enables the runtime SMMU preserved-mapping handoff from `0146`. The panel node also reports rotation 270 for the fixed landscape-right startup profile. Iris additionally selects the signed firmware from the same device's Android vendor_a (ZUXOS_1.5.10.259_260611_PRC), SHA-256 9f6352d526f39bc3f25b6d670ba9f4a18ebd9dea57e043683b70a301e22ee6c7.
+- `dts/sm8750-lenovo-elden.haptics.patch`
+  source: armada
+  upstream: local
+  notes: Adds the AW86927 fallback compatible to both AW86937 haptic controllers on Elden so the driver can probe them.
+- `dts/sm8750-lenovo-elden.cdsp.patch`
+  source: armada
+  upstream: local
+  notes: Enable the Elden cDSP with split Lenovo firmware staged by tb322fc-cdsp-prepare. Expand the SM8750 FastRPC masks into 53 unique stream IDs across 11 banks for the preserved SMMU mappings in 0146. Bank 14 owns the shared 0x0c2e entry.
 - `patches/0147-power-sequencing-qcom-wcn-add-wcn7861-pmu.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323e99a4623dae73d/drivers/power/sequencing/pwrseq-qcom-wcn.c
   upstream: unknown
@@ -932,6 +972,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Gen5 TB323FU NT36536 pen-as-tablet change, imported byte-for-byte as original `patches/0053`.
+- `patches/0167-input-nt36536-fix-panel-suspend-and-resume.patch`
+  source: ArmadaOS Freedom
+  upstream: local
+  notes: Sends the Novatek deep-sleep command before panel unprepare and enables input only after a successful firmware load and REK check. Reports SPI errors separately from firmware timeouts.
+
 - `patches/0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
@@ -968,6 +1013,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Baldur CPU idle and topology rebase of the pinned tree's legacy 0031, 0106, 0117 and 0118 onto the 7.2.6 preimages; every other machine is unchanged.
+- `patches/0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
+  upstream: unknown
+  notes: Boot-only alternative to 1043 for isolated TB323FU trials. Preserve the existing runtime guard by default and require the cluster gate to be closed at probe before allowing system-domain runtime idle.
 - `patches/0177-power-supply-battmgr-baldur-usb-current.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/8bf7d9240bb97353f4c6dca53e4a65c18ade7bcf
   upstream: unknown
@@ -1016,6 +1065,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Merges runtime fixes 1022 and 1023 and the three band-index corrections of reg-three-fix.diff.txt onto the unified ath12k scan lifecycle. WCN7860 on Baldur and Elden splits range scans at the firmware boundary and runs associated scans as drained TX batches, and firmware recovery takes over an interrupted TX pause. Elden needs this extension after the WCN7860 support and firmware-initialization patches switch it from the older `PEACH/hw2.0` firmware path to the newer `WCN7860/hw2.0` firmware. The extension retains the WCN7860 HW2.0, single-pdev, single-radio and DBS_OR_SBS guards; other machines and hardware keep the existing scan path.
+- `patches/0188a-wifi-ath12k-fix-range-scan-cancellation.patch`
+  source: armada
+  upstream: local
+  notes: Reset the completion flag on each WCN7860 scan batch and stop queuing batches when a scan is cancelled between them. This lets mac80211 retire the scan when Wi-Fi is disabled before suspend.
 - `patches/0189-Bluetooth-qca-baldur-brahma.patch`
   source: armada
   upstream: local
@@ -1096,6 +1149,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   upstream: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
   notes: Verbatim upstream backport. Releases the step-wise governor's vote when a trip point is cleared, so the governor no longer holds a stale cooling state. Fixes a vote leak only; cooling maps and thermal policy are unchanged.
+- `patches/0207a-thermal-disable-passive-trip-votes.patch`
+  source: armada
+  upstream: local
+  notes: Lets step-wise withdraw a disabled passive trip's cooling votes immediately. Adds an explicit sysfs command so callers can detect old kernels without leaving stale votes.
 - `patches/0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/c3d5afb
   upstream: https://lore.kernel.org/all/20261117052112.32527-2-xiaqinghuan@mail.ustc.edu.cn/
@@ -1312,6 +1369,30 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Rechecks an inconclusive OFF status after successful power-off or failed power-on. Holds the provider runtime PM reference in the retry worker, releases votes after confirming OFF, and drains work before provider teardown.
+- `patches/0255-clk-qcom-gcc-sm8750-retain-usb-power-domains.patch`
+  source: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
+  upstream: https://lore.kernel.org/r/20261110213346.1359-1-tvlad744@gmail.com
+  notes: Original Linux submission by Vladyslav Tymoshchuk, currently still under review rather than merged. Keeps the SM8750 USB controller and PHY GDSCs in retention across s2idle; upstream testing covered a OnePlus Pad 3 with USB storage in host mode and device-mode NCM. Hunk context is adapted to Linux 7.2.6 with no behavior change. Reviewed-by: Abel Vesa. The author disclosed Claude assistance for the analysis and initial patch draft.
+- `patches/0256-power-supply-battmgr-elden-ibus-total.patch`
+  source: armada
+  upstream: local
+  notes: Adds the stock TB322FC vendor charger's read-only `IBUS_TOTAL` request to the Elden USB current path. Verified on the long-edge port at low load and under charge-pump fast charging. Remains opt-in pending short-edge, bypass and resume testing.
+- `patches/0257-power-supply-battmgr-elden-usb-input-power.patch`
+  source: armada
+  upstream: local
+  notes: Selects the physical USB-C input with the UCSI sink state and reports USB VBUS and input power using the selected voltage plus IBUS_TOTAL. On Elden the firmware's WLS voltage slot is the second USB-C input. Uses the same opt-in as 0256.
+- `patches/0258-power-supply-battmgr-elden-charge-protection-switch.patch`
+  source: armada
+  upstream: local
+  notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+- `patches/0263-remoteproc-qcom-manage-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Register SM8750 SoCCP through PAS ID 51 and retain its boot interconnect vote until the hardware reports D3 during suspend preparation.
+- `patches/0264-arm64-dts-qcom-describe-sm8750-soccp.patch`
+  source: armada
+  upstream: https://github.com/armada-os/armada/pull/723
+  notes: Describe the SoCCP, its SMP2P edge and D-state register. The board DTS enables the nodes for Elden and the staging service supplies the firmware from the tablet's stock modem partition.
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
@@ -1397,3 +1478,111 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: TDM BE fixup (4ch/S32) and DSP_B/IB_NF CPU format for `lenovo,tb710fu-sndcard` only. The TDM endpoint has no bit-clock inversion setting, so IB_NF is sent as plain DSP_B; the values match what the vendor userspace programs.
+- `patches/0750-ASoC-qcom-harden-audioreach-teardown.patch`
+  source: armada
+  upstream: local
+  notes: Stop the capture frontend during hw_free, serialize shared graph references, and match STOP and UNMAP replies by opcode and transaction token. Propagate capture FE hw_free errors through DPCM and retain BE resources until cleanup succeeds. Keep the component-wide hw_params mark operation-scoped; delayed recovery retries all FE components for the current substream. Shared AudioReach code; persistent DSP failure still limits callback lifetime guarantees after final teardown.
+- `patches/0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch`
+  source: armada
+  upstream: local
+  notes: Defer DAPM DPCM route updates while any FE direction has an unresolved hw_free failure. Retry interrupted links before reconciling the current graph after FE cleanup or close, or when an affected FE prepares. Track released running and paused references per link so a partial STOP or rollback can be retried without touching references held by other FEs. On a connection failure, remove only links created by that operation and restore reused links. Keep ordinary PCM STOP best-effort and retry a failed BE STOP before reusing the backend.
+- `patches/0167a-Input-nt36536-order-panel-follower-lifetime.patch`
+  source: armada
+  upstream: local
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0167b-Input-drm-add-baldur-double-tap-screen-wake.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0208h-Input-aw86927-stop-queuing-after-close.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0222b-Input-aw86927-upgrade-0222-to-v4-open-close-guard.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0208i-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0240-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch
+  upstream: unknown
+  notes: Corrects AW8693x AUTO_BST to PLAYCFG3 bit 4, clears BRK_BST_MD separately and uses software VBAT mode for all models. Applied after the 0208h close guard.
+- `patches/0208j-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0242-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch
+  upstream: unknown
+  notes: Adds the AW86937 analog trim unlock and initialization sequence plus optional DT boost voltage parsing; other models keep their existing defaults.
+- `patches/0208k-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0243-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch
+  upstream: unknown
+  notes: Adds the 170 Hz two-wave bank, optional validated RAM firmware and native FF for AW86937 boards that explicitly select 170 Hz. Preserves memless behavior for other configurations and the 0208h close/reset lifecycle. The Freedom adaptation also queues a native STOP when suspend cannot stop the chip.
+- `patches/0208l-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y30/patches/0245-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch
+  upstream: unknown
+  notes: Stops an already playing continuous rumble before replacing it with a delayed short click; no DTS binding changes.
+- `patches/0208m-Input-aw86927-expire-standalone-AW86937-clicks.patch`
+  source: armada
+  upstream: local
+  notes: Arms the completion deadline for a standalone native click even when no continuous loop is preserved. The hardware one-shot still stops itself; only the stale software click state is expired.
+- `patches/0191b-drm-msm-baldur-update-idle-refresh-base-at-matching-vtotal.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y28/base-patches/1065-drm-msm-dpu-baldur-idle-refresh-fixes.patch#L109-L136
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0260-drm-msm-baldur-preserve-touch-idle-refresh-kicks.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y28/base-patches/1065-drm-msm-dpu-baldur-idle-refresh-fixes.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1041-ath12k-sta-ps-vif-cfg.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1032-dt-bindings-media-qcom-kaanapali-iris.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0084-media-dt-bindings-qcom-kaanapali-iris-Add-kaanapali-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1033-media-iris-size-vpu4x-av1-persistent-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0085-media-iris-add-AV1-decode-buffer-size-support-for-vp.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1034-media-iris-add-kaanapali-platform-data.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0086-media-iris-Add-platform-data-for-kaanapali.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1035-media-iris-size-vpu4x-hevc-line-buffer.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0087-media-iris-add-iris4-specific-H265-line-buffer-calcu.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0088-media-iris-Release-the-MVP-NoC-low-power-request-on-.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1037-arm64-dts-qcom-add-kaanapali-iris-node.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0089-arm64-dts-qcom-kaanapali-Add-iris-video-node.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1038-media-iris-avoid-waiting-for-irq-under-core-lock.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0112-media-iris-don-t-wait-for-the-threaded-IRQ-handler-under-co.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1039-media-iris-vpu4x-size-opb-line-buffer-for-ten-bit-output.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0111-media-iris-vpu4x-size-the-decoder-OPB-line-buffer-fo.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1040-media-iris-ignore-picture-flags-on-decoder-input.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0094-media-iris-Don-t-report-the-picture-state-on-decoder.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1041-media-iris-serialize-core-initialization-and-recovery.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y28/base-patches/1064-media-iris-cleanup-on-core-init-timeout.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/1042-media-iris-baldur-av1-clock-allowance.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y31/patches/1072-media-iris-y700-decoder-clock-policy.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0259-drm-msm-baldur-opt-in-a840-clx.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0226a-drm-msm-baldur-avoid-duplicate-active-boost.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y40/patches/1081-drm-msm-y700-active-once.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0570-pstore-ram-baldur-buffer-boot-ecc.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches/1079-pstore-ram-y700-check-the-old-data-on-a-copy-in-ordinary-memory.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.

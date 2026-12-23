@@ -4,12 +4,14 @@ import json
 import os
 import re
 import signal
+import threading
 
 import gi
 
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
+from . import _io
 from .coordinator import BusyError, Coordinator
 
 
@@ -30,6 +32,15 @@ INTROSPECTION_XML = """
     <method name="RefreshStatus">
       <arg type="s" name="component" direction="in"/>
       <arg type="s" name="jobid" direction="out"/>
+    </method>
+    <method name="SupportsLocalUpdate">
+      <arg type="b" name="supported" direction="out"/>
+    </method>
+    <method name="SubmitLocalUpdate">
+      <arg type="s" name="operation" direction="in"/>
+      <arg type="s" name="session_id" direction="in"/>
+      <arg type="s" name="acknowledgement" direction="in"/>
+      <arg type="s" name="receipt" direction="out"/>
     </method>
     <method name="StartSystemUpdate">
       <arg type="s" name="jobid" direction="out"/>
@@ -110,6 +121,7 @@ class UpdateDBusService:
         )
         self.closed = False
         self.auth_pending = 0
+        self._local_submission = None
         node_info = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
         self.registration_id = connection.register_object(
             PATH,
@@ -139,6 +151,13 @@ class UpdateDBusService:
                 invocation.return_value(GLib.Variant("(s)", (status,)))
             except Exception as exc:
                 invocation.return_dbus_error(FAILED_ERROR, str(exc))
+            return
+
+        if method_name == "SupportsLocalUpdate":
+            invocation.return_value(GLib.Variant("(b)", (True,)))
+            return
+        if method_name == "SubmitLocalUpdate":
+            self._submit_local_update(sender, parameters, invocation)
             return
 
         channel = None
@@ -203,6 +222,77 @@ class UpdateDBusService:
             self.auth_pending -= 1
             invocation.return_dbus_error(FAILED_ERROR, str(exc))
 
+    def _sender_uid(self, sender):
+        reply = self.connection.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus", "GetConnectionUnixUser",
+            GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE, 5000, None,
+        )
+        return reply.unpack()[0]
+
+    def _submit_local_update(self, sender, parameters, invocation):
+        # Require the credentials of the fixed, authenticated SSH endpoint.
+        # Also enforce this here when running on a bus with different policy.
+        try:
+            if self._sender_uid(sender) != 0:
+                invocation.return_dbus_error(ACCESS_DENIED, "Local update submission requires root")
+                return
+        except GLib.Error:
+            invocation.return_dbus_error(ACCESS_DENIED, "Could not verify local update caller")
+            return
+        operation, session_id, document = parameters.unpack()
+        try:
+            if not re.fullmatch(r"[0-9a-f]{32}", session_id):
+                raise ValueError("Invalid local update session")
+            if operation == "prepare" and not document:
+                acknowledgement = None
+            elif operation == "execute" and len(document.encode("utf-8")) <= 64 * 1024:
+                acknowledgement = _io.strict_loads(document)
+                if type(acknowledgement) is not dict:
+                    raise ValueError("Recovery acknowledgement must be a JSON object")
+            else:
+                raise ValueError("Invalid local update operation or acknowledgement")
+        except (TypeError, ValueError) as exc:
+            invocation.return_dbus_error(INVALID_ARGS, str(exc))
+            return
+        if self._local_submission is not None:
+            invocation.return_dbus_error(BUSY_ERROR, "A local update submission is in progress")
+            return
+
+        # Session locks and detached-job dispatch can take a while. Keep one
+        # submission in flight without queuing work on the D-Bus main loop.
+        worker = threading.Thread(
+            target=self._run_local_submission,
+            args=(invocation, operation, session_id, acknowledgement),
+            name="armada-local-update-submit",
+        )
+        self._local_submission = worker
+        try:
+            worker.start()
+        except RuntimeError as exc:
+            self._local_submission = None
+            invocation.return_dbus_error(FAILED_ERROR, str(exc))
+
+    def _run_local_submission(self, invocation, operation, session_id, acknowledgement):
+        try:
+            receipt = self.coordinator.submit_local_update(operation, session_id, acknowledgement)
+            result = json.dumps(receipt, allow_nan=False)
+        except Exception as exc:
+            GLib.idle_add(self._local_submission_finished, invocation, None, str(exc))
+        else:
+            GLib.idle_add(self._local_submission_finished, invocation, result, None)
+
+    def _local_submission_finished(self, invocation, result, error):
+        self._local_submission = None
+        if self.closed:
+            invocation.return_dbus_error(FAILED_ERROR, "Service is closing")
+        elif error is not None:
+            invocation.return_dbus_error(FAILED_ERROR, error)
+        else:
+            invocation.return_value(GLib.Variant("(s)", (result,)))
+        return GLib.SOURCE_REMOVE
+
     def _authorization_finished(
         self, invocation, component, operation, allowed, error, channel=None,
         checksum=None
@@ -239,6 +329,9 @@ class UpdateDBusService:
             return
         self.closed = True
         self.connection.unregister_object(self.registration_id)
+        worker = self._local_submission
+        if worker is not None:
+            worker.join()
         self.coordinator.close()
 
 

@@ -115,6 +115,18 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 也可以手动启动 [`Build EDL package`](../.github/workflows/build-edl-package.yml)：它接收与配方相同的四个值，按指定修订递归检出子模块，并运行同样的全机型构建，把分卷、`parts.json`、`SHA256SUMS` 和部署包 README 以 `ArmadaOS-Freedom-<version>-preview`（旧版已完成构建则为 `edl-package-<运行编号>`）上传。
 
+全新安装默认选择稳定版更新渠道，适用于所有来源渠道的安装包。已安装镜像保留签名来源，离线升级和系统更新保留设备原有的渠道选择。对外提供全新安装包前，应先发布并验证签名稳定版更新源；缺少稳定版清单时设备不会回退到预览版。
+
+## 在合并前离线测试 PR
+
+面向 `main` 的 PR（包括 fork）在成功构建系统镜像后，会上传一个**未签名候选包**。不要在安装助手中选这个候选包。维护者在普通 PR 评审中对当前提交点击 **Approve** 后，CI 自动签署离线测试包；不需要再批准单独的签名部署。先批准再完成构建，或先完成构建再批准，都会启动签名。
+
+批准必须对应 PR 当前 head 提交，批准者必须具有仓库写权限。PR 更新后，需要重新构建并由维护者批准新提交。签名前和贴链接前，工作流都会重新查询 PR、评审和候选产物，旧提交的批准不能用于新提交。
+
+签名成功后，PR 评论会给出 `armada-offline-test-pr…` 的 ZIP 下载链接。登录 GitHub 下载后，在最新版 Windows 安装助手的「离线升级」中打开 ZIP。测试包适用于已采用 `ARMADA_BOOT` 启动布局、更新器至少为 `0.8.2` 的支持机型。它不能用来首次安装，不会创建 Release 或修改正式更新渠道；只在测试设备上使用。
+
+此流程直接使用仓库已有的 `SIGNING_SECRET` 与 `SIGNING_PASSWORD`，与正式包使用同一把密钥，不新增签名环境或凭据。签名工作流只检出 `main` 上的工具，把 PR 候选包作为数据处理；不会在持有密钥的任务里执行 PR 中的代码。
+
 ## 发布更新渠道
 
 镜像自带 `/etc/armada/updates/channels.json`，把每个渠道指向 `update-channels` 分支上的签名文档：`https://raw.githubusercontent.com/ArmadaOS-Freedom/armadaos-freedom/update-channels/<渠道>.json` 及其 `.json.sig`。三个渠道都会列出，但只有运维人员真正发布后渠道才可用：设备拉取该文档并校验签名，不会回退到其它渠道或来源。
@@ -123,6 +135,9 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 1. 构建部署包：`main` 上的 `Build images`，或手动运行 `Build EDL package`。
 2. 用已完成的运行编号和 `testing` 运行 **Publish update channel**。它会确认该运行属于本仓库、已成功，并产出了恰好一个部署包产物：`ArmadaOS-Freedom-<version>-preview`（其版本须与已签名部署包一致）或旧版 `edl-package-<运行编号>`。随后校验描述签名、分卷、分卷清单、`offline-upgrade` 能力，以及 OCI 摘要确实解析到由该源码修订构建的签名镜像。然后创建草稿 Release `<releaseId>`，上传分卷、分卷清单、描述文件和描述签名，等全部资产到位后才公开 Release，最后才签名并提交 `testing.json` 与 `testing.json.sig`。
+
+   草稿会自动附上中文更新日志、下载链接和 SHA-256 校验值。工作流从上一次签名的 `testing.json` 读取起点，以本次系统包的源码提交为终点，按主线提交整理改动。合并的 PR 使用标题，每项只列一次。首次发布时提供源码链接。续发草稿时只补充空白正文或替换旧版默认占位文案，保留手写说明。重跑不会改写已公开的 Release。
+
 3. 运行 **Promote release**，`source: testing`，`target: beta` 或 `stable`。晋升先校验已发布的源渠道文档及其描述签名，再从该渠道取得不可变的 OCI 摘要，按该摘要检视镜像，并要求其修订标签与 Cosign 签名均匹配后才写入任何标签。晋升从不读取会移动的 `:testing` 标签，因此源标签被更新的、独立构建的版本重新指向时，不会阻止晋升渠道仍然指向的旧发布。随后把目标渠道指向同一批 Release 资产。全程不重新构建；源渠道没有有效的签名发布时，会在写入任何标签之前失败。
 
 不会就地替换：已公开的 Release 必须与校验过的部署包完全一致；草稿 Release 即使是空的也会就地补全——只上传缺失的资产，已存在的资产按签名计划做哈希校验而不是覆盖；内容不一致的 Release 会直接失败。渠道文档与签名以一次提交写入 `update-channels` 分支的对应文件，更新串行执行，绝不强制推送。

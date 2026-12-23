@@ -86,17 +86,25 @@ def _rollback_binding(target):
     return f"{stateroot}/{checksum}.{serial}"
 
 
+def update_target(timeout=60):
+    """Read the update target shared with the Steam system updater."""
+    try:
+        target = command(
+            ["/bin/bash", "-c", 'source /usr/lib/armada/update-lib; armada_update_target "$(armada_booted_ref)"'],
+            timeout=timeout,
+        ).strip().split()
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        target = []
+    return tuple(target) if len(target) == 2 else ("", "")
+
+
 def snapshot():
     raw = json.loads(command(["/usr/bin/bootc", "status", "--format", "json"]))
     status = raw.get("status") or {}
     booted = deployment(status.get("booted"))
     if not booted or not booted["checksum"]:
         raise RuntimeError("No booted OSTree deployment is available")
-    try:
-        target = command(["/bin/bash", "-c", 'source /usr/lib/armada/update-lib; armada_update_target "$(armada_booted_ref)"'], timeout=60).strip().split()
-    except (subprocess.SubprocessError, RuntimeError):
-        target = []
-    repository, channel = target if len(target) == 2 else ("", "")
+    repository, channel = update_target()
     if channel == "testing":
         channel = "preview"
     state = {"booted": booted, "rollback": deployment(status.get("rollback")),

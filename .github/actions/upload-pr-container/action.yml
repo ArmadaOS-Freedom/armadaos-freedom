@@ -1,0 +1,136 @@
+name: Upload PR container image
+description: Export and upload an OCI archive as individually downloadable volumes.
+inputs:
+  tag:
+    description: PR image tag
+    required: true
+outputs:
+  ids:
+    description: Artifact IDs of the manifest and all OCI volumes
+    value: ${{ steps.artifacts.outputs.ids }}
+  attempt:
+    description: Run attempt that exported the OCI archive
+    value: ${{ steps.volumes.outputs.attempt }}
+runs:
+  using: composite
+  steps:
+    - name: Export and split the container image
+      id: volumes
+      shell: bash
+      env:
+        DISK_TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        directory=$(mktemp -d "${RUNNER_TEMP}/pr-container.XXXXXX")
+        echo "directory=${directory}" >> "${GITHUB_OUTPUT}"
+        archive="armada-container-${DISK_TAG}-attempt${GITHUB_RUN_ATTEMPT}.tar"
+        skopeo copy "oci:${RUNNER_TEMP}/chunked" "oci-archive:${directory}/${archive}"
+
+        # Keep each upload below 2 GiB and check that every part has an upload step.
+        part_bytes=$((1900 * 1024 * 1024))
+        size=$(stat -c %s "${directory}/${archive}")
+        if (( size > 4 * part_bytes )); then
+          echo "::error::The container archive needs more than four 1900 MiB upload volumes."
+          exit 1
+        fi
+        python3 -B build_files/split-package-archive.py \
+          --input "${directory}/${archive}" --output "${directory}" \
+          --part-bytes "${part_bytes}"
+        rm -- "${directory}/${archive}"
+        {
+          echo "archive=${archive}"
+          echo "count=$(( (size + part_bytes - 1) / part_bytes ))"
+          echo "attempt=${GITHUB_RUN_ATTEMPT}"
+        } >> "${GITHUB_OUTPUT}"
+
+    # A single archive upload would bundle all volumes into one large ZIP.
+    - name: Upload container volume 1
+      id: part1
+      if: ${{ steps.volumes.outputs.count >= 1 }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.001
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Upload container volume 2
+      id: part2
+      if: ${{ steps.volumes.outputs.count >= 2 }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.002
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Upload container volume 3
+      id: part3
+      if: ${{ steps.volumes.outputs.count >= 3 }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.003
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Upload container volume 4
+      id: part4
+      if: ${{ steps.volumes.outputs.count >= 4 }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.004
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Upload container volume manifest
+      id: manifest
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ steps.volumes.outputs.directory }}/${{ steps.volumes.outputs.archive }}.parts.json
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Record OCI artifact IDs
+      id: artifacts
+      shell: bash
+      env:
+        PART_COUNT: ${{ steps.volumes.outputs.count }}
+        MANIFEST_ID: ${{ steps.manifest.outputs.artifact-id }}
+        PART1_ID: ${{ steps.part1.outputs.artifact-id }}
+        PART2_ID: ${{ steps.part2.outputs.artifact-id }}
+        PART3_ID: ${{ steps.part3.outputs.artifact-id }}
+        PART4_ID: ${{ steps.part4.outputs.artifact-id }}
+      run: |
+        set -euo pipefail
+        ids=("${MANIFEST_ID}" "${PART1_ID}" "${PART2_ID}" "${PART3_ID}" "${PART4_ID}")
+        selected=("${ids[@]:0:PART_COUNT+1}")
+        for id in "${selected[@]}"; do [[ ${id} =~ ^[1-9][0-9]*$ ]]; done
+        (IFS=,; echo "ids=${selected[*]}") >> "${GITHUB_OUTPUT}"
+
+    - name: Show how to restore the archive
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.volumes.outputs.archive }}
+      run: |
+        {
+          echo '### Container image'
+          printf 'Download the `%s` volumes and `%s.parts.json` into one directory.\n\n' \
+            "${ARCHIVE}" "${ARCHIVE}"
+          echo '```bash'
+          printf "archive='%s'\n" "${ARCHIVE}"
+          cat <<'RESTORE'
+        cat -- "${archive}".[0-9][0-9][0-9] > "${archive}"
+        jq -er '.archive.sha256 + "  " + .archive.fileName' "${archive}.parts.json" | sha256sum -c -
+        RESTORE
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+    - name: Remove temporary container files
+      if: ${{ always() && steps.volumes.outputs.directory != '' }}
+      shell: bash
+      env:
+        VOLUME_DIRECTORY: ${{ steps.volumes.outputs.directory }}
+      run: rm -rf -- "${VOLUME_DIRECTORY}"

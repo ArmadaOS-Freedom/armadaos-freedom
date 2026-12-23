@@ -56,6 +56,8 @@ The current installer provides installation to internal storage; installation of
 
 To use a TF card as a game library, see [Companion tools](#companion-tools).
 
+In Gaming Mode, update or repair **Decky Loader** from Freedom's system update page. Decky's own settings may still report upstream versions, but only Freedom can install Loader updates so they stay on the selected system channel. This does not restrict updates to individual Decky plugins.
+
 ## Device support
 
 Current work covers Lenovo Legion Y700 Gen 4, Y700 Gen 5, and Xiaoxin Pad Pro GT. They share the Linux **7.2.6** kernel, with separate device trees, boot payloads and hardware configuration for each model. Check the matching guide for installation requirements, available features, and known issues.
@@ -96,6 +98,18 @@ A **TF card game library** stores games for the running system; it is separate f
 | [UU Accelerator Plugin](https://github.com/ArmadaOS-Freedom/decky-uu-accelerator) | A third-party Decky plugin for official core installation, phone pairing via QR code, and acceleration status monitoring. |
 
 For a TF game library, first allocate the card's space on Android with Smart TF Card Allocator, then configure the reserved Linux partition through Freedom Controller's TF card game-library page. Initial allocation repartitions and erases the selected card; back it up first. App migration depends on Android, device firmware and app support. These tools configure storage and do not install Linux onto the card.
+
+### Turnip drivers
+
+Stable Turnip is built in and remains the default. To try the upstream driver,
+install **Armada Experimental Turnip** from **Armada Store → Turnip Drivers**.
+In Freedom Control's game or default settings, open **Advanced → Drivers**,
+select **Armada Experimental**, then restart the game.
+
+The image no longer includes Devel or WinNative. Games still set to either old
+variant use Stable until you select another driver. Removing a selected Store
+package also falls back to Stable. The experimental package is ARM64; FEX's
+x86 Vulkan drivers remain Stable.
 
 ## Development
 
