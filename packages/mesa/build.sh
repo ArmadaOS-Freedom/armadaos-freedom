@@ -89,31 +89,6 @@ for p in ${SUBPKGS}; do
     cp $HOME/rpmbuild/RPMS/*/${p}-${MESA_VER}-*${DIST}.*.rpm /work/out/
 done
 
-TURNIP_DIR=/usr/share/armada/turnip
-build_ids="${stable_id}"
-turnip_meson=(--buildtype release --prefix /usr
-    -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm
-    -Dplatforms=x11,wayland -Dglx=disabled -Degl=disabled -Dgbm=disabled
-    -Dopengl=false -Dllvm=disabled)
-for variant in /work/variants/*/; do
-    id=$(basename "$variant")
-    src=/tmp/turnip-$id
-    /work/prepare-variant.sh "$id" "$src"
-    source_id=$(cat "$src/source-id")
-    variant_id=$(/work/turnip-build-id.sh aarch64 "${TOOLCHAIN_ID} -O2 ${turnip_meson[*]}" "${source_id}")
-    build_ids+=$'\n'"${variant_id}"
-    CFLAGS="-O2 ${ARMADA_MARCH}" CXXFLAGS="-O2 ${ARMADA_MARCH}" \
-        meson setup "$src/build" "$src" "${turnip_meson[@]}" -Dtu-build-id="${variant_id}"
-    ninja -C "$src/build"
-    out=/work/out/turnip/$id
-    install -D -m 0755 "$src/build/src/freedreno/vulkan/libvulkan_freedreno.so" "$out/aarch64/libvulkan_freedreno.so"
-    sed -E "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"${TURNIP_DIR}/${id}/aarch64/libvulkan_freedreno.so\"|" \
-        "$src/build/src/freedreno/vulkan/freedreno_icd.aarch64.json" >"$out/icd.aarch64.json"
-    grep -q "\"${TURNIP_DIR}/${id}/aarch64/libvulkan_freedreno.so\"" "$out/icd.aarch64.json"
-    install -m 0644 "$src/variant.json" "$out/variant.json"
-done
+# Stable uses the installed Mesa RPMs. Experimental Turnip comes from the Store.
 mkdir -p /work/out/turnip/stable
 printf '{"label": "Stable", "version": "%s"}\n' "${MESA_VER}" >/work/out/turnip/stable/variant.json
-
-# Two drivers sharing an identity would share a shader cache.
-[ -z "$(sort <<<"${build_ids}" | uniq -d)" ]
