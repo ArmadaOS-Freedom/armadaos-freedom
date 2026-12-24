@@ -20,7 +20,9 @@ The reference was the TB322FC Android 16 build
    brightness from sysfs. Interpolate the inverse of those readings to
    get baseline slider targets. The last baseline point is 90% (3443/4095).
 4. Interpolate linearly in lux, then multiply the baseline slider target
-   by 1.05 for TB322FC. The resulting range is 22.68% to 94.5%. At the
+   by 1.05 for TB322FC. Apply another 5% to that result from 100 to
+   3000 lux. This extra gain rises linearly from zero at 30 lux and
+   falls back to zero at 5000 lux. The range stays 22.68% to 94.5%. At the
    upper end this can exceed the Android XML's 0.85 backlight transition.
    The helper only adjusts the Steam slider and does not request HBM.
    The service needs no Android files at runtime.

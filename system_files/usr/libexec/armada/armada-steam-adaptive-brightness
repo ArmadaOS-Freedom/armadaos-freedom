@@ -78,7 +78,10 @@ def elden_brightness(lux):
         if lux <= high:
             target = start + (end - start) * (lux - low) / (high - low)
             break
-    return target * ELDEN_SLIDER_GAIN
+    # Keep the dark-room floor and sunlight ceiling. Taper the extra
+    # 5% on either side of the 100–3000 lux band.
+    mid_weight = max(0.0, min(1.0, (lux - 30) / 70, (5000 - lux) / 2000))
+    return target * ELDEN_SLIDER_GAIN * (1.0 + 0.05 * mid_weight)
 
 
 def default_brightness(lux):
