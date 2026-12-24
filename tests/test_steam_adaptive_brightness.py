@@ -61,5 +61,71 @@ class AdaptiveBrightnessTests(unittest.TestCase):
         self.assertEqual(self.write.call_count, 2)
 
 
+class SensorStartupTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = ":1.2"
+        self.cache = {"HasAmbientLight": True}
+        self.live = {}
+        self.pending = {}
+        self.signals = {}
+        self.states = []
+        proxy = Mock()
+        proxy.connect.side_effect = self.signals.__setitem__
+        proxy.get_name_owner.side_effect = lambda: self.owner
+        proxy.get_cached_property.side_effect = self.cache.get
+        proxy.set_cached_property.side_effect = self.cache.__setitem__
+        proxy.call_sync.return_value.unpack.side_effect = lambda: (self.live.copy(),)
+        self.read = proxy.call_sync
+        glib = Mock()
+        glib.Variant.side_effect = lambda _signature, value: value
+        glib.timeout_add.side_effect = self.schedule
+        glib.source_remove.side_effect = self.pending.pop
+        brightness.watch_sensor(proxy, lambda: self.states.append(self.cache.copy()), Mock(), glib)
+
+    def schedule(self, delay, callback):
+        self.assertFalse(self.pending)
+        self.pending[1] = callback
+        return 1
+
+    def replace(self, owner):
+        self.owner = owner
+        self.cache.clear()
+        if owner:
+            self.cache["HasAmbientLight"] = False
+        self.signals["notify::g-name-owner"](None, None)
+
+    def test_resume_without_properties_changed(self):
+        self.assertFalse(self.pending)
+        self.replace(None)
+        self.assertFalse(self.pending)
+        self.replace(":1.3")
+        self.pending.pop(1)()
+        self.live.update(HasAmbientLight=True, LightLevelUnit="lux", LightLevel=42.0)
+        self.pending.pop(1)()
+        self.assertEqual(self.states[-1], self.live)
+        self.assertFalse(self.pending)
+
+    def test_stop_probing_when_owner_disappears_or_signal_arrives(self):
+        self.replace(":1.3")
+        self.replace(None)
+        self.assertFalse(self.pending)
+        self.replace(":1.4")
+        self.cache["HasAmbientLight"] = True
+        self.signals["g-properties-changed"](None, None, [])
+        self.assertTrue(self.states[-1]["HasAmbientLight"])
+        self.assertFalse(self.pending)
+        self.read.assert_not_called()
+
+    def test_missing_sensor_does_not_poll_forever(self):
+        self.replace(":1.3")
+        for _ in range(10):
+            if not self.pending:
+                break
+            self.pending.pop(1)()
+        self.assertGreater(self.read.call_count, 0)
+        self.assertFalse(self.pending)
+        self.assertFalse(self.states[-1]["HasAmbientLight"])
+
+
 if __name__ == "__main__":
     unittest.main()
