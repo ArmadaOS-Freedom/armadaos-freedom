@@ -239,32 +239,44 @@ def inject(code):
         log(f"inject {code} failed: {exc}")
 
 
+_MUTE_SEQ = [0]
+_MIC_SEQ = [0]
+
+
 def sync_mute_led():
-    time.sleep(0.10)          # 等合成器把静音状态落下去
     pct, muted = sink_percent()
     LED_BITS["mute"] = 1 if muted else 0
     send_led_bitmap(force=True)
 
 
+def _toggle_mute_async(seq):
+    try:
+        wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+    except Exception as exc:
+        log(f"mute toggle failed: {exc}")
+    time.sleep(0.10)          # 等合成器把静音状态落下去
+    if _MUTE_SEQ[0] != seq:
+        return
+    sync_mute_led()
+    # 键盘自己会在按下/松开时闪一下灯，把我们的状态冲掉；
+    # 之后 0.15/0.35/0.60 s 各重发一次位图，保证松手后灯仍是我们想要的状态。
+    for delay in (0.15, 0.20, 0.25):
+        time.sleep(delay)
+        if _MUTE_SEQ[0] != seq:
+            return
+        if KBD_FD[0] is not None:
+            send_led_bitmap(force=True)
+
+
 def consumer_action(usage):
     if usage == 0x0E2:
         # 注入 KEY_MUTE 合成器不认（实测音量键认、静音键不认），只能自己调 wpctl。
-        # 先乐观翻灯（立刻可见），再真正切静音，最后按真实状态纠错。
+        # 先乐观翻灯（立刻可见），再在后台线程切静音并纠错/重申，不阻塞主循环或动作队列。
         LED_BITS["mute"] = 0 if LED_BITS["mute"] else 1
         send_led_bitmap(force=True)
-        try:
-            wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
-        except Exception as exc:
-            log(f"mute toggle failed: {exc}")
-        sync_mute_led()
-        # 键盘自己会在按下/松开时闪一下灯，把我们的状态冲掉；
-        # 之后 0.15/0.35/0.60 s 各重发一次位图，保证松手后灯仍是我们想要的状态。
-        def _reassert():
-            for delay in (0.15, 0.35, 0.60):
-                time.sleep(delay if delay == 0.15 else 0.20)
-                if KBD_FD[0] is not None:
-                    send_led_bitmap(force=True)
-        threading.Thread(target=_reassert, daemon=True).start()
+        _MUTE_SEQ[0] += 1
+        threading.Thread(target=_toggle_mute_async, args=(_MUTE_SEQ[0],),
+                         daemon=True).start()
     elif usage == 0x0EA:
         inject(KEY_VOLUMEDOWN)
     elif usage == 0x0E9:
@@ -281,22 +293,25 @@ def consumer_action(usage):
             slow_combo(*combo)
 
 
-def toggle_mic():
-    # 注入 KEY_MICMUTE 交由桌面/PipeWire 处理，再按 @DEFAULT_AUDIO_SOURCE@ 的实际
-    # 静音状态同步键盘 LED。若当前无采集设备（声卡 DTS 暂无板载麦克风 DAI link 且
-    # 未接外置麦），保持 LED 熄灭，避免指示灯误导用户。
-    inject(KEY_MICMUTE)
-    time.sleep(0.10)
-    muted = source_muted()
-    LED_BITS["mic"] = 1 if muted else 0
-    send_led_bitmap(force=True)
+def _sync_mic_async(seq):
+    # 注入后先等 0.10 s 读一次状态，再在后续重申中每次重读 @DEFAULT_AUDIO_SOURCE@，
+    # 避免桌面切换较慢时读到旧值；若当前无采集设备（source_muted() 返回 None），保持熄灭。
+    for delay in (0.10, 0.22, 0.22, 0.22):
+        time.sleep(delay)
+        if _MIC_SEQ[0] != seq:
+            return
+        muted = source_muted()
+        LED_BITS["mic"] = 1 if muted else 0
+        if KBD_FD[0] is not None:
+            send_led_bitmap(force=True)
 
-    def _reassert():
-        for _ in range(3):
-            time.sleep(0.22)
-            if KBD_FD[0] is not None:
-                send_led_bitmap(force=True)
-    threading.Thread(target=_reassert, daemon=True).start()
+
+def toggle_mic():
+    # 注入 KEY_MICMUTE 交由桌面/PipeWire 处理，随后在后台线程按实际静音状态同步 LED。
+    inject(KEY_MICMUTE)
+    _MIC_SEQ[0] += 1
+    threading.Thread(target=_sync_mic_async, args=(_MIC_SEQ[0],),
+                     daemon=True).start()
 
 
 def slow_combo(mods, tap):
@@ -846,6 +861,8 @@ class AttachMonitor:
             log(f"attach monitor read error: {exc}")
             self.close()
             self.attached = True
+            if DEBUG:
+                log("attach monitor disabled; assuming attached without silent reopen")
             return self.attached
         for off in range(0, len(data) - 23, 24):
             etype, code, value = struct.unpack_from("llHHi", data, off)[2:]
