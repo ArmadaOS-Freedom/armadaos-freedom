@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-(function install(hardwareAvailable) {
+(function install(hardwareAvailable, elden = false) {
   const host = globalThis;
   const system = host.SteamClient?.System;
   if (host.location.hostname !== 'steamloopback.host' ||
@@ -46,22 +46,50 @@
   let nativeAvailability = settings[availability];
   let publishing = false;
   const fadeIntervalMs = 40;
-  const brightenPerSecond = 0.28;
-  const dimPerSecond = 0.185;
+  const brightenPerSecond = elden ? 1 / 5 : 0.28;
+  const dimPerSecond = elden ? 1 / 33 : 0.185;
+  // TB322FC slider samples. Interpolate in Android's HLG
+  // brightness space, since Steam already applies a nonlinear slider map.
+  const sliders = [0, .12, .2, .25, .3, .35, .4, .45, .5, .55, .6, .7, .8, .9, .95, 1];
+  const gamma = elden && [0, 92, 159, 223, 313, 440, 617, 867, 1217, 1386, 1578,
+    2047, 2655, 3443, 3755, 4095].map(hlg);
+  function hlg(raw) {
+    const x = 12 * raw / 4095;
+    return x <= 1 ? Math.sqrt(x) / 2 : 0.17883277 * Math.log(x - 0.28466892) + 0.55991073;
+  }
   let fadeTimer;
   let fadeLevel;
   let fadeTarget;
   let lastTick;
+  let confirmTimer;
+  let pendingTarget;
+  let confirmedTarget;
 
   function available() {
     return hardwareAvailable && settings.is_display_brightness_available === true;
   }
+
+  function interpolate(x, from, to) {
+    if (x <= from[0]) return to[0];
+    for (let i = 1; i < from.length; i++) {
+      if (x <= from[i]) {
+        const t = (x - from[i - 1]) / (from[i] - from[i - 1]);
+        return to[i - 1] + t * (to[i] - to[i - 1]);
+      }
+    }
+    return to[to.length - 1];
+  }
+  const toGamma = value => elden ? interpolate(value, sliders, gamma) : value;
+  const toSlider = value => elden ? interpolate(value, gamma, sliders) : value;
 
   function enabled() {
     return active && available() && settings.display_adaptive_brightness_enabled === true;
   }
 
   function stopFade() {
+    clearTimeout(confirmTimer);
+    confirmTimer = undefined;
+    confirmedTarget = undefined;
     clearTimeout(fadeTimer);
     fadeTimer = undefined;
   }
@@ -77,10 +105,38 @@
     const delta = fadeTarget - fadeLevel;
     const limit = (delta > 0 ? brightenPerSecond : dimPerSecond) * elapsed;
     fadeLevel = Math.abs(delta) <= limit ? fadeTarget : fadeLevel + Math.sign(delta) * limit;
-    system.Display.SetBrightness(fadeLevel);
+    system.Display.SetBrightness(fadeLevel === fadeTarget ? confirmedTarget : toSlider(fadeLevel));
     if (fadeLevel !== fadeTarget) {
       fadeTimer = setTimeout(advanceFade, fadeIntervalMs);
     }
+  }
+
+  function beginFade(value) {
+    confirmedTarget = value;
+    fadeTarget = toGamma(value);
+    if (fadeTimer !== undefined) return;
+    fadeLevel = toGamma(store.DisplayBrightness.Value);
+    if (fadeLevel === fadeTarget) return;
+    lastTick = performance.now();
+    fadeTimer = setTimeout(advanceFade, fadeIntervalMs);
+  }
+
+  function confirmChange(value) {
+    const base = confirmedTarget ?? store.DisplayBrightness.Value;
+    const direction = Math.sign(value - base);
+    if (confirmTimer !== undefined && Math.abs(value - base) >= 0.02 &&
+        Math.sign(pendingTarget - base) === direction) {
+      pendingTarget = value;
+      return;
+    }
+    clearTimeout(confirmTimer);
+    confirmTimer = undefined;
+    if (Math.abs(value - base) < 0.02) return;
+    pendingTarget = value;
+    confirmTimer = setTimeout(() => {
+      confirmTimer = undefined;
+      if (enabled()) beginFade(pendingTarget);
+    }, direction > 0 ? 2000 : 3000);
   }
 
   function publishAvailability(value) {
@@ -127,13 +183,9 @@
     },
     setBrightness(value) {
       if (!enabled() || !Number.isFinite(value)) return;
-      fadeTarget = Math.max(0, Math.min(1, value));
-      if (fadeTimer !== undefined) return;
-
-      fadeLevel = store.DisplayBrightness.Value;
-      if (fadeLevel === fadeTarget) return;
-      lastTick = performance.now();
-      fadeTimer = setTimeout(advanceFade, fadeIntervalMs);
+      const target = Math.max(0, Math.min(1, value));
+      if (elden) confirmChange(target);
+      else beginFade(target);
     },
     dispose() {
       active = false;

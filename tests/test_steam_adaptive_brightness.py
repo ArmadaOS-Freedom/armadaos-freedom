@@ -31,11 +31,13 @@ class BrightnessCurveTests(unittest.TestCase):
         curve = brightness.curve_for_board(b"lenovo,elden\0qcom,sm8750\0")
         write = Mock()
         light = brightness.AdaptiveBrightness(Mock(), write, curve)
-        for lux in (None, -1, math.nan, 100, 101):
+        for lux in (None, -1, math.nan, 100, 100):
             light.update(":1.1", True, True, "lux", lux)
         write.assert_called_once_with(0.437)
+        light.update(":1.1", True, True, "lux", 101)
+        write.assert_called_with(0.4372)
         light.update(":1.1", True, False, "lux", 8000)
-        write.assert_called_once()
+        self.assertEqual(write.call_count, 2)
         for board in (b"lenovo,baldur\0", b"lenovo,elden-other\0", b""):
             other = brightness.curve_for_board(board)
             self.assertAlmostEqual(other(100), 0.5984, places=4)

@@ -21,8 +21,24 @@ The reference was the TB322FC Android 16 build
    get slider targets. Cap the last point at 90% (3443/4095), below the
    XML's 0.85 high-brightness transition. This does not request HBM.
 4. Interpolate linearly in lux between the resulting slider targets.
-   Keep the existing 2 percentage point deadband and Steam fade. The
-   service needs no Android files at runtime.
+   The service needs no Android files at runtime.
+
+## Transition timing
+
+On Elden, apply the 2 percentage point deadband to the last confirmed
+target. Require 2 seconds above it or 3 seconds below it, using the
+brightening and darkening delays from the Lenovo overlay. Keep the latest
+sample during that interval. Returning to the deadband cancels the change.
+Changing direction starts a fresh interval. Losing the sensor or switching
+off adaptive brightness cancels both the timer and any ongoing fade.
+
+The measured Steam slider samples are converted to HLG using normalized
+backlight values. Interpolate in that space, then invert the mapping for
+each Steam write. The 5 s rise and 33 s fall are full-range references
+from the ZUI RampAnimator, applied here as constant perceptual speeds.
+A change of 0.1 in HLG therefore takes about 0.5 s up or 3.3 s down after
+confirmation. This approximates the vendor behavior without reproducing
+all of its mode switches. Other boards keep the previous slider fade.
 
 ## Verification
 

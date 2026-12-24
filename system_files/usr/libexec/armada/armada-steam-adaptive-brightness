@@ -43,9 +43,16 @@ class AdaptiveBrightness:
             return
 
         target = self.curve(lux)
-        if self.applied is None or abs(target - self.applied) >= 0.02:
-            self.set_brightness(target)
-            self.applied = target
+        # Elden applies the deadband against the confirmed target in Steam.
+        # Even a small change may cancel an unconfirmed excursion.
+        if self.curve is elden_brightness:
+            target = round(target, 4)
+            if self.applied == target:
+                return
+        elif self.applied is not None and abs(target - self.applied) < 0.02:
+            return
+        self.set_brightness(target)
+        self.applied = target
 
     def release(self):
         if self.claimed:
@@ -172,7 +179,8 @@ def main():
                 self.available = bool(proxy.get_name_owner() and self.prop("HasAmbientLight"))
                 self.send("Runtime.enable")
                 self.send("Runtime.addBinding", name=BINDING)
-                install_id = self.evaluate(f"({source})({json.dumps(self.available)})")
+                elden = json.dumps(curve is elden_brightness)
+                install_id = self.evaluate(f"({source})({json.dumps(self.available)}, {elden})")
                 threading.Thread(target=self.listen, args=(self.ws, install_id), daemon=True).start()
             except (OSError, ValueError, WebSocketException, steam_bridge.BridgeError) as error:
                 LOG.debug("Waiting for Steam: %s", error)
