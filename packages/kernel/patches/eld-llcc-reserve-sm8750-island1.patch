@@ -1,0 +1,21 @@
+Subject: [PATCH] soc: qcom: reserve SM8750 LLCC ISLAND1 ways before releasing LPASS votes
+
+Use the dedicated ways for the island slice instead of treating them as
+bonus ways. Keep the SM8750 sleep experiment paired with the ISLAND1
+reservation because the Linux mailing list reports suspend resets when
+LPASS releases its clocks on affected SM8750 configurations.
+
+Reference: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+---
+diff --git a/drivers/soc/qcom/llcc-qcom.c b/drivers/soc/qcom/llcc-qcom.c
+--- a/drivers/soc/qcom/llcc-qcom.c
++++ b/drivers/soc/qcom/llcc-qcom.c
+@@ -3747,7 +3747,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.max_cap = 7936,
+ 		.priority = 7,
+ 		.fixed_size = true,
+-		.bonus_ways = 0x7fffffff,
++		.res_ways = 0x7fffffff,
+ 	}, {
+ 		.usecase_id = LLCC_DISP_WB,
+ 		.slice_id = 23,

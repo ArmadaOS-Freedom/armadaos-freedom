@@ -5,9 +5,29 @@ from armada_apps import catalog, installers, jobs, session, records, updates, us
 from armada_store import remote_catalog, shortcuts
 
 
+def _rename_compat_tools():
+    try:
+        components = records.load_state().get("components") or {}
+        names = {}
+        for app in catalog.catalog_apps():
+            if app["install"]["type"] != "compattool":
+                continue
+            app_id, name = app["id"], app["name"]
+            tag = (components.get(app_id) or {}).get("tag")
+            # Don't label a previously installed major as 11.
+            if (app_id in ("ge-proton", "droiddeck-proton") and name.endswith(" 11")
+                    and updates.compattool_major(app_id, tag) != "11"):
+                continue
+            names[app_id] = name
+        installers.rename_compat_tools(names)
+    except (OSError, userfs.UnsafePathError) as error:
+        print("armada-store: compatibility tool names not updated: {}".format(error))
+
+
 class Plugin:
     async def _main(self):
         await asyncio.to_thread(userfs.sweep_staging)
+        await asyncio.to_thread(_rename_compat_tools)
 
     # Offload blocking work to a thread so a slow call can't stall Decky's asyncio loop.
     async def get_catalog(self):

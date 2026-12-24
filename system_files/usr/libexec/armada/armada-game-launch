@@ -8,13 +8,14 @@ import os
 import pathlib
 import shutil
 import socket
-import stat
 import sys
 import time
 
 sys.path.insert(0, "/usr/lib/armada")
+import armada_appimage
 import armada_fex_thunks
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_perf
 import armada_turnip
 
@@ -22,7 +23,7 @@ import armada_turnip
 BASE_FEX_CONFIG = pathlib.Path("/usr/share/fex-emu/Config.json")
 FEX_PROFILES_CONFIG = pathlib.Path("/usr/share/armada/fex-profiles.json")
 PROTON_INJECT_SRC = pathlib.Path("/usr/share/armada/proton-inject/x86_64-linux-gnu")
-SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
+SYSTEM_EXEC_PATHS = armada_appimage.SYSTEM_EXEC_PATHS
 # The guest rootfs's stock Turnip, for x86 games; absent on the host, so native loaders skip it.
 GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json",
@@ -33,38 +34,6 @@ VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 # settings say, and always written as an explicit 0; see thunk_settings.
 UNSUPPORTED_THUNKS = frozenset(("asound", "WaylandClient"))
 
-def is_appimage(command):
-    try:
-        fd = os.open(command, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return False
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        header = os.read(fd, 11)
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-
-    return (
-        len(header) == 11
-        and header[:4] == b"\x7fELF"
-        and header[8:10] == b"AI"
-        and header[10] in (1, 2)
-    )
-
-
-def prepare_appimage_path(args):
-    if not any(is_appimage(arg) for arg in args):
-        return
-
-    paths = [*SYSTEM_EXEC_PATHS]
-
-    if existing := os.environ.get("PATH"):
-        paths.append(existing)
-
-    os.environ["PATH"] = os.pathsep.join(paths)
 
 def appid():
     for key in ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"):
@@ -356,6 +325,8 @@ def main():
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
 
+    armada_launch_plugins.exec_wrappers(sys.argv[0], args)
+
     # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
     # set. Keep Armada's default clean while preserving an explicit user HUD.
     os.environ.setdefault("DXVK_HUD", "none")
@@ -375,7 +346,7 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: thunk DB skipped: {exc}", file=sys.stderr)
 
-    prepare_appimage_path(args)
+    armada_appimage.prepare_appimage_path(args)
 
     if not os.environ.get("PATH"):
         os.environ["PATH"] = os.pathsep.join(SYSTEM_EXEC_PATHS)
@@ -400,6 +371,21 @@ def main():
         repair_wedged_controller()
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
+
+    # Per-game environment overrides take precedence over the default cleanup.
+    try:
+        env = settings.get("env")
+        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+    except Exception as exc:
+        filtered = False
+        print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
+
+    # The mount helper watches this process through exec and Steam's exit sequence.
+    try:
+        args = armada_appimage.run_appimage_mounted(args, before_apprun=filtered)
+    except Exception as exc:
+        print(f"armada-game-launch: AppImage mount skipped: {exc}", file=sys.stderr)
 
     try:
         os.execv(args[0], args)

@@ -239,32 +239,6 @@ launch = load_script("armada-game-launch")
 with open(os.path.join(LIBEXEC, "armada-game-launch"), "rb") as f:
     check("wrapper interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
 
-appimage = pathlib.Path(WORK) / "test.AppImage"
-appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x02")
-not_appimage = pathlib.Path(WORK) / "not-an-appimage"
-not_appimage.write_bytes(b"#!/bin/sh\n")
-fifo = pathlib.Path(WORK) / "argv-fifo"
-os.mkfifo(fifo)
-check("non-regular argv rejected", not launch.is_appimage(str(fifo)))
-saved_path = os.environ.get("PATH")
-try:
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
-    check("AppImage command chain gets system PATH first",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(not_appimage)])
-    check("non-AppImage PATH unchanged", os.environ["PATH"] == "/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin:/bin"
-    launch.prepare_appimage_path([str(appimage)])
-    check("existing PATH preserved as suffix",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
-finally:
-    if saved_path is None:
-        os.environ.pop("PATH", None)
-    else:
-        os.environ["PATH"] = saved_path
-
 # --- armada-game-launch: appid() skips literal "0" -------------------------
 saved_appid = {k: os.environ.get(k) for k in
                ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")}
@@ -438,7 +412,9 @@ try:
     for folder, content in user_libs.items():
         (user_root / folder).mkdir(parents=True)
         (user_root / folder / at.LIBRARY).write_bytes(content)
-    (user_root / "Banners.Turnip-1" / "meta.json").write_text('{"name": "Banners Linux"}')
+    (user_root / "Banners.Turnip-1" / "meta.json").write_text(
+        '{"name": "Banners Linux", "mesaVersion": "27.0.0-devel"}')
+    (user_root / "has space (1)" / "meta.json").write_text('{"name": 1, "mesaVersion": true}')
     for special in ("fifo-lib", "link-lib", "fifo-meta", "huge-meta", "n" * 101):
         (user_root / special).mkdir()
     os.mkfifo(user_root / "fifo-lib" / at.LIBRARY)
@@ -491,7 +467,7 @@ try:
     check("the picker lists exactly the drivers the launcher accepts",
           listed == [{"id": "stable", "label": "Stable", "version": "26.2.3"},
                      {"id": good.name, "label": "Test variant", "version": "26.3.0-devel"},
-                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": ""},
+                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": "27.0.0-devel"},
                      {"id": "user:fifo-meta", "label": "fifo-meta", "version": ""},
                      {"id": "user:has space (1)", "label": "has space (1)", "version": ""},
                      {"id": "user:huge-meta", "label": "huge-meta", "version": ""}]
