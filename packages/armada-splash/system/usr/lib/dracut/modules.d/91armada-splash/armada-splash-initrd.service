@@ -2,6 +2,8 @@
 Description=Armada splash (initramfs)
 DefaultDependencies=no
 ConditionPathExists=/usr/libexec/armada/armada-splash
+# On Baldur the first GPU vote can time out before switch-root.
+ConditionFirmware=!device-tree-compatible(lenovo,baldur)
 # Ordered into the running boot chain: a bare WantedBy=initrd.target start
 # job is cancelled by switch-root before it ever runs.
 After=dracut-pre-mount.service
