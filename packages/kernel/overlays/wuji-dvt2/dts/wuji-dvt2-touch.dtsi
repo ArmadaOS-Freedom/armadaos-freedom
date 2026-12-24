@@ -40,8 +40,9 @@
 	status = "okay";
 
 	touchscreen@0 {
-		compatible = "lenovo,tb324zc-gt9976n-thp";
+		compatible = "lenovo,tb324zc-gt9976n";
 		reg = <0>;
+		panel = <&wuji_panel>;
 		spi-max-frequency = <30000000>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <158 IRQ_TYPE_EDGE_FALLING>;

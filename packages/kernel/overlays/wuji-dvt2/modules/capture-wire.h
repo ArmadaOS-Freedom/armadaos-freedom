@@ -35,6 +35,7 @@ struct thp_probe_case {
 	u32 speed_hz;
 };
 
+#ifdef WUJI_CAPTURE_PROBE_CASES
 static const struct thp_probe_case thp_probe_cases[] = {
 	{ THP_VERSION_ADDR, THP_VERSION_LEN, 30000000 },
 	{ THP_INFO_ADDR,    THP_INFO_MAX,    30000000 },
@@ -50,6 +51,7 @@ static const struct thp_probe_case thp_probe_cases[] = {
 	{ THP_INFO_ADDR,    THP_INFO_MAX,    30000000 },
 };
 #define THP_PROBE_COUNT (sizeof(thp_probe_cases) / sizeof(thp_probe_cases[0]))
+#endif
 
 static inline unsigned int thp_le16(const u8 *p)
 {

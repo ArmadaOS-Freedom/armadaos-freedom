@@ -1,1 +1,2 @@
-obj-m := panel-lenovo-wuji.o wuji-thp-capture.o aw88480/
+obj-m := panel-lenovo-wuji.o wuji-gt9976n.o wuji-thp-capture.o aw88480/
+wuji-gt9976n-y := wuji-gt9976n-spi.o wuji-gt9976n-thp.o

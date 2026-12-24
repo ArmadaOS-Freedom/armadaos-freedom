@@ -18,15 +18,31 @@ Include the matching Wuji ZAP firmware from the local device backup in the
 system image and initramfs. Build the TB324ZC package with the existing
 signed ARMADA_BOOT workflow and the generated configuration.
 
-For touch, run `devices/lenovo-tb324zc/touch/build-decoder.sh` with the
-matching stock Bionic runtime archive, the Android NDK r27c toolchain
-`bin` directory and an output path. Pass the result to the system image
-build as the optional `wuji_touch_decoder` build secret. Install the
-validated runtime archive at
-`/var/lib/armada/wuji-touch/stock-runtime.tar.gz`, owned by root with mode
-0600. The bridge starts on a normal DVT2 graphical boot when both inputs
-are present. It uses the archive from the tested Android .262 B profile
-and keeps the decoder in a separate mount, PID and network namespace.
+The DVT2 touch node `lenovo,tb324zc-gt9976n` uses the native Wuji SPI driver.
+It decodes the verified GT9976N THP4 mutual grid and registers a 10-slot input
+screen. The panel's DRM enable/disable transitions and system PM callbacks stop
+sampling and release all contacts when the display goes off. On resume, an
+already detected touch must lift before new touches are accepted. The driver
+neither writes controller registers/firmware nor requires Android libraries.
+Pen, pen wake and tap-to-wake are not implemented by this driver.
+
+The THP framing and polarity come from the Android .262 B AFE/TSA analysis
+and TB324ZC captures. The TX-major arrangement and line noise are documented
+in the same-device [public Wuji port](https://github.com/ixame/wuji/blob/a265cd91e8c7e2fa91e17a23e35970b850ce392b/package/TouchProbe.cpp#L525-L618).
+[The Android kernel reconstruction](https://github.com/Lenovo-SM8850/android_kernel_lenovo_sm8850-modules/blob/6b6be245e5517584981f272decf1c7fbb4bcd7cb/lenovo/touch/gt9976n_thp/gt9976n_thp_core.c#L676-L742)
+confirms panel sequencing; no Android module or tracking code is imported.
+
+To compare calibration and contact counts against an existing device capture:
+
+```sh
+src=packages/kernel/overlays/wuji-dvt2/modules
+cc -O2 -I "$src" tests/wuji-thp-replay.c "$src/wuji-gt9976n-thp.c" -o /tmp/wuji-thp-replay
+/tmp/wuji-thp-replay /path/to/capture.raw
+```
+
+Older signed DTBs using `lenovo,tb324zc-gt9976n-thp` still use the old
+bridge when the optional `wuji_touch_decoder` and owner-supplied matching
+stock runtime archive are present. Do not install them for the native DTB.
 
 For the AW88480 amplifier module, use Awinic's
 [AW882XX V2.0.13 source archive](https://doc.awinic.com/soft/20260922092610408/AW882XX_Driver_Qcom_Android_V2.0.13.zip).

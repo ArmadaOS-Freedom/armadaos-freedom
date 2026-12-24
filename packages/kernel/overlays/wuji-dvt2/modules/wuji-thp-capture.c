@@ -15,6 +15,7 @@
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 
+#define WUJI_CAPTURE_PROBE_CASES
 #include "capture-wire.h"
 
 static bool capabilities_only;

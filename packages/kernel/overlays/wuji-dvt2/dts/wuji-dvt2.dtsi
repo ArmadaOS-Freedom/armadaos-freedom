@@ -40,7 +40,7 @@
 	vdda-supply = <&wuji_vdda12>;
 	status = "okay";
 
-	panel@0 {
+	wuji_panel: panel@0 {
 		compatible = "lenovo,wuji-rm693a0-dvt2";
 		reg = <0>;
 
