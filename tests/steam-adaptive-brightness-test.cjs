@@ -123,6 +123,7 @@ async function test() {
   assert.equal(settings.is_adaptive_brightness_available, false);
 
   // Elden confirms sustained changes before moving in perceptual space.
+  settings.display_adaptive_brightness_enabled = true;
   displayBrightness.Value = 0.4;
   assert.equal(vm.runInContext(`(${source})(true, true)`, context), true);
   const ramp = context.ArmadaAdaptiveBrightness;
