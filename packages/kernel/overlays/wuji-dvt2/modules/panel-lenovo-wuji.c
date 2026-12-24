@@ -373,6 +373,12 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->panel_bridge))
 		return PTR_ERR(ctx->panel_bridge);
 	ctx->panel_bridge->of_node = NULL;
+	/* The route is the public DRM bridge; touch followers still need to
+	 * find the terminal panel in the panel registry by its DT phandle.
+	 */
+	ret = devm_drm_panel_add(dev, &ctx->panel);
+	if (ret)
+		return ret;
 	route->bridge.of_node = dev->of_node;
 	route->bridge.type = DRM_MODE_CONNECTOR_DSI;
 	route->bridge.pre_enable_prev_first = true;

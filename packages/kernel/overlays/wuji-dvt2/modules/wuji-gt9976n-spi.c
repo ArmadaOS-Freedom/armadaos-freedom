@@ -393,6 +393,11 @@ static const struct of_device_id wuji_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, wuji_of_match);
 
+static const struct spi_device_id wuji_spi_ids[] = {
+	{ "tb324zc-gt9976n" }, { }
+};
+MODULE_DEVICE_TABLE(spi, wuji_spi_ids);
+
 static struct spi_driver wuji_driver = {
 	.driver = {
 		.name = "wuji-gt9976n",
@@ -402,6 +407,7 @@ static struct spi_driver wuji_driver = {
 	},
 	.probe = wuji_probe,
 	.remove = wuji_remove,
+	.id_table = wuji_spi_ids,
 };
 module_spi_driver(wuji_driver);
 
