@@ -1634,7 +1634,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: CLX/IFF/PCLX are required on TB323FU at every GMU start; no boot option or non-CLX fallback.
 - `patches/0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch`
   source: Freedom
-  upstream: no
+  upstream: not submitted
   notes: TB323FU starts its first GMU frequency and bandwidth vote at the lowest enabled GPU operating point.
 - `patches/0226a-drm-msm-baldur-avoid-duplicate-active-boost.patch`
   source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y40/patches/1081-drm-msm-y700-active-once.patch
