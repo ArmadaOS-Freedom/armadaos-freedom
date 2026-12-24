@@ -1,0 +1,25 @@
+Subject: [PATCH] drm/msm: start Baldur GMU at the lowest enabled GPU OPP
+
+Seed the initial frequency and bandwidth requests from the lowest enabled
+nonzero Baldur OPP. Keep the full OPP table, CLX/PCLX and acknowledged
+runtime votes. The starting index is set at probe, so later resumes keep
+the operating point selected by the existing devfreq path.
+---
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -2035,6 +2035,14 @@
+ 	gmu->current_perf_index = gmu->nr_gpu_freqs - 1;
+ 
+ 	/*
++	 * The first Baldur frequency vote can time out at the highest OPP
++	 * during early boot. Start at the lowest enabled nonzero OPP and
++	 * leave frequency selection after startup to devfreq.
++	 */
++	if (msm_baldur_clx_required() && gmu->nr_gpu_freqs > 1)
++		gmu->current_perf_index = 1;
++
++	/*
+ 	 * The GMU also handles GPU Interconnect Votes so build a list
+ 	 * of DDR bandwidths from the GPU OPP table
+ 	 */
