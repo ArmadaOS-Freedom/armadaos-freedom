@@ -1650,3 +1650,48 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/denialwm/linux-perpetua/commit/1b76995c62fa
   upstream: local
   notes: Match the vendor SM8750 BCM settings. The existing LLCC ISLAND1 patch is retained.
+
+- `patches/0270-soc-qcom-pd-mapper-size-qmi-buffer-for-pfr.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/fd91139bbda5
+  upstream: local
+  notes: Size the QMI handle for DSP process failure reports.
+
+- `patches/0271-rpmsg-glink-balance-channel-references-across-reopen.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/55fac2b59908
+  upstream: local
+  notes: Keep GLINK channel IDs and references balanced across close and reopen.
+
+- `patches/0272-net-qrtr-ns-keep-announcing-services-after-send-failures.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/9b73b0d47b22
+  upstream: local
+  notes: Continue QRTR service publication after individual send failures. Linux 7.2.6 predates the endpoint HELLO gate addressed by the other three Perpetua QRTR commits.
+
+- `patches/0273-misc-fastrpc-avoid-the-default-listener-client-id.patch`
+  source: https://github.com/denialwm/linux-perpetua/blob/perpetua/v7.3/drivers/misc/fastrpc.c
+  upstream: local
+  notes: Use application client IDs starting at 1000, as in Perpetua.
+
+- `patches/0274-misc-fastrpc-drain-dsp-invocations-and-resume-interrupted-calls.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/a872b915c8c6
+  upstream: local
+  notes: Adapt the Perpetua interrupted-call, DMA retention and removal fixes to the Linux 7.2 FastRPC ABI. Drain pending calls and replies before removing the compute devices.
+
+- `patches/0275-soc-qcom-add-qmi-remote-thermal-mitigation.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/35e0895effea
+  upstream: https://lore.kernel.org/r/20260721-b4-qmi-tmd-v5-2-99620e07f505@oss.qualcomm.com
+  notes: Add the QMI thermal mitigation client and its device tree binding.
+
+- `patches/0276-remoteproc-qcom-enable-elden-cdsp-qmi-cooling.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/a51a250e3c70
+  upstream: local
+  notes: Enable asynchronous QMI thermal discovery for Elden CDSP. The board DTS connects seven NSP sensors using the HVX and HMX cooling endpoints from Perpetua.
+
+- `patches/0279-soc-qcom-add-cdsp-resource-manager.patch`
+  source: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/soc/qcom/cdsprm.c
+  upstream: local
+  notes: Implement the legacy CDSP resource-manager CPU latency protocol. Elden uses its stock GLINK intents and CPU 0/1 latency limits.
+
+- `dts/sm8750-lenovo-elden.cdsprm.patch`
+  source: local Lenovo TB322FC Android device tree, base DTB 6 and overlay 51
+  upstream: local
+  notes: Bind the CDSP resource manager using the stock Elden CPU latency settings.

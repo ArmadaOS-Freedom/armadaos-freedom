@@ -6,7 +6,7 @@ explicitly, keeping each stream in just one context bank.
 
 --- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
-@@ -1994,6 +1994,99 @@
+@@ -1994,6 +1994,101 @@
  &remoteproc_cdsp {
 -	firmware-name = "qcom/sm8750/LENOVO/elden/cdsp.mbn",
 -			"qcom/sm8750/LENOVO/elden/cdsp_dtb.mbn";
@@ -14,6 +14,8 @@ explicitly, keeping each stream in just one context bank.
 -	status = "disabled";
 +	firmware-name = "qcom/sm8750/lenovo/elden/cdsp.mdt",
 +			"qcom/sm8750/lenovo/elden/cdsp_dtb.mdt";
++
++	#cooling-cells = <3>;
 +
 +	status = "okay";
 +

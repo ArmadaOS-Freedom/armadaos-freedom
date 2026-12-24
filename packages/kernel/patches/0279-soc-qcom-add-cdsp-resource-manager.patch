@@ -1,0 +1,409 @@
+Subject: [PATCH] soc: qcom: handle CDSP resource manager CPU latency requests
+
+The CDSP on Elden exposes the Qualcomm SysMon resource-manager service
+on GLINK. Use the firmware's absolute QTimer deadline and the board's
+maximum hold time to limit CPU resume latency votes to the requested
+CPUs. Process the votes outside the receive callback and remove them on
+expiry, cancel or channel teardown.
+
+Use the legacy QoS and version messages documented by the Qualcomm
+SM8750 vendor driver. Elden's stock device tree declares the CPU QoS
+feature. Leave unsupported resources and outbound features untouched.
+
+Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/soc/qcom/cdsprm.c
+---
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -15,6 +15,15 @@
+ 	  the low-power state for resources related to the remoteproc
+ 	  subsystems as well as controlling the debug clocks exposed by the Always On
+ 	  Subsystem (AOSS) using Qualcomm Messaging Protocol (QMP).
++
++config QCOM_CDSP_RM
++	tristate "Qualcomm CDSP resource manager"
++	depends on ARCH_QCOM && ARM64 && PM && OF && RPMSG
++	help
++	  Apply bounded CPU resume latency constraints requested by the
++	  Qualcomm compute DSP over its GLINK resource-manager channel.
++	  The device tree selects the CPU devices, the latency limit and
++	  the maximum duration for each request.
+ 
+ config QCOM_COMMAND_DB
+ 	tristate "Qualcomm Command DB"
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -2,6 +2,7 @@
+ CFLAGS_rpmh-rsc.o := -I$(src)
+ CFLAGS_qcom_aoss.o := -I$(src)
+ obj-$(CONFIG_QCOM_AOSS_QMP) +=	qcom_aoss.o
++obj-$(CONFIG_QCOM_CDSP_RM)	+= qcom_cdsp_rm.o
+ obj-$(CONFIG_QCOM_GENI_SE) +=	qcom-geni-se.o
+ obj-$(CONFIG_QCOM_COMMAND_DB) += cmd-db.o
+ obj-$(CONFIG_QCOM_GSBI)	+=	qcom_gsbi.o
+diff --git a/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml b/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml
+--- a/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml
++++ b/Documentation/devicetree/bindings/remoteproc/qcom,glink-edge.yaml
+@@ -20,6 +20,9 @@
+       - qcom,glink-channels
+     description:
+       Qualcomm APR (Asynchronous Packet Router)
++
++  cdsp-resource-manager:
++    $ref: /schemas/soc/qcom/qcom,msm-cdsprm-rpmsg.yaml#
+ 
+   fastrpc:
+     $ref: /schemas/misc/qcom,fastrpc.yaml#
+diff --git a/drivers/soc/qcom/qcom_cdsp_rm.c b/drivers/soc/qcom/qcom_cdsp_rm.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/soc/qcom/qcom_cdsp_rm.c
+@@ -0,0 +1,273 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Qualcomm CDSP resource manager CPU latency requests. */
++
++#include <linux/cpu.h>
++#include <linux/jiffies.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pm_qos.h>
++#include <linux/rpmsg.h>
++#include <linux/spinlock.h>
++#include <linux/unaligned.h>
++#include <linux/workqueue.h>
++
++#include <asm/arch_timer.h>
++
++#define CDSPRM_FEATURE_QOS	2
++#define CDSPRM_FEATURE_VERSION	12
++
++#define CDSPRM_QOS_IGNORE	0
++#define CDSPRM_QOS_ENABLE	1
++#define CDSPRM_QOS_DISABLE	2
++
++/* Legacy SysMon message: feature, three payload words and size. */
++#define CDSPRM_MESSAGE_SIZE	20
++#define CDSPRM_QTIMER_HZ	19200000
++#define CDSPRM_MAX_HOLD_MS	1000
++
++struct qcom_cdsprm_cpu {
++	struct device *dev;
++	struct dev_pm_qos_request qos;
++};
++
++struct qcom_cdsprm {
++	struct device *dev;
++	struct delayed_work work;
++	spinlock_t lock; /* Protects deadline, stopping and work scheduling. */
++	u64 deadline;
++	u64 max_ticks;
++	s32 latency_us;
++	bool stopping;
++	unsigned int num_cpus;
++	struct qcom_cdsprm_cpu cpus[];
++};
++
++static void qcom_cdsprm_release_votes(struct qcom_cdsprm *rm)
++{
++	unsigned int i;
++
++	for (i = 0; i < rm->num_cpus; i++) {
++		struct dev_pm_qos_request *qos = &rm->cpus[i].qos;
++
++		if (dev_pm_qos_request_active(qos))
++			dev_pm_qos_remove_request(qos);
++	}
++}
++
++static int qcom_cdsprm_vote(struct qcom_cdsprm *rm)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < rm->num_cpus; i++) {
++		struct qcom_cdsprm_cpu *cpu = &rm->cpus[i];
++
++		if (dev_pm_qos_request_active(&cpu->qos))
++			continue;
++
++		ret = dev_pm_qos_add_request(cpu->dev, &cpu->qos,
++					     DEV_PM_QOS_RESUME_LATENCY,
++					     rm->latency_us);
++		if (ret < 0) {
++			qcom_cdsprm_release_votes(rm);
++			return ret;
++		}
++	}
++
++	return 0;
++}
++
++static void qcom_cdsprm_work(struct work_struct *work)
++{
++	struct qcom_cdsprm *rm = container_of(to_delayed_work(work),
++					     struct qcom_cdsprm, work);
++	unsigned long delay, flags;
++	u64 deadline, now;
++	int ret;
++
++	spin_lock_irqsave(&rm->lock, flags);
++	deadline = rm->deadline;
++	spin_unlock_irqrestore(&rm->lock, flags);
++
++	now = __arch_counter_get_cntvct();
++	if (deadline <= now) {
++		qcom_cdsprm_release_votes(rm);
++		return;
++	}
++
++	ret = qcom_cdsprm_vote(rm);
++	if (ret) {
++		dev_warn_ratelimited(rm->dev, "CPU latency request failed: %d\n", ret);
++		return;
++	}
++
++	now = __arch_counter_get_cntvct();
++	if (deadline <= now) {
++		qcom_cdsprm_release_votes(rm);
++		return;
++	}
++
++	delay = usecs_to_jiffies(DIV_ROUND_UP_ULL((deadline - now) * USEC_PER_SEC,
++						CDSPRM_QTIMER_HZ));
++	spin_lock_irqsave(&rm->lock, flags);
++	if (!rm->stopping && deadline == rm->deadline)
++		mod_delayed_work(system_percpu_wq, &rm->work, delay);
++	spin_unlock_irqrestore(&rm->lock, flags);
++}
++
++static int qcom_cdsprm_callback(struct rpmsg_device *rpdev, void *data,
++			       int len, void *priv, u32 src)
++{
++	/* Pair with publishing the completed driver state in probe. */
++	struct qcom_cdsprm *rm = smp_load_acquire(&rpdev->dev.driver_data);
++	const u8 *msg = data;
++	unsigned long flags;
++	u64 deadline = 0;
++	u64 now;
++
++	if (!rm)
++		return -ENODEV;
++	if (!data || len < CDSPRM_MESSAGE_SIZE)
++		return -EINVAL;
++
++	switch (get_unaligned_le32(msg)) {
++	case CDSPRM_FEATURE_VERSION:
++		/* The DSP reports its version without requesting a reply. */
++		dev_dbg(&rpdev->dev, "CDSP RM protocol version %u\n",
++			get_unaligned_le32(msg + 4));
++		return 0;
++	case CDSPRM_FEATURE_QOS:
++		break;
++	default:
++		return -EOPNOTSUPP;
++	}
++
++	switch (get_unaligned_le32(msg + 4)) {
++	case CDSPRM_QOS_IGNORE:
++		return 0;
++	case CDSPRM_QOS_ENABLE:
++		deadline = get_unaligned_le64(msg + 8);
++		now = __arch_counter_get_cntvct();
++		if (deadline <= now || deadline - now > rm->max_ticks)
++			return -ERANGE;
++		break;
++	case CDSPRM_QOS_DISABLE:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	spin_lock_irqsave(&rm->lock, flags);
++	if (rm->stopping) {
++		spin_unlock_irqrestore(&rm->lock, flags);
++		return -ESHUTDOWN;
++	}
++	rm->deadline = deadline;
++	mod_delayed_work(system_percpu_wq, &rm->work, 0);
++	spin_unlock_irqrestore(&rm->lock, flags);
++
++	return 0;
++}
++
++static int qcom_cdsprm_probe(struct rpmsg_device *rpdev)
++{
++	struct device *dev = &rpdev->dev;
++	struct qcom_cdsprm *rm;
++	struct device_node *node;
++	u32 cpu, hold_ms, latency_us;
++	int count, i, j, ret;
++
++	node = of_get_compatible_child(dev->of_node, "qcom,msm-cdsp-rm");
++	if (!node)
++		return -ENODEV;
++
++	ret = of_property_read_u32(node, "qcom,qos-latency-us", &latency_us);
++	if (ret)
++		goto put_node;
++	ret = of_property_read_u32(node, "qcom,qos-maxhold-ms", &hold_ms);
++	if (ret)
++		goto put_node;
++	count = of_property_count_u32_elems(node, "qcom,qos-cores");
++	if (latency_us >= PM_QOS_RESUME_LATENCY_NO_CONSTRAINT ||
++	    !hold_ms || hold_ms > CDSPRM_MAX_HOLD_MS ||
++	    count < 1 || count > num_possible_cpus()) {
++		ret = -EINVAL;
++		goto put_node;
++	}
++
++	rm = devm_kzalloc(dev, struct_size(rm, cpus, count), GFP_KERNEL);
++	if (!rm) {
++		ret = -ENOMEM;
++		goto put_node;
++	}
++
++	for (i = 0; i < count; i++) {
++		ret = of_property_read_u32_index(node, "qcom,qos-cores", i, &cpu);
++		if (ret)
++			goto put_node;
++		if (cpu >= nr_cpu_ids || !cpu_possible(cpu)) {
++			ret = -EINVAL;
++			goto put_node;
++		}
++		rm->cpus[i].dev = get_cpu_device(cpu);
++		if (!rm->cpus[i].dev) {
++			ret = -EPROBE_DEFER;
++			goto put_node;
++		}
++		for (j = 0; j < i; j++) {
++			if (rm->cpus[i].dev == rm->cpus[j].dev) {
++				ret = -EINVAL;
++				goto put_node;
++			}
++		}
++	}
++
++	rm->dev = dev;
++	rm->num_cpus = count;
++	rm->latency_us = latency_us;
++	rm->max_ticks = (u64)hold_ms * (CDSPRM_QTIMER_HZ / MSEC_PER_SEC);
++	spin_lock_init(&rm->lock);
++	INIT_DELAYED_WORK(&rm->work, qcom_cdsprm_work);
++	/* The receive callback can run while the RPMsg device is probing. */
++	smp_store_release(&dev->driver_data, rm);
++	ret = 0;
++
++put_node:
++	of_node_put(node);
++	return ret;
++}
++
++static void qcom_cdsprm_remove(struct rpmsg_device *rpdev)
++{
++	struct qcom_cdsprm *rm = dev_get_drvdata(&rpdev->dev);
++	unsigned long flags;
++
++	spin_lock_irqsave(&rm->lock, flags);
++	rm->stopping = true;
++	spin_unlock_irqrestore(&rm->lock, flags);
++	cancel_delayed_work_sync(&rm->work);
++	qcom_cdsprm_release_votes(rm);
++	/* RPMsg destroys the endpoint and drains callbacks before freeing devres. */
++	WRITE_ONCE(rpdev->dev.driver_data, NULL);
++}
++
++static const struct of_device_id qcom_cdsprm_of_match[] = {
++	{ .compatible = "qcom,msm-cdsprm-rpmsg" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, qcom_cdsprm_of_match);
++
++static struct rpmsg_driver qcom_cdsprm_driver = {
++	.probe = qcom_cdsprm_probe,
++	.callback = qcom_cdsprm_callback,
++	.remove = qcom_cdsprm_remove,
++	.drv = {
++		.name = "qcom-cdsp-rm",
++		.of_match_table = qcom_cdsprm_of_match,
++	},
++};
++module_rpmsg_driver(qcom_cdsprm_driver);
++
++MODULE_DESCRIPTION("Qualcomm CDSP resource manager");
++MODULE_LICENSE("GPL");
+diff --git a/Documentation/devicetree/bindings/soc/qcom/qcom,msm-cdsprm-rpmsg.yaml b/Documentation/devicetree/bindings/soc/qcom/qcom,msm-cdsprm-rpmsg.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/soc/qcom/qcom,msm-cdsprm-rpmsg.yaml
+@@ -0,0 +1,69 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/qcom/qcom,msm-cdsprm-rpmsg.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Qualcomm CDSP Resource Manager GLINK service
++
++maintainers:
++  - Gokul Krishna Krishnakumar <quic_gokukris@quicinc.com>
++
++description:
++  This service accepts CPU resume latency requests from the compute DSP.
++
++properties:
++  compatible:
++    const: qcom,msm-cdsprm-rpmsg
++
++  qcom,glink-channels:
++    $ref: /schemas/types.yaml#/definitions/string-array
++    items:
++      - const: cdsprmglink-apps-dsp
++
++  qcom,intents:
++    $ref: /schemas/types.yaml#/definitions/uint32-matrix
++    description: Pairs of GLINK receive buffer size and count.
++    minItems: 1
++    maxItems: 2
++    items:
++      minItems: 2
++      maxItems: 2
++
++  resource-manager:
++    type: object
++    properties:
++      compatible:
++        const: qcom,msm-cdsp-rm
++
++      qcom,qos-cores:
++        $ref: /schemas/types.yaml#/definitions/uint32-array
++        description: Logical CPU numbers for the latency requests.
++        minItems: 1
++        maxItems: 32
++        uniqueItems: true
++
++      qcom,qos-latency-us:
++        description: CPU resume latency in microseconds.
++        maximum: 2147483646
++
++      qcom,qos-maxhold-ms:
++        description: Maximum duration of each latency request in milliseconds.
++        minimum: 1
++        maximum: 1000
++
++    required:
++      - compatible
++      - qcom,qos-cores
++      - qcom,qos-latency-us
++      - qcom,qos-maxhold-ms
++
++    additionalProperties: false
++
++required:
++  - compatible
++  - qcom,glink-channels
++  - qcom,intents
++  - resource-manager
++
++additionalProperties: false
