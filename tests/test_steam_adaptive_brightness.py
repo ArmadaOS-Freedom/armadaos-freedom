@@ -14,6 +14,34 @@ brightness = importlib.util.module_from_spec(spec)
 loader.exec_module(brightness)
 
 
+class BrightnessCurveTests(unittest.TestCase):
+    def test_elden_dark_room_indoor_and_sunlight(self):
+        target = brightness.elden_brightness
+        self.assertAlmostEqual(target(0), 0.216)
+        self.assertEqual(target(5), target(0))
+        self.assertAlmostEqual(target(100), 0.437)
+        self.assertAlmostEqual(target(65), 0.4235)
+        self.assertLess(target(3000), target(8000))
+        self.assertEqual(target(10000), target(100000))
+        values = [target(lux) for lux in range(10001)]
+        self.assertEqual(values, sorted(values))
+        self.assertLessEqual(max(values), 0.90)
+
+    def test_board_selection_and_filtered_updates(self):
+        curve = brightness.curve_for_board(b"lenovo,elden\0qcom,sm8750\0")
+        write = Mock()
+        light = brightness.AdaptiveBrightness(Mock(), write, curve)
+        for lux in (None, -1, math.nan, 100, 101):
+            light.update(":1.1", True, True, "lux", lux)
+        write.assert_called_once_with(0.437)
+        light.update(":1.1", True, False, "lux", 8000)
+        write.assert_called_once()
+        for board in (b"lenovo,baldur\0", b"lenovo,elden-other\0", b""):
+            other = brightness.curve_for_board(board)
+            self.assertAlmostEqual(other(100), 0.5984, places=4)
+            self.assertAlmostEqual(other(5000), 0.95)
+
+
 class AdaptiveBrightnessTests(unittest.TestCase):
     def setUp(self):
         self.sensor = Mock()
