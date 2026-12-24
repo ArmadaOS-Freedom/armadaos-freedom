@@ -4,6 +4,8 @@ import sys
 
 import armada_os
 
+from . import channel_selection
+
 
 class ChannelChangedError(RuntimeError):
     """The update channel was changed while a Decky payload was downloading."""
@@ -26,6 +28,13 @@ def track_for_os(channel: str) -> str:
 
 
 def current_track() -> str:
+    try:
+        selected = channel_selection.read_selected_channel(channel_selection.DEFAULT_STATE_PATH)
+    except (OSError, ValueError) as error:
+        raise ChannelLookupError(f"Could not read the selected system update channel: {error}") from error
+    if selected is not None:
+        return track_for_os(selected)
+
     repository, channel = armada_os.update_target(timeout=10)
     if not repository:
         raise ChannelLookupError("Could not determine the system update channel.")

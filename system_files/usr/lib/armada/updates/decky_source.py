@@ -4,14 +4,14 @@ import http.client
 import math
 import os
 from pathlib import Path
-import re
 import tempfile
-import time
 import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 
-from . import _io, decky_ui
+from . import decky_index, decky_ui
+from .catalog import CatalogError
+from .channel_source import _fetch_bytes
 from .decky_release import (
     ASSET_NAME,
     DeckyRelease,
@@ -20,11 +20,12 @@ from .decky_release import (
     verify_payload,
 )
 
-RELEASES_API_URL = "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100"
-MAX_METADATA_BYTES = 16 * 1024 * 1024
+RELEASE_INDEX_URL = (
+    "https://raw.githubusercontent.com/ArmadaOS-Freedom/armadaos-freedom/"
+    f"update-channels/{decky_index.INDEX_FILENAME}"
+)
 USER_AGENT = "armada-decky-updater/1.0"
 CHUNK_SIZE = 65536
-NEXT_PAGE = re.compile(r'<[^>]+>\s*;\s*rel="next"(?=\s*(?:,|$))')
 
 
 class _HTTPSOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -93,79 +94,21 @@ def _validate_release(release: DeckyRelease) -> DeckyRelease:
     )
 
 
-def _remaining_metadata_time(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise DeckyReleaseError("Timed out while reading releases metadata")
-    return remaining
-
-
-def _read_metadata(resp: http.client.HTTPResponse, deadline: float, byte_limit: int) -> bytearray:
-    raw = bytearray()
-    while resp.fp is not None:
-        # urllib's HTTPResponse wraps the connection socket in a buffered file.
-        resp.fp.raw._sock.settimeout(_remaining_metadata_time(deadline))
-        chunk = resp.read1(min(CHUNK_SIZE, byte_limit + 1 - len(raw)))
-        _remaining_metadata_time(deadline)
-        if not chunk:
-            break
-        raw.extend(chunk)
-        if len(raw) > byte_limit:
-            raise DeckyReleaseError("Releases metadata exceeds 16 MiB limit")
-    if resp.length:
-        raise DeckyReleaseError("Incomplete releases metadata")
-    return raw
-
-
-def _fetch_release_page(
-    page: int, timeout: float, deadline: float, remaining_bytes: int,
-) -> tuple[list, bool, int]:
-    url = RELEASES_API_URL if page == 1 else f"{RELEASES_API_URL}&page={page}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": USER_AGENT,
-        },
-        method="GET",
-    )
+def _fetch_index(timeout: float) -> list:
     try:
-        with _open_https(req, timeout) as resp:
-            raw = _read_metadata(resp, deadline, remaining_bytes)
-            has_next = bool(NEXT_PAGE.search(resp.headers.get("Link", "")))
-    except DeckyReleaseError:
-        raise
-    except (http.client.HTTPException, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise DeckyReleaseError(f"Metadata read failed: {exc}") from exc
-
-    try:
-        payload = _io.strict_loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise DeckyReleaseError(f"Invalid releases JSON: {exc}") from exc
-
-    if not isinstance(payload, list) or (has_next and not payload):
-        raise DeckyReleaseError("Invalid releases page")
-    return payload, has_next, len(raw)
+        raw = _fetch_bytes(RELEASE_INDEX_URL, decky_index.MAX_INDEX_BYTES, timeout)
+    except CatalogError as error:
+        raise DeckyReleaseError(f"Could not fetch Decky index: {error}") from error
+    return decky_index.load_index(raw)["releases"]
 
 
 def fetch_release(track: str, *, timeout: int | float = 20) -> DeckyRelease:
-    remaining_time = _validate_timeout(timeout)
-    deadline = time.monotonic() + remaining_time
-    remaining_bytes = MAX_METADATA_BYTES
-    releases = []
-    page = 1
-    while True:
-        payload, has_next, size = _fetch_release_page(page, remaining_time, deadline, remaining_bytes)
-        releases.extend(payload)
-        if not has_next:
-            ui = decky_ui.detect_ui()
-            return select_release(
-                releases, track=track, require_arm64=True, steam_ui=ui,
-                compatible_pin=decky_ui.compatible_pin(ui, track),
-            )
-        remaining_bytes -= size
-        remaining_time = _remaining_metadata_time(deadline)
-        page += 1
+    releases = _fetch_index(_validate_timeout(timeout))
+    ui = decky_ui.detect_ui()
+    return select_release(
+        releases, track=track, require_arm64=True, steam_ui=ui,
+        compatible_pin=decky_ui.compatible_pin(ui, track),
+    )
 
 
 def download_payload(
