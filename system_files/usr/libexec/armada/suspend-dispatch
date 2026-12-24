@@ -26,6 +26,11 @@ if ! echo "$mode" >"$mem_sleep"; then
     exec "$fake_suspend" sleep
 fi
 
+# TB322FC: recover a lost SoCCP D3 indication before freezing userspace.
+if [[ "${ARMADA_DEVICE_ID:-}" == "lenovo-tb322fc" ]]; then
+    /usr/bin/python3 "${BASH_SOURCE[0]%/*}/tb322fc-soccp-suspend" || exit 1
+fi
+
 # TB323FU: the VT owner must process the console release before the kernel
 # freezer stops it, so keep user sessions out of the systemd sleep freeze.
 if [[ "${ARMADA_DEVICE_ID:-}" == "lenovo-tb323fu" ]]; then

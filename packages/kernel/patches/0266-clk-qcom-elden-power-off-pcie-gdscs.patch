@@ -1,0 +1,94 @@
+Subject: [PATCH] clk: qcom: allow the Elden PCIe GDSCs to power off
+
+SM8750 on Linux 7.2 hangs on wake if the PCIe domains stay in
+retention without a PCIe bus vote, even after SoCCP reaches D3.
+Elden tears its PCIe link down in s2idle and retrains it on resume.
+Allow GCC to turn its PCIe controller and PHY domains fully off
+when genpd powers them down. Leave the retention workaround active
+on the other SM8750 boards.
+
+Based on https://github.com/armada-os/armada/pull/723
+---
+--- a/drivers/clk/qcom/gcc-sm8750.c
++++ b/drivers/clk/qcom/gcc-sm8750.c
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/clk-provider.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ 
+@@ -2880,33 +2881,30 @@
+ 	},
+ };
+ 
+-static struct gdsc gcc_pcie_0_gdsc = {
+-	.gdscr = 0x6b004,
+-	.en_rest_wait_val = 0x2,
+-	.en_few_wait_val = 0x2,
+-	.clk_dis_wait_val = 0xf,
+-	.collapse_ctrl = 0x5214c,
+-	.collapse_mask = BIT(0),
+-	.pd = {
+-		.name = "gcc_pcie_0_gdsc",
+-	},
+-	.pwrsts = PWRSTS_RET_ON,
+-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | VOTABLE,
+-};
++#define SM8750_PCIE_GDSC(_name, _reg, _clk_wait, _collapse_bit, _pwrsts)  \
++	{								\
++		.gdscr = (_reg),					\
++		.en_rest_wait_val = 0x2,					\
++		.en_few_wait_val = 0x2,					\
++		.clk_dis_wait_val = (_clk_wait),				\
++		.collapse_ctrl = 0x5214c,				\
++		.collapse_mask = BIT(_collapse_bit),			\
++		.pd = { .name = (_name) },				\
++		.pwrsts = (_pwrsts),					\
++		.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | VOTABLE,	\
++	}
++
++static struct gdsc gcc_pcie_0_gdsc =
++	SM8750_PCIE_GDSC("gcc_pcie_0_gdsc", 0x6b004, 0xf, 0, PWRSTS_RET_ON);
+ 
+-static struct gdsc gcc_pcie_0_phy_gdsc = {
+-	.gdscr = 0x6c000,
+-	.en_rest_wait_val = 0x2,
+-	.en_few_wait_val = 0x2,
+-	.clk_dis_wait_val = 0x2,
+-	.collapse_ctrl = 0x5214c,
+-	.collapse_mask = BIT(2),
+-	.pd = {
+-		.name = "gcc_pcie_0_phy_gdsc",
+-	},
+-	.pwrsts = PWRSTS_RET_ON,
+-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | VOTABLE,
+-};
++static struct gdsc gcc_pcie_0_phy_gdsc =
++	SM8750_PCIE_GDSC("gcc_pcie_0_phy_gdsc", 0x6c000, 0x2, 2, PWRSTS_RET_ON);
++
++static struct gdsc elden_pcie_0_gdsc =
++	SM8750_PCIE_GDSC("gcc_pcie_0_gdsc", 0x6b004, 0xf, 0, PWRSTS_OFF_ON);
++
++static struct gdsc elden_pcie_0_phy_gdsc =
++	SM8750_PCIE_GDSC("gcc_pcie_0_phy_gdsc", 0x6c000, 0x2, 2, PWRSTS_OFF_ON);
+ 
+ static struct gdsc gcc_ufs_mem_phy_gdsc = {
+ 	.gdscr = 0x9e000,
+@@ -3248,6 +3246,15 @@
+ 	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_ice_core_clk, true);
+ 	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_axi_clk, true);
+ 
++	/*
++	 * Elden powers the WLAN link down in s2idle. Leaving the PCIe
++	 * domains in retention requires a NoC vote even with SoCCP in D3.
++	 */
++	if (of_machine_is_compatible("lenovo,elden")) {
++		gcc_sm8750_gdscs[GCC_PCIE_0_GDSC] = &elden_pcie_0_gdsc;
++		gcc_sm8750_gdscs[GCC_PCIE_0_PHY_GDSC] = &elden_pcie_0_phy_gdsc;
++	}
++
+ 	return qcom_cc_really_probe(&pdev->dev, &gcc_sm8750_desc, regmap);
+ }
+ 

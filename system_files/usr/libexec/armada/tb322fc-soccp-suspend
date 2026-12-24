@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Request SoCCP D3 before s2idle on Lenovo Elden."""
+
+import sys
+from pathlib import Path
+
+COMPATIBLE = Path('/sys/firmware/devicetree/base/compatible')
+HANDSHAKE = Path('/sys/bus/platform/devices/remoteproc-soccp/soccp_handshake')
+
+
+def status():
+    fields = dict(item.split('=', 1) for item in HANDSHAKE.read_text().split())
+    if fields.get('held') == '1':
+        sys.exit('tb322fc-soccp: handshake resources held, cancelling suspend')
+    if fields.get('held') != '0' or fields.get('ready') != '1':
+        return None
+    return fields.get('tcsr')
+
+
+def prepare():
+    # The driver validates the running firmware and owns both SMP2P requests.
+    # Leave D3 and active states alone. Older kernels retain the PCIe floor.
+    try:
+        if b'lenovo,elden' not in COMPATIBLE.read_bytes().split(b'\0'):
+            return
+        if status() != '0x1':
+            return
+    except (OSError, ValueError) as exc:
+        print(f'tb322fc-soccp: handshake skipped: {exc}', file=sys.stderr)
+        return
+
+    try:
+        HANDSHAKE.write_text('cycle\n')
+        if status() != '0x8':
+            sys.exit('tb322fc-soccp: D3 unconfirmed, cancelling suspend')
+    except (OSError, ValueError) as exc:
+        sys.exit(f'tb322fc-soccp: handshake failed, cancelling suspend: {exc}')
+    print('tb322fc-soccp: native cycle, D-state 0x1 -> 0x8')
+
+
+if __name__ == '__main__':
+    prepare()
