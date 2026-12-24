@@ -28,6 +28,19 @@ class TestDeckyChannel(unittest.TestCase):
                     self.assertEqual(decky_channel.current_track(), track)
             target.assert_not_called()
 
+    @unittest.skipUnless(os.geteuid() == 0, "requires root-owned channel state")
+    def test_empty_placeholder_falls_back_to_the_booted_channel(self):
+        self.state_path.touch(mode=0o644)
+        with mock.patch.object(decky_channel.armada_os, "update_target", return_value=("freedom", "beta")) as target:
+            self.assertEqual(decky_channel.current_track(), "preview")
+            target.assert_called_once_with(timeout=10)
+
+        self.state_path.chmod(0o666)
+        with mock.patch.object(decky_channel.armada_os, "update_target") as target:
+            with self.assertRaises(decky_channel.ChannelLookupError):
+                decky_channel.current_track()
+            target.assert_not_called()
+
     def test_invalid_saved_channel_reports_an_error_without_using_the_origin(self):
         self.state_path.write_text("nightly\n", encoding="ascii")
         with mock.patch.object(decky_channel.armada_os, "update_target") as target:

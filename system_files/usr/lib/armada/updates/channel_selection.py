@@ -111,8 +111,8 @@ def read_installed_channel(*, state_path, origin_ref):
     raise ValueError("digest-only origin requires installed channel state")
 
 
-def read_selected_channel(state_path):
-    """Read the explicitly selected channel, if it has been set."""
+def read_selected_channel(state_path, *, allow_empty=False):
+    """Read the selected channel, optionally accepting the empty tmpfiles placeholder."""
     destination = Path(state_path)
     if not destination.is_absolute():
         raise ValueError("channel state path must be absolute")
@@ -135,6 +135,8 @@ def read_selected_channel(state_path):
         content = os.read(fd, 33)
     finally:
         os.close(fd)
+    if allow_empty and not content:
+        return None
     try:
         content = content.decode("ascii")
     except UnicodeDecodeError:

@@ -29,7 +29,9 @@ def track_for_os(channel: str) -> str:
 
 def current_track() -> str:
     try:
-        selected = channel_selection.read_selected_channel(channel_selection.DEFAULT_STATE_PATH)
+        selected = channel_selection.read_selected_channel(
+            channel_selection.DEFAULT_STATE_PATH, allow_empty=True,
+        )
     except (OSError, ValueError) as error:
         raise ChannelLookupError(f"Could not read the selected system update channel: {error}") from error
     if selected is not None:
