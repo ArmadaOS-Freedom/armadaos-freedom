@@ -1,0 +1,14 @@
+[Unit]
+Description=Shorten the Lenovo Wuji Steam Game Mode Settings entry transition
+After=gamescope-session-plus@steam.service
+BindsTo=gamescope-session-plus@steam.service
+PartOf=gamescope-session-plus@steam.service
+ConditionPathExists=/run/armada-steam-guard/ready
+
+[Service]
+Type=simple
+ExecCondition=/usr/bin/grep -azFxq lenovo,wuji /sys/firmware/devicetree/base/compatible
+ExecStart=/usr/bin/python3 -B /usr/libexec/armada/steam-settings-quick-fade.py
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=6s
