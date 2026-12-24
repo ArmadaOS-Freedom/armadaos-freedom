@@ -267,6 +267,8 @@ python3 "${REPO_ROOT}/tests/test_y700_camera_pm.py" "${SRC_DIR}" \
     --work "${KERNEL_CHECK_WORK}/y700-camera-pm"
 python3 "${REPO_ROOT}/tests/test_q6apm_lifecycle.py" "${SRC_DIR}" \
     --work "${KERNEL_CHECK_WORK}/q6apm-lifecycle"
+python3 -B "${REPO_ROOT}/tests/test_fastrpc_teardown.py" "${SRC_DIR}" \
+    --work "${KERNEL_CHECK_WORK}/fastrpc-teardown"
 python3 "${REPO_ROOT}/tests/test_soccp_handshake.py" "${SRC_DIR}"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_msm_telemetry_pm.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_clx.py"

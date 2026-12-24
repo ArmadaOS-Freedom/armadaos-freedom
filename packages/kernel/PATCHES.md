@@ -1674,7 +1674,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0274-misc-fastrpc-drain-dsp-invocations-and-resume-interrupted-calls.patch`
   source: https://github.com/denialwm/linux-perpetua/commit/a872b915c8c6
   upstream: local
-  notes: Adapt the Perpetua interrupted-call, DMA retention and removal fixes to the Linux 7.2 FastRPC ABI. Drain pending calls and replies before removing the compute devices.
+  notes: Adapt the Perpetua interrupted-call, DMA retention and removal fixes to the Linux 7.2 FastRPC ABI. Keep calls woken by channel removal pending until teardown can release both the call and its outstanding reply reference.
 
 - `patches/0275-soc-qcom-add-qmi-remote-thermal-mitigation.patch`
   source: https://github.com/denialwm/linux-perpetua/commit/35e0895effea

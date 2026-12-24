@@ -4,7 +4,8 @@ Keep the pending invocation and the response reference distinct. Resume an
 interrupted ioctl on the same thread with the original arguments. On file
 release, retain accesses whose DSP-side termination has not been confirmed.
 Stop new invokes and wake existing callers before draining all pending and
-reply-worker references on channel removal.
+reply-worker references on channel removal. Keep calls woken by removal
+on the pending list so teardown can also drop their reply references.
 
 This adapts the Perpetua lifetime fixes to the 7.2 FastRPC driver, keeping
 its wait, wire format and buffer allocator. Serialize removal against file
@@ -552,7 +553,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	}
  
  	ctx = fastrpc_context_alloc(fl, kernel, sc, args);
-@@ -1267,58 +1336,40 @@
+@@ -1267,58 +1336,47 @@
  
  	err = fastrpc_get_args(kernel, ctx);
  	if (err)
@@ -598,8 +599,15 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
 +		return -ERESTARTSYS;
 +	}
 +
-+	/* Removal wakes waiters even though no result was written. */
++	/*
++	 * A real reply clears awaiting_reply before complete(). Removal
++	 * leaves it set and blocks on device_lock until this caller exits.
++	 * Leave both references for fastrpc_reclaim_pending().
++	 */
  	err = ctx->retval;
++	if (ctx->awaiting_reply)
++		return err;
++
 -	if (err)
 -		goto bail;
 -
@@ -641,7 +649,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return err;
  }
  
-@@ -1433,6 +1484,8 @@
+@@ -1433,6 +1491,8 @@
  
  	return 0;
  err_invoke:
@@ -650,7 +658,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	if (fl->cctx->vmcount && scm_done) {
  		u64 src_perms = 0;
  		struct qcom_scm_vmperm dst_perms;
-@@ -1568,6 +1621,12 @@
+@@ -1568,6 +1628,12 @@
  
  err_invoke:
  	fl->init_mem = NULL;
@@ -663,7 +671,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	fastrpc_buf_free(imem);
  err_alloc:
  	fastrpc_map_put(map);
-@@ -1625,23 +1684,68 @@
+@@ -1625,23 +1691,68 @@
  				       sc, &args[0]);
  }
  
@@ -741,7 +749,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return 0;
  }
  
-@@ -1654,6 +1758,8 @@
+@@ -1654,6 +1765,8 @@
  
  	fdevice = miscdev_to_fdevice(filp->private_data);
  	cctx = fdevice->cctx;
@@ -750,7 +758,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  
  	fl = kzalloc_obj(*fl);
  	if (!fl)
-@@ -1668,13 +1774,14 @@
+@@ -1668,13 +1781,14 @@
  	INIT_LIST_HEAD(&fl->pending);
  	INIT_LIST_HEAD(&fl->maps);
  	INIT_LIST_HEAD(&fl->mmaps);
@@ -766,7 +774,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  		mutex_destroy(&fl->mutex);
  		kfree(fl);
  		fastrpc_channel_ctx_put(cctx);
-@@ -1991,7 +2098,13 @@
+@@ -1991,7 +2105,13 @@
  				      &args[0]);
  	if (err) {
  		dev_err(dev, "mmap error (len 0x%08llx)\n", buf->size);
@@ -781,7 +789,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  		return err;
  	}
  
-@@ -2015,23 +2128,26 @@
+@@ -2015,23 +2135,26 @@
  		}
  	}
  
@@ -815,7 +823,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return err;
  }
  
-@@ -2161,8 +2277,8 @@
+@@ -2161,8 +2284,8 @@
  	return 0;
  
  err_invoke:
@@ -826,7 +834,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return err;
  }
  
-@@ -2172,6 +2288,12 @@
+@@ -2172,6 +2295,12 @@
  	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
  	char __user *argp = (char __user *)arg;
  	int err;
@@ -839,7 +847,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  
  	switch (cmd) {
  	case FASTRPC_IOCTL_INVOKE:
-@@ -2212,6 +2334,8 @@
+@@ -2212,6 +2341,8 @@
  		break;
  	}
  
@@ -848,7 +856,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return err;
  }
  
-@@ -2367,6 +2491,15 @@
+@@ -2367,6 +2498,15 @@
  	.dma_addr_bits_default = 32,
  };
  
@@ -864,7 +872,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
  {
  	struct device *rdev = &rpdev->dev;
-@@ -2433,6 +2566,30 @@
+@@ -2433,6 +2573,30 @@
  	secure_dsp = !(of_property_read_bool(rdev->of_node, "qcom,non-secure-domain"));
  	data->secure = secure_dsp;
  	data->soc_data = soc_data;
@@ -895,7 +903,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  
  	switch (domain_id) {
  	case ADSP_DOMAIN_ID:
-@@ -2442,7 +2599,7 @@
+@@ -2442,7 +2606,7 @@
  		data->unsigned_support = false;
  		err = fastrpc_device_register(rdev, data, secure_dsp, domain);
  		if (err)
@@ -904,7 +912,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  		break;
  	case CDSP_DOMAIN_ID:
  	case GDSP_DOMAIN_ID:
-@@ -2450,7 +2607,7 @@
+@@ -2450,7 +2614,7 @@
  		/* Create both device nodes so that we can allow both Signed and Unsigned PD */
  		err = fastrpc_device_register(rdev, data, true, domain);
  		if (err)
@@ -913,7 +921,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  
  		err = fastrpc_device_register(rdev, data, false, domain);
  		if (err)
-@@ -2458,25 +2615,10 @@
+@@ -2458,25 +2622,10 @@
  		break;
  	default:
  		err = -EINVAL;
@@ -943,7 +951,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	return 0;
  
  err_deregister_fdev:
-@@ -2485,6 +2627,10 @@
+@@ -2485,6 +2634,10 @@
  	if (data->secure_fdevice)
  		misc_deregister(&data->secure_fdevice->miscdev);
  
@@ -954,7 +962,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  err_free_data:
  	kfree(data);
  	return err;
-@@ -2496,8 +2642,10 @@
+@@ -2496,8 +2649,10 @@
  
  	spin_lock(&user->lock);
  	list_for_each_entry(ctx, &user->pending, node) {
@@ -967,7 +975,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  	}
  	spin_unlock(&user->lock);
  }
-@@ -2505,32 +2653,38 @@
+@@ -2505,32 +2660,38 @@
  static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
  {
  	struct fastrpc_channel_ctx *cctx = dev_get_drvdata(&rpdev->dev);
@@ -1022,7 +1030,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  }
  
  static int fastrpc_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
-@@ -2552,10 +2706,8 @@
+@@ -2552,10 +2713,8 @@
  
  	spin_lock_irqsave(&cctx->lock, flags);
  	ctx = idr_find(&cctx->ctx_idr, ctxid);
@@ -1035,7 +1043,7 @@ diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
  		return -ENOENT;
  	}
  
-@@ -2568,7 +2720,7 @@
+@@ -2568,7 +2727,7 @@
  	 * avoid a kernel BUG.
  	 */
  	schedule_work(&ctx->put_work);
