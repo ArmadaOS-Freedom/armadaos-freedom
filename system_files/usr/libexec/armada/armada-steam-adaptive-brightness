@@ -63,6 +63,7 @@ class AdaptiveBrightness:
 
 # Ambient lux -> Steam slider, calibrated on TB322FC. See
 # devices/lenovo-tb322fc/brightness.md for the Android and backlight data.
+ELDEN_SLIDER_GAIN = 1.05
 ELDEN_CURVE = (
     (0, 0.216), (5, 0.216), (15, 0.342), (30, 0.410), (100, 0.437),
     (180, 0.454), (400, 0.473), (550, 0.488), (1000, 0.501),
@@ -72,10 +73,12 @@ ELDEN_CURVE = (
 
 
 def elden_brightness(lux):
+    target = ELDEN_CURVE[-1][1]
     for (low, start), (high, end) in zip(ELDEN_CURVE, ELDEN_CURVE[1:]):
         if lux <= high:
-            return start + (end - start) * (lux - low) / (high - low)
-    return ELDEN_CURVE[-1][1]
+            target = start + (end - start) * (lux - low) / (high - low)
+            break
+    return target * ELDEN_SLIDER_GAIN
 
 
 def default_brightness(lux):

@@ -17,15 +17,17 @@ loader.exec_module(brightness)
 class BrightnessCurveTests(unittest.TestCase):
     def test_elden_dark_room_indoor_and_sunlight(self):
         target = brightness.elden_brightness
-        self.assertAlmostEqual(target(0), 0.216)
+        self.assertAlmostEqual(target(0), 0.2268)
         self.assertEqual(target(5), target(0))
-        self.assertAlmostEqual(target(100), 0.437)
-        self.assertAlmostEqual(target(65), 0.4235)
+        self.assertAlmostEqual(target(100), 0.45885)
+        self.assertAlmostEqual(target(65), 0.444675)
+        for lux, baseline in brightness.ELDEN_CURVE:
+            self.assertAlmostEqual(target(lux), baseline * 1.05)
         self.assertLess(target(3000), target(8000))
         self.assertEqual(target(10000), target(100000))
         values = [target(lux) for lux in range(10001)]
         self.assertEqual(values, sorted(values))
-        self.assertLessEqual(max(values), 0.90)
+        self.assertAlmostEqual(max(values), 0.945)
 
     def test_board_selection_and_filtered_updates(self):
         curve = brightness.curve_for_board(b"lenovo,elden\0qcom,sm8750\0")
@@ -33,9 +35,9 @@ class BrightnessCurveTests(unittest.TestCase):
         light = brightness.AdaptiveBrightness(Mock(), write, curve)
         for lux in (None, -1, math.nan, 100, 100):
             light.update(":1.1", True, True, "lux", lux)
-        write.assert_called_once_with(0.437)
+        write.assert_called_once_with(0.4589)
         light.update(":1.1", True, True, "lux", 101)
-        write.assert_called_with(0.4372)
+        write.assert_called_with(0.4591)
         light.update(":1.1", True, False, "lux", 8000)
         self.assertEqual(write.call_count, 2)
         for board in (b"lenovo,baldur\0", b"lenovo,elden-other\0", b""):

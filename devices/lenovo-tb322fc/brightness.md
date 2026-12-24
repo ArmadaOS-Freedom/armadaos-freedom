@@ -18,9 +18,11 @@ The reference was the TB322FC Android 16 build
    priority and actual luminance have not been independently measured.
 3. With idle dimming inactive, sample Steam's slider and read the panel
    brightness from sysfs. Interpolate the inverse of those readings to
-   get slider targets. Cap the last point at 90% (3443/4095), below the
-   XML's 0.85 high-brightness transition. This does not request HBM.
-4. Interpolate linearly in lux between the resulting slider targets.
+   get baseline slider targets. The last baseline point is 90% (3443/4095).
+4. Interpolate linearly in lux, then multiply the baseline slider target
+   by 1.05 for TB322FC. The resulting range is 22.68% to 94.5%. At the
+   upper end this can exceed the Android XML's 0.85 backlight transition.
+   The helper only adjusts the Steam slider and does not request HBM.
    The service needs no Android files at runtime.
 
 ## Transition timing
@@ -40,7 +42,7 @@ A change of 0.1 in HLG therefore takes about 0.5 s up or 3.3 s down after
 confirmation. This approximates the vendor behavior without reproducing
 all of its mode switches. Other boards keep the previous slider fade.
 
-## Verification
+## Baseline measurements before the 5% adjustment
 
 The final column was read back at each slider setting on TB322FC. It
 measures the software backlight command, not emitted nits. The first two
