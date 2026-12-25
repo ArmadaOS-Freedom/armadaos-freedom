@@ -102,7 +102,7 @@
 
 Stable 随镜像提供，仍是默认驱动。要试用上游实验版，请到 **Armada Store → Turnip 驱动** 安装 **Armada Experimental Turnip**。再到 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 选择 **Armada Experimental**，重开游戏后生效。
 
-镜像不再内置 Devel 或 WinNative。仍选用这两种旧驱动的游戏会用 Stable 启动；卸载已选中的商店驱动也会回到 Stable。实验包是 ARM64 版，FEX 的 x86 Vulkan 仍使用 Stable。
+镜像不再内置 Devel 或 WinNative。仍选用这两种旧驱动的游戏会用 Stable 启动；卸载已选中的商店驱动也会回到 Stable。实验包是 ARM64 版，x86_64 和 i686 guest 直接加载 Vulkan ICD 时仍使用 Stable。
 
 #### ChromaVK（实验性）
 

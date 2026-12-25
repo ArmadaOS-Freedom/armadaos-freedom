@@ -108,8 +108,8 @@ select **Armada Experimental**, then restart the game.
 
 The image no longer includes Devel or WinNative. Games still set to either old
 variant use Stable until you select another driver. Removing a selected Store
-package also falls back to Stable. The experimental package is ARM64; FEX's
-x86 Vulkan drivers remain Stable.
+package also falls back to Stable. The experimental package is ARM64. Direct
+x86_64 and i686 guest ICD loading remains on Stable.
 
 #### ChromaVK (experimental)
 
