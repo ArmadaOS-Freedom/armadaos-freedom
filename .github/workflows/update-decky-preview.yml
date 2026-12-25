@@ -13,6 +13,59 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  publish-index:
+    if: github.repository == 'ArmadaOS-Freedom/armadaos-freedom' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Fetch and prepare the Decky release index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            'repos/SteamDeckHomebrew/decky-loader/releases?per_page=100' \
+            | jq -e 'add // []' > "${RUNNER_TEMP}/decky-index-releases.json"
+          python3 .github/scripts/update-publication.py make-decky-index \
+            --releases "${RUNNER_TEMP}/decky-index-releases.json" \
+            --out "${RUNNER_TEMP}/decky-index-document.json"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: 'v2.6.3'
+
+      - name: Sign the Decky release index
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${COSIGN_PRIVATE_KEY:?SIGNING_SECRET is required}"
+          : "${COSIGN_PASSWORD:?SIGNING_PASSWORD is required}"
+          cosign sign-blob --key env://COSIGN_PRIVATE_KEY --tlog-upload=false \
+            --output-signature "${RUNNER_TEMP}/decky-index-document.json.sig" \
+            "${RUNNER_TEMP}/decky-index-document.json"
+
+      - name: Verify and publish the Decky release index
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/update-publication.py commit-decky-index \
+            --repository "${REPOSITORY}" \
+            --document "${RUNNER_TEMP}/decky-index-document.json" \
+            --signature "${RUNNER_TEMP}/decky-index-document.json.sig"
+
   update:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -47,11 +100,10 @@ jobs:
             -H 'Accept: application/vnd.github+json' \
             -H 'X-GitHub-Api-Version: 2022-11-28' \
             'repos/SteamDeckHomebrew/decky-loader/releases?per_page=100' | jq -e 'add // []' > "${releases}"
-          curl --retry 5 -fLsS \
+          gh api \
             -H 'Accept: application/vnd.github+json' \
             -H 'X-GitHub-Api-Version: 2022-11-28' \
-            "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/${pin}" \
-            -o "${pinned}"
+            "repos/SteamDeckHomebrew/decky-loader/releases/tags/${pin}" > "${pinned}"
           tag="$(python3 .github/scripts/refresh-decky-preview.py "${releases}" "${pinned}" --track "${DECKY_TRACK}")"
           if [ -n "${tag}" ]; then
             echo "tag=${tag}" >> "${GITHUB_OUTPUT}"

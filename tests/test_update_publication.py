@@ -1081,6 +1081,62 @@ class PublicationTest(unittest.TestCase):
         with self.assertRaises(publication.PublicationError):
             publication.commit_channel_files(github, {}, "msg")
 
+    def test_commit_decky_index_keeps_system_channel_and_skips_unchanged_signed_data(self):
+        github = FakeGitHub(existing={"stable.json": b"system-channel"})
+        index = {
+            "kind": "freedom-decky-index", "schemaVersion": 1,
+            "releases": [{
+                "id": 1, "tag_name": "v3.3.1", "published_at": PUBLISHED_AT,
+                "draft": False, "prerelease": False,
+                "assets": [{
+                    "id": 2, "name": "PluginLoader-arm64", "size": 100,
+                    "browser_download_url": (
+                        "https://github.com/SteamDeckHomebrew/decky-loader/"
+                        "releases/download/v3.3.1/PluginLoader-arm64"
+                    ),
+                    "digest": "sha256:" + "a" * 64,
+                }],
+            }],
+        }
+        index_name = publication.decky_index.INDEX_FILENAME
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            private, public = cr_fixture._generate_keypair(root, "decky")
+            document = root / "document.json"
+            signature = root / "document.json.sig"
+            output = root / "publish.json"
+            document.write_bytes(json.dumps(index).encode())
+            signature.write_bytes(cr_fixture._sign_bytes(document.read_bytes(), private))
+            args = publication.parser().parse_args([
+                "commit-decky-index", "--repository", REPOSITORY,
+                "--document", str(document), "--signature", str(signature),
+                "--trusted-key", str(public), "--out", str(output),
+            ])
+            with (
+                mock.patch.object(publication, "GitHub", return_value=github),
+                mock.patch.object(publication, "_token", return_value="test-token"),
+                mock.patch.object(github, "get_optional_json", create=True, return_value=None) as existing,
+            ):
+                self.assertEqual(args.handler(args), 0)
+                published = github.tree_of(github.head)
+                self.assertEqual(published["stable.json"], b"system-channel")
+                self.assertEqual(
+                    publication.decky_index.load_index(published[index_name], trusted_key=public), index)
+                self.assertEqual(json.loads(output.read_text())["state"], "committed")
+
+                blob_sha = "a" * 40
+                github.blobs[blob_sha] = published[index_name]
+                existing.return_value = {"sha": blob_sha}
+                signature.write_bytes(cr_fixture._sign_bytes(document.read_bytes(), private))
+                self.assertEqual(args.handler(args), 0)
+                self.assertEqual(json.loads(output.read_text())["state"], "unchanged")
+                self.assertEqual(len(github.ref_writes), 1)
+
+                document.write_bytes(document.read_bytes().replace(b"v3.3.1", b"v3.3.2"))
+                with self.assertRaisesRegex(ValueError, "signature verification failed"):
+                    args.handler(args)
+                self.assertEqual(len(github.ref_writes), 1)
+
     def test_commit_channel_files_never_forces_and_retries_conflicts(self):
         github = FakeGitHub(existing={"stable.json": b"old\n"}, conflict_on=1)
         files = {"stable.json": b"new\n", "stable.json.sig": b"c2ln\n"}

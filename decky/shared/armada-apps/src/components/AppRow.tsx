@@ -23,8 +23,9 @@ export function jobLabel(job: Job): string {
   return job.percent != null ? `${label} ${job.percent}%` : label;
 }
 
-export function AppRow({ app, job, info, update, locale, detailed, onMenu }: {
+export function AppRow({ app, job, info, update, locale, detailed, onMenu, focusId }: {
   app: CatalogApp;
+  focusId: string;
   job: Job | null;
   info: InstalledInfo | null;
   update?: Update;
@@ -52,26 +53,28 @@ export function AppRow({ app, job, info, update, locale, detailed, onMenu }: {
   if (detailed && job && !(update && job.phase === "done")) detail = jobLabel(job);
   else if (detailed && update) detail = displayVersion(locale, update.latest, update.date) || t("status.update");
   return (
-    <PanelSectionRow>
-      <ButtonItem layout="below" onClick={onMenu}>
-        <div className="armada-store-row">
-          {app.icon ? (
-            <img src={app.icon} alt="" loading="lazy" />
-          ) : (
-            <div className="armada-store-icon-fallback">{(app.name || "?").slice(0, 1).toUpperCase()}</div>
-          )}
-          <div className="armada-store-row-text">
-            <div className="armada-store-row-name">{app.name}</div>
-            {detail && <div className="armada-store-row-detail">{detail}</div>}
-            {active && job?.percent != null && (
-              <div className="armada-store-progress">
-                <div style={{ width: `${Math.max(0, Math.min(100, job.percent))}%` }} />
-              </div>
+    <div data-focus-id={focusId}>
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={onMenu}>
+          <div className="armada-store-row">
+            {app.icon ? (
+              <img src={app.icon} alt="" loading="lazy" />
+            ) : (
+              <div className="armada-store-icon-fallback">{(app.name || "?").slice(0, 1).toUpperCase()}</div>
             )}
+            <div className="armada-store-row-text">
+              <div className="armada-store-row-name">{app.name}</div>
+              {detail && <div className="armada-store-row-detail">{detail}</div>}
+              {active && job?.percent != null && (
+                <div className="armada-store-progress">
+                  <div style={{ width: `${Math.max(0, Math.min(100, job.percent))}%` }} />
+                </div>
+              )}
+            </div>
+            {state && <div className={stateClass}>{state}</div>}
           </div>
-          {state && <div className={stateClass}>{state}</div>}
-        </div>
-      </ButtonItem>
-    </PanelSectionRow>
+        </ButtonItem>
+      </PanelSectionRow>
+    </div>
   );
 }

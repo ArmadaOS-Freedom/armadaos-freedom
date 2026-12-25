@@ -1,14 +1,13 @@
-Subject: [PATCH] drm/msm: add opt-in Adreno 840 CLX on Lenovo Baldur
+Subject: [PATCH] drm/msm: always enable Adreno 840 CLX on Lenovo Baldur
 
 Backport Akhil P Oommen's HFI commands and A840 current-limit tables.
-Keep the existing ACD policy and OPPs. Gate CLX on msm.baldur_clx and
-Lenovo Baldur.
+The Y700 Gen 5 needs CLX and IFF/PCLX to reach its existing GPU OPPs.
+Enable them on every Baldur GMU start without changing ACD or the OPPs.
 
-Like Y700-Next's 1078, defer opt-in GPU initialization until a userspace
-DRM open. If the CLX transfers or the initial frequency vote fail, reset
-the GMU, discard the boot vote, and try the stock path once on a cold
-boot. Retry CLX once on an early timeout before falling back. If a later
-runtime vote times out, skip CLX at the next GMU boot.
+Like Y700-Next's 1078, defer Baldur GPU initialization until a userspace
+DRM open. Confirm the first frequency vote after sending both tables.
+On a CLX start timeout, reset and retry once with CLX. Propagate failures
+rather than booting the GMU without CLX and restoring the frequency bug.
 
 Link: https://github.com/torvalds/linux/commit/967e62fbeecc21351db866dfc77fdecc4404a7cc
 Link: https://github.com/torvalds/linux/commit/08d5049d9e844f114c53bba6a091ef957f4e9be2
@@ -167,20 +166,35 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 -void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
 -		       bool suspended)
 +static int a6xx_gmu_vote_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
-+			      bool suspended)
++			     bool suspended, bool force)
  {
  	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
  	const struct a6xx_info *info = adreno_gpu->info->a6xx;
 @@ -173,7 +174,7 @@
  	gpu_freq = dev_pm_opp_get_freq(opp);
  
- 	if (gpu_freq == gmu->freq)
+-	if (gpu_freq == gmu->freq)
 -		return;
++	if (!force && gpu_freq == gmu->freq)
 +		return 0;
  
  	for (perf_index = 0; perf_index < gmu->nr_gpu_freqs - 1; perf_index++)
  		if (gpu_freq == gmu->gpu_freqs[perf_index])
-@@ -222,14 +223,14 @@
+@@ -210,6 +211,13 @@
+ 		}
+ 	}
+ 
++	/* Cache an active Baldur frequency vote only after GMU acknowledgement. */
++	if (!suspended && gmu->baldur_clx_attempted) {
++		ret = a6xx_hfi_set_freq(gmu, perf_index, bw_index);
++		if (ret)
++			return ret;
++	}
++
+ 	gmu->current_perf_index = perf_index;
+ 	gmu->freq = gmu->gpu_freqs[perf_index];
+ 
+@@ -222,14 +230,15 @@
  	 * the right rate.
  	 */
  	if (suspended)
@@ -189,7 +203,8 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  
  	if (!gmu->legacy) {
 -		a6xx_hfi_set_freq(gmu, perf_index, bw_index);
-+		ret = a6xx_hfi_set_freq(gmu, perf_index, bw_index);
++		if (!gmu->baldur_clx_attempted)
++			ret = a6xx_hfi_set_freq(gmu, perf_index, bw_index);
  		/* With Bandwidth voting, we now vote for all resources, so skip OPP set */
  		if (!bw_index)
  			dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
@@ -198,7 +213,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  	}
  
  	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, 0);
-@@ -252,6 +253,19 @@
+@@ -252,6 +261,12 @@
  		dev_err(gmu->dev, "GMU set GPU frequency error: %d\n", ret);
  
  	dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
@@ -207,18 +222,11 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 +
 +void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp, bool suspended)
 +{
-+	struct a6xx_gmu *gmu = &to_a6xx_gpu(to_adreno_gpu(gpu))->gmu;
-+	int ret;
-+
-+	ret = a6xx_gmu_vote_freq(gpu, opp, suspended);
-+	if (ret == -ETIMEDOUT && READ_ONCE(gmu->baldur_clx_attempted)) {
-+		WRITE_ONCE(gmu->baldur_clx_disabled, true);
-+		dev_warn_once(gmu->dev, "Baldur CLX frequency vote timed out; skipping CLX on the next GMU boot\n");
-+	}
++	a6xx_gmu_vote_freq(gpu, opp, suspended, false);
  }
  
  unsigned long a6xx_gmu_get_freq(struct msm_gpu *gpu)
-@@ -1081,10 +1095,11 @@
+@@ -1081,10 +1096,11 @@
  	 A6XX_GMU_AO_HOST_INTERRUPT_STATUS_HOST_AHB_BUS_ERROR | \
  	 A6XX_GMU_AO_HOST_INTERRUPT_STATUS_FENCE_ERR)
  
@@ -232,7 +240,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  
  	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_MASK, ~0);
  	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_MASK, ~0);
-@@ -1128,7 +1143,7 @@
+@@ -1128,7 +1144,7 @@
  }
  
  /* Force the GMU off in case it isn't responsive */
@@ -241,7 +249,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  {
  	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
  	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
-@@ -1147,7 +1162,7 @@
+@@ -1147,7 +1163,7 @@
  	a6xx_hfi_stop(gmu);
  
  	/* Stop the interrupts */
@@ -250,7 +258,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  
  	/* Force off SPTP in case the GMU is managing it */
  	a6xx_sptprac_disable(gmu);
-@@ -1175,18 +1190,21 @@
+@@ -1175,18 +1191,20 @@
  	a6xx_rpmh_stop(gmu);
  }
  
@@ -268,8 +276,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  
 -	gmu->freq = 0; /* so a6xx_gmu_set_freq() doesn't exit early */
 -	a6xx_gmu_set_freq(gpu, gpu_opp, false);
-+	gmu->freq = 0; /* force a frequency vote even if the OPP is unchanged */
-+	ret = a6xx_gmu_vote_freq(gpu, gpu_opp, false);
++	ret = a6xx_gmu_vote_freq(gpu, gpu_opp, false, true);
  	dev_pm_opp_put(gpu_opp);
 +
 +	return ret;
@@ -289,7 +296,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 +	bool hfi_irq_enabled = false;
  	int status, ret;
  
-+	WRITE_ONCE(gmu->baldur_clx_attempted, false);
++	gmu->baldur_clx_attempted = false;
  	if (WARN(!gmu->initialized, "The GMU is not set up yet\n"))
  		return -EINVAL;
  
@@ -303,7 +310,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  	ret = a6xx_gmu_fw_start(gmu, status);
  	if (ret)
  		goto disable_irq;
-@@ -1384,25 +1407,63 @@
+@@ -1384,25 +1407,59 @@
  	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_CLR, ~0);
  	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_MASK, ~A6XX_HFI_IRQ_MASK);
  	enable_irq(gmu->hfi_irq);
@@ -316,10 +323,8 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 +	if (gmu->baldur_clx_attempted && ret)
 +		goto disable_irq;
 +
-+	if (gmu->baldur_clx_attempted) {
-+		gmu->baldur_clx_confirmed = true;
++	if (gmu->baldur_clx_attempted)
 +		dev_info_once(gmu->dev, "Baldur CLX tables accepted and initial frequency vote acknowledged\n");
-+	}
  
  	return 0;
  
@@ -356,23 +361,21 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 +	if (!ret || !gmu->baldur_clx_attempted)
 +		return ret;
 +
-+	/* Firmware can miss the first CLX vote during early userspace. */
-+	if (!gmu->baldur_clx_confirmed && ret == -ETIMEDOUT) {
++	/* Retry a timeout with CLX still required on the cold boot. */
++	if (ret == -ETIMEDOUT) {
 +		msleep(400);
 +		ret = a6xx_gmu_resume_once(a6xx_gpu, true);
-+		if (!ret)
-+			return 0;
 +	}
++	if (ret)
++		dev_err(gmu->dev, "Baldur CLX initialization failed: %d\n", ret);
 +
-+	WRITE_ONCE(gmu->baldur_clx_disabled, true);
-+	dev_warn(gmu->dev, "Baldur CLX setup failed (%d); retrying without CLX\n", ret);
-+	return a6xx_gmu_resume_once(a6xx_gpu, true);
++	return ret;
 +}
 +
  bool a6xx_gmu_isidle(struct a6xx_gmu *gmu)
  {
  	u32 reg;
-@@ -1476,7 +1537,7 @@
+@@ -1476,7 +1533,7 @@
  	a6xx_hfi_stop(gmu);
  
  	/* Stop the interrupts and mask the hardware */
@@ -381,7 +384,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  
  	/* Halt the gmu cm3 core */
  	gmu_write(gmu, REG_A6XX_GMU_CM3_SYSRESET, 1);
-@@ -1487,7 +1548,7 @@
+@@ -1487,7 +1544,7 @@
  	return;
  
  force_off:
@@ -390,7 +393,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
  }
  
  
-@@ -1504,7 +1565,7 @@
+@@ -1504,7 +1561,7 @@@
  	 * down gracefully
  	 */
  	if (gmu->hung)
@@ -402,13 +405,11 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
-@@ -115,6 +115,9 @@
+@@ -115,6 +115,7 @@
  
  	bool initialized;
  	bool hung;
 +	bool baldur_clx_attempted;
-+	bool baldur_clx_confirmed;
-+	bool baldur_clx_disabled;
  	bool legacy; /* a618 or a630 */
  
  	/* For power domain callback */
@@ -423,7 +424,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/
  	HFI_MSG_ID(HFI_H2F_MSG_FW_VERSION),
  	HFI_MSG_ID(HFI_H2F_MSG_BW_TABLE),
  	HFI_MSG_ID(HFI_H2F_MSG_PERF_TABLE),
-@@ -892,6 +893,77 @@
+@@ -892,6 +893,74 @@
  	return 0;
  }
  
@@ -434,9 +435,6 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/
 +	size_t entry_size;
 +	size_t size;
 +	int ret;
-+
-+	if (!limits)
-+		return 0;
 +
 +	ret = a6xx_hfi_feature_ctrl_msg(gmu, HFI_FEATURE_IFF_PCLX, 1, 0);
 +	if (ret) {
@@ -474,12 +472,12 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/
 +	struct a6xx_hfi_clx_table_v2_cmd cmd = { 0 };
 +	int ret;
 +
-+	if (!info->clx_tbl || READ_ONCE(gmu->baldur_clx_disabled) ||
-+	    !msm_baldur_clx_enabled())
++	if (!msm_baldur_clx_required())
 +		return 0;
 +
-+	/* The enable, table and limits requests can fail independently. */
-+	WRITE_ONCE(gmu->baldur_clx_attempted, true);
++	gmu->baldur_clx_attempted = true;
++	if (!info->clx_tbl || !info->limits_tbl)
++		return -EINVAL;
 +
 +	ret = a6xx_hfi_feature_ctrl_msg(gmu, HFI_FEATURE_CLX, 1, 0);
 +	if (ret) {
@@ -501,7 +499,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/
  static int a6xx_hfi_send_test(struct a6xx_gmu *gmu)
  {
  	struct a6xx_hfi_msg_test msg = { 0 };
-@@ -993,6 +1065,10 @@
+@@ -993,6 +1062,10 @@
  	if (ret)
  		return ret;
  
@@ -515,17 +513,13 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/
 diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
 --- a/drivers/gpu/drm/msm/msm_drv.c
 +++ b/drivers/gpu/drm/msm/msm_drv.c
-@@ -195,11 +195,25 @@
+@@ -195,11 +195,21 @@
   * DRM operations:
   */
  
-+static bool baldur_clx;
-+module_param(baldur_clx, bool, 0444);
-+MODULE_PARM_DESC(baldur_clx, "Try the A840 CLX limits on Lenovo Baldur");
-+
-+bool msm_baldur_clx_enabled(void)
++bool msm_baldur_clx_required(void)
 +{
-+	return baldur_clx && of_machine_is_compatible("lenovo,baldur");
++	return of_machine_is_compatible("lenovo,baldur");
 +}
 +
  static void load_gpu(struct drm_device *dev)
@@ -534,7 +528,7 @@ diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
  	struct msm_drm_private *priv = dev->dev_private;
  
 +	/* The first CLX frequency vote can time out during early fbdev init. */
-+	if (msm_baldur_clx_enabled() &&
++	if (msm_baldur_clx_required() &&
 +	    (system_state < SYSTEM_RUNNING || (current->flags & PF_KTHREAD)))
 +		return;
 +
@@ -548,7 +542,7 @@ diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
  
  /* Driver helpers */
  
-+bool msm_baldur_clx_enabled(void);
++bool msm_baldur_clx_required(void);
  extern const struct component_master_ops msm_drm_ops;
  
  int msm_kms_pm_prepare(struct device *dev);

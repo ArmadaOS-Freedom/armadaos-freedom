@@ -34,10 +34,24 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Both catalogs ship a name old parsers can read and both Portuguese variants.
+emulation = json.loads((store.parent / "armada-emulation" / "catalog.json").read_text(encoding="utf-8"))
 categories = doc["categories"]
-for category in categories:
-    assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+for source in (doc, emulation):
+    resolved = {c["id"]: c["name"] for c in catalog.catalog_categories({**source, "revision": "test"})}
+    for category in source["categories"]:
+        assert catalog.category_problem(category) is None, category
+        assert isinstance(category["name"], str), category
+        names = resolved[category["id"]]
+        assert names["en"] == category["name"], names
+        assert {"zh-CN", "pt-BR", "pt-PT"} <= names.keys(), names
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+legacy = {"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+          "nameTranslations": {"en": "Wrong", "pt-BR": "P", "pt-PT": "", "fr": 1}}
+resolved, = catalog.catalog_categories({"categories": [legacy], "revision": "test"})
+assert resolved["name"] == {"en": "X", "zh-CN": "Z", "pt-BR": "P"}, resolved
+assert "pt-BR" not in legacy["name"], legacy
 shown = {c["id"] for c in categories}
 assert "android" not in shown and "quiver-launcher" not in ids
 for app in apps:
@@ -415,18 +429,22 @@ assert catalog.removable(app)
 
 # Proton: the tool folder is renamed to the app id and re-registered under it,
 # so Steam's per-game pick survives updates whose folder and name carry the
-# version. Its display name stays.
-def proton(path, folder, extra=()):
+# version. The Steam menu uses the stable catalog name.
+def proton(path, folder, extra=(), source="windows", target="linux", mode=0o755,
+           tool_manifest=True, compatibility_manifest=True, command="/proton %verb%"):
     with tarfile.open(path, "w:gz") as tar:
         def add(name, data, mode=0o644):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), mode
             tar.addfile(info, io.BytesIO(data))
-        add(folder + "/proton", b"#!/usr/bin/env python3\n", 0o755)
-        add(folder + "/compatibilitytool.vdf",
-            b'"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
-            b'    {\n      "install_path" "."\n      "display_name" "Foo Proton 1.2"\n'
-            b'      "from_oslist"  "windows"\n      "to_oslist"    "linux"\n    }\n  }\n}\n')
+        add(folder + "/proton", b"#!/usr/bin/env python3\n", mode)
+        if tool_manifest:
+            add(folder + "/toolmanifest.vdf", ('"manifest"\n{\n  "commandline" "%s"\n}\n' % command).encode())
+        if compatibility_manifest:
+            add(folder + "/compatibilitytool.vdf",
+                b'"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
+                b'    {\n      "install_path" "."\n      "display_name" "Foo Proton 1.2"\n'
+                + ('      "from_oslist"  "%s"\n      "to_oslist"    "%s"\n    }\n  }\n}\n' % (source, target)).encode())
         add(folder + "/files/lib/libx.so", b"x")
         link = tarfile.TarInfo(folder + "/files/lib/liby.so")
         link.type, link.linkname = tarfile.SYMTYPE, "libx.so"
@@ -438,11 +456,46 @@ def proton(path, folder, extra=()):
 tool = work / "Foo-Proton-1.2-aarch64.tar.gz"
 proton(tool, "Foo Proton 1.2")
 serve(tool)
-pinstall = {"type": "proton", "releases": "x", "asset": "y"}
-installers.install_component("foo-proton", pinstall, cancel, noop, noop)
+pinstall = {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y"}
 dest = home / ".local/share/Steam/compatibilitytools.d/foo-proton"
-vdf = (dest / "compatibilitytool.vdf").read_text()
-assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
+manifest = dest / "compatibilitytool.vdf"
+installers.install_component("foo-proton", pinstall, cancel, noop, noop)
+assert '"display_name" "Foo Proton 1.2"' in manifest.read_text()
+# Simulate an existing Store manifest, then verify rename doesn't move the tool or alter its ID.
+installers.rename_compat_tools({"foo-proton": "Foo Proton"})
+vdf = manifest.read_text()
+assert vdf == installers.COMPAT_TOOL_MANIFEST.format(name="foo-proton", display="Foo Proton"), vdf
+manifest.write_text(vdf + "// user edit\n")
+installers.rename_compat_tools({"foo-proton": "Different Name"})
+assert manifest.read_text() == vdf + "// user edit\n"
+
+# A bad update must not replace the live tree, even if the archive is valid.
+for options, expected in (
+        ({"tool_manifest": False}, "not a compatibility tool"),
+        ({"compatibility_manifest": False}, "not a compatibility tool"),
+        ({"command": "/missing %verb%"}, "no tool program"),
+        ({"mode": 0o644}, "no tool program"),
+        ({"source": "macos"}, "not a Windows-to-Linux"),
+        ({"target": "windows"}, "not a Windows-to-Linux")):
+    proton(tool, "New build", **options)
+    serve(tool)
+    try:
+        installers.install_component("foo-proton", pinstall, cancel, noop, noop, "Foo Proton")
+        raise AssertionError(options)
+    except RuntimeError as error:
+        assert expected in str(error), (options, error)
+    assert manifest.read_text() == vdf + "// user edit\n"
+
+# A valid job updates the same folder, records its tag, and makes no shortcut.
+proton(tool, "New build")
+serve(tool)
+app = {"id": "foo-proton", "name": "Foo Proton", "category": "compattools", "icon": "", "install": pinstall}
+job = jobs.Job("foo-proton", "install", app)
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert manifest.read_text() == vdf
+assert records.load_state()["components"]["foo-proton"]["tag"]
+assert catalog.launch_spec(app) is None and "foo-proton" not in records.pending_shortcuts()
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
 
@@ -552,9 +605,11 @@ assert catalog.version_label(labeled, "GE-Proton11-14") == "11-14"
 assert catalog.version_label(labeled, "nightly") == "nightly"
 assert catalog.version_label({"install": {}}, "v1.0") == "v1.0"
 for bad in ("^GE-Proton.+$", "(", ""):
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "",
-             "install": {"type": "proton", "releases": "https://x", "asset": "y", "version": bad}}
-    assert catalog.entry_problem(entry) == "bad install for proton", (bad, catalog.entry_problem(entry))
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "",
+             "install": dict(pinstall, version=bad)}
+    assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
+for bad in (None, "", "macos", "Windows", "windows,macos", 1, []):
+    assert catalog.entry_problem(dict(app, install=dict(pinstall, **{"from": bad}))) == "bad install for compattool"
 (home / ".local/share/armada/turnip/droiddeck-turnip").mkdir(parents=True)
 records.record_component("droiddeck-turnip", "DD-Turnip-v1.0.0", "2026-11-26T04:08:30Z")
 assert catalog.installed_map()["droiddeck-turnip"]["version"] == "1.0.0"
@@ -747,7 +802,8 @@ assert rc.source() == rc.DEFAULT_SOURCE, "followed a symlinked override"
 override.unlink()
 os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
 
-APPS = {"id": "applications", "name": {"en": "Applications", "zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
+APPS = {"id": "applications", "name": "Applications", "icon": "layout-grid.svg",
+        "nameTranslations": {"zh-CN": "应用程序", "pt-BR": "Aplicativos", "pt-PT": "Aplicações"}}
 ANDROID = {"id": "android", "name": "Android Apps", "icon": "android.svg"}
 def entry(app_id, **extra):
     app = {"id": app_id, "name": app_id.title(), "summary": "", "category": "applications", "icon": "",
@@ -773,13 +829,121 @@ plugin = entry("decky-lsfg-vk", install={"type": "deckyplugin", "releases": pinn
 data = json.dumps(document([plugin])).encode()
 assert rc.parse_catalog(data, upstream_default=True)["apps"][0]["install"]["releases"].endswith("/latest")
 assert rc.parse_catalog(data)["apps"][0]["install"]["releases"] == pinned
-assert "android" not in {item["id"] for item in rc.parse_catalog(data)["categories"]}
+public = rc.parse_catalog(data, upstream_default=True)
+resolved, = catalog.catalog_categories({**public, "revision": "test"})
+assert resolved["id"] == "applications", resolved  # Android stays excluded.
+assert resolved["name"]["pt-BR"] == "Aplicativos", resolved
+assert resolved["name"]["pt-PT"] == "Aplicações", resolved
+without_opti = json.dumps(document([], [{"id": "plugins", "name": "Decky Plugins"}]))
+assert [a["id"] for a in rc.parse_catalog(without_opti, upstream_default=True)["apps"]] == ["optiscaler"]
+assert rc.parse_catalog(without_opti)["apps"] == []
+
+# Public online refresh and offline reuse, with both official schema-v1 shapes.
+from armada_apps import updates
+import re
+proton_ids = {"armada-proton", "ge-proton", "droiddeck-proton"}
+bundled_tools = {a["id"]: a for a in catalog.catalog_apps() if a["id"] in proton_ids}
+assert bundled_tools.keys() == proton_ids
+assert {key: app["name"] for key, app in bundled_tools.items()} == {
+    "armada-proton": "Armada Proton", "ge-proton": "GE-Proton 11", "droiddeck-proton": "DroidDeck Proton 11"}
+assert bundled_tools["armada-proton"]["install"]["releases"].endswith("/latest")
+for key, branch11, branch12 in (("ge-proton", "GE-Proton11-14", "GE-Proton12-1"),
+                                  ("droiddeck-proton", "DroidDeck-Proton-11-14.1", "DroidDeck-Proton-12-1")):
+    for field, suffix in (("asset", ".tar.gz"), ("checksum", ".sha512sum")):
+        pattern = bundled_tools[key]["install"][field]
+        assert re.fullmatch(pattern, branch11 + "-aarch64" + suffix)
+        assert not re.fullmatch(pattern, branch12 + "-aarch64" + suffix)
+
+real_fetch = rc.fetch
+os.environ["ARMADA_STORE_CATALOG_BASE"] = rc.DEFAULT_SOURCE
+for legacy in (True, False):
+    group = "proton" if legacy else "compattools"
+    apps = json.loads(json.dumps(list(bundled_tools.values())))
+    for app in apps:
+        if legacy:
+            app["category"] = group
+            app["name"] = app["name"].removesuffix(" 11")
+            app["install"]["type"] = "proton"
+            del app["install"]["from"]
+            if app["id"] != "armada-proton":
+                app["install"]["asset"] = ".*"
+    windows = dict(bundled_tools["ge-proton"]["install"])
+    apps.extend([entry("machlator", category=group, install=dict(windows, **{"from": "macos"})),
+                 entry("other-mac-tool", category=group, install=dict(windows, **{"from": "macos"})),
+                 entry("proton-cachyos-11.0-arm64", category=group, install=windows)])
+    body = json.dumps(document(apps, [APPS, ANDROID, {"id": group, "name": "Compatibility Tools",
+                                     "nameTranslations": {"zh-CN": "兼容工具"}}]))
+    def online(base, rel, limit, etag=None):
+        assert base == rc.DEFAULT_SOURCE
+        if rel == rc.CATALOG_FILE:
+            return body.encode(), '"test"'
+        raise rc.Unavailable("no remote icons in fixture")
+    rc.fetch = online
+    assert rc.refresh()
+    assert rc.active()["origin"] == "remote"
+    assert set(shown()) == proton_ids
+    def offline(*args, **kwargs):
+        raise rc.Unavailable("offline fixture")
+    rc.fetch = offline
+    try:
+        rc.refresh()
+        raise AssertionError("offline refresh unexpectedly succeeded")
+    except rc.Unavailable:
+        pass
+    rc._memo.update(key=None, value=None)  # like a Store restart without a fetch
+    assert set(shown()) == proton_ids
+    for app in catalog.catalog_apps():
+        assert app["name"] == bundled_tools[app["id"]]["name"]
+        assert app["install"] == bundled_tools[app["id"]]["install"]
+    assert json.loads((state / rc.CACHE_FILE).read_text())["body"] == body
+
+# Simulate an old on-disk install and take it through detection, update lookup
+# and removal. Writes retain the legacy spelling so the rollback Store sees it.
+old = home / ".local/share/Steam/compatibilitytools.d/ge-proton"
+old.mkdir(parents=True)
+legacy = json.loads(json.dumps(bundled_tools["ge-proton"]))
+legacy.update(name="GE-Proton", category="proton")
+legacy["install"]["type"] = "proton"
+del legacy["install"]["from"]
+old_state = {"components": {"ge-proton": {"tag": "GE-Proton10-1", "stamp": "2026-01-01"}},
+             "entries": {"ge-proton": legacy}}
+statefile = state / records.STATE_FILE
+statefile.write_text(json.dumps(old_state))
+assert records.load_state()["entries"]["ge-proton"]["install"]["type"] == "compattool"
+assert json.loads(statefile.read_text()) == old_state
+assert catalog.installed_map()["ge-proton"] == {"installed": True, "version": "10-1", "date": "2026-01-01"}
+key = updates._release_key(bundled_tools["ge-proton"]["install"])
+updates._cache["tags"][key] = "GE-Proton11-14"
+updates._cache["stamps"][key] = "2026-12-01"
+assert updates.known()["ge-proton"] == {"latest": "11-14", "date": "2026-12-01", "manualOnly": True}
+assert jobs.start_updates(["ge-proton"]) == []
+records.record_component("ge-proton", "GE-Proton11-13", "2026-11-01")
+assert updates.known()["ge-proton"] == {"latest": "11-14", "date": "2026-12-01"}
+assert updates.compattool_major("droiddeck-proton", "DroidDeck-Proton-12-1") == "12"
+assert updates.compattool_major("armada-proton", "v12-1") is None
+records.record_entry("ge-proton", bundled_tools["ge-proton"])
+assert json.loads(statefile.read_text())["entries"]["ge-proton"]["install"]["type"] == "proton"
+rc.fetch = real_fetch
+os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
+custom = json.loads(body)
+custom["apps"] = [dict(bundled_tools["ge-proton"], install=dict(windows, releases="https://example.org/pinned"))]
+publish(custom["apps"], custom["categories"])
+assert catalog.find_app("ge-proton")["install"]["releases"] == "https://example.org/pinned"
+records.record_entry("ge-proton", legacy)
+publish([])
+retired = catalog.find_app("ge-proton")
+assert retired["retired"] and retired["install"]["from"] == "windows"
+assert catalog.installed_map()["ge-proton"]["installed"] and "ge-proton" not in updates.known()
+job = jobs.Job("ge-proton", "uninstall", retired)
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert not old.exists() and "ge-proton" not in records.load_state()["components"]
 
 # A fetched catalog replaces the bundled one, judged entry by entry.
 store_version = ".".join(map(str, catalog.store_version()))
 publish([
     entry("demo"),
-    entry("future-type", install={"type": "proton", "releases": "https://x"}),
+    entry("future-type", install={"type": "future", "releases": "https://x"}),
     entry("future-field", install={"type": "system", "exec": "/bin/sh", "sandbox": "strict"}),
     entry("future-conflict", conflicts=[{"type": "snap", "name": "x"}]),
     entry("conflict-field", conflicts=[{"type": "flatpak", "ref": "org.example.A", "keep": True}]),
@@ -1062,7 +1226,7 @@ updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}
 assert updates.available() == {"app-a": {"latest": "2.0.0"}}, updates.available()
 assert jobs.status_payload()["updates"] == {"app-a": {"latest": "2.0.0"}}
 real_known, real_find, real_thread = updates.known, catalog.find_app, jobs.threading.Thread
-batch = {"p": {"type": "proton"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
+batch = {"p": {"type": "compattool"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
          "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
 updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
 catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
@@ -1429,6 +1593,17 @@ assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
 assert check(entry("none", ["lenovo-tb710fu", "SM8850"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+
+def check_name(name, **extra):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": name, **extra}], "apps": []}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path)
+
+assert check_name({"en": "Applications", "zh-CN": "Z"}) == []
+assert check_name("Applications", nameTranslations={"pt-BR": "P"}) == []
+assert check_name({"en": "Applications", "pt-BR": "P"}) == [
+    "category applications: name has languages older Stores lack, use nameTranslations: pt-BR"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
 

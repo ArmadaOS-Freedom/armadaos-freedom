@@ -25,7 +25,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "system_files/usr/lib/armada"))
 
+from updates import _io, decky_index  # noqa: E402
 from updates.catalog import CatalogError, load_channel  # noqa: E402
+from updates.decky_release import DeckyReleaseError  # noqa: E402
 from updates.channel_release import bind_package  # noqa: E402
 from updates.package_contract import PackageError, load_package  # noqa: E402
 from updates.package_media import verify_parts  # noqa: E402
@@ -1375,6 +1377,44 @@ def command_commit_channel(args) -> int:
     return 0
 
 
+def command_make_decky_index(args) -> int:
+    raw = _read_bounded(args.releases, 16 * 1024 * 1024, "GitHub release list")
+    index = decky_index.build_index(_io.strict_loads(raw.decode("utf-8")))
+    document = (json.dumps(index, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    if len(document) > MAX_DOCUMENT_BYTES:
+        raise PublicationError("Decky index exceeds the signing document limit")
+    args.out.write_bytes(document)
+    return 0
+
+
+def command_commit_decky_index(args) -> int:
+    if args.repository != CANONICAL_REPOSITORY:
+        raise PublicationError("Decky index publication requires the canonical repository")
+    document = _read_bounded(args.document, MAX_DOCUMENT_BYTES, "Decky index document")
+    signature = _read_bounded(args.signature, MAX_SIGNATURE_BYTES, "Decky index signature")
+    payload = decky_index.pack_index(document, signature)
+    verified = decky_index.load_index(payload, trusted_key=args.trusted_key)
+
+    github = GitHub(args.repository, _token())
+    name = decky_index.INDEX_FILENAME
+    head = github.branch_head(CHANNEL_BRANCH)
+    if head is not None:
+        existing = github.get_optional_json(f"/repos/{github.repository}/contents/{name}?ref={head}")
+        if isinstance(existing, dict) and isinstance(existing.get("sha"), str):
+            sha = _require_commit(existing["sha"], "the existing Decky index blob")
+            try:
+                previous = decky_index.load_index(github.get_blob(sha), trusted_key=args.trusted_key)
+            except DeckyReleaseError:
+                previous = None
+            if previous == verified:
+                _write_json(args.out, {"state": "unchanged", "commit": head, "branch": CHANNEL_BRANCH})
+                return 0
+
+    result = commit_channel_files(github, {name: payload}, "更新 Decky 发布索引")
+    _write_json(args.out, result)
+    return 0
+
+
 def command_check_version(args) -> int:
     promotion_tag(args.version)
     return 0
@@ -1467,6 +1507,19 @@ def parser() -> argparse.ArgumentParser:
     commit.add_argument("--trusted-key", type=Path, default=DEFAULT_TRUSTED_KEY)
     commit.add_argument("--out", type=Path, default=None)
     commit.set_defaults(handler=command_commit_channel)
+
+    decky_make = commands.add_parser("make-decky-index", help="build the Decky release index")
+    decky_make.add_argument("--releases", type=Path, required=True)
+    decky_make.add_argument("--out", type=Path, required=True)
+    decky_make.set_defaults(handler=command_make_decky_index)
+
+    decky_commit = commands.add_parser("commit-decky-index", help="publish the signed Decky index")
+    decky_commit.add_argument("--repository", required=True)
+    decky_commit.add_argument("--document", type=Path, required=True)
+    decky_commit.add_argument("--signature", type=Path, required=True)
+    decky_commit.add_argument("--trusted-key", type=Path, default=DEFAULT_TRUSTED_KEY)
+    decky_commit.add_argument("--out", type=Path, default=None)
+    decky_commit.set_defaults(handler=command_commit_decky_index)
     return result
 
 

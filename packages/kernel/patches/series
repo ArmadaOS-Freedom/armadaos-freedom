@@ -172,6 +172,7 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 1042-media-iris-baldur-av1-clock-allowance.patch
 
 # ============== System tweaks ==============
+0570-pstore-ram-baldur-buffer-boot-ecc.patch
 0500-ROCKNIX-set-boot-fanspeed.patch
 0501-ROCKNIX-fix-wifi-and-bt-mac.patch
 0503-ROCKNIX-battery-name.patch
@@ -297,6 +298,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0167b-Input-drm-add-baldur-double-tap-screen-wake.patch
 0175-drm-msm-baldur-dsc12-video.patch
 0176-arm64-baldur-cpu-idle-topology.patch
+0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch
 0177-power-supply-battmgr-baldur-usb-current.patch
 0178-drm-msm-baldur-dsi-phy-runtime-pm.patch
 0179-clk-qcom-baldur-gdsc-runtime-reference.patch
@@ -426,8 +428,29 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
-0259-drm-msm-baldur-opt-in-a840-clx.patch
+0259-drm-msm-baldur-enable-a840-clx.patch
+0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch
 0260-drm-msm-baldur-preserve-touch-idle-refresh-kicks.patch
 0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch
 0263-remoteproc-qcom-manage-sm8750-soccp.patch
 0264-arm64-dts-qcom-describe-sm8750-soccp.patch
+0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch
+0266-clk-qcom-elden-power-off-pcie-gdscs.patch
+
+# Elden LPASS standby test
+eld-pci-qcom-retry-soccp-d3.patch
+eld-remoteproc-soccp-handshake.patch
+eld-llcc-reserve-sm8750-island1.patch
+0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
+0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
+0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
+0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
+0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
+0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
+0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
+0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
+0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
+eld-clk-rpmh-initial-sleep-vote.patch
+eld-sm8750-bcm-sleep-votes.patch

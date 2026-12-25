@@ -26,6 +26,12 @@ ArmadaOS Freedom 为 Y700 五代提供 kShimC 多系统启动、Steam 游戏模�
 
 统一内核已确认机身启动及实体显示；触屏、游戏、TF 卡启动和长期显示稳定性仍需继续复测。高级启动中的操作尚未全部完成逐项验证。
 
+### 环境光与自适应亮度
+
+Steam 游戏模式和 Plasma 可通过 ADSP 的 SSC 环境光传感器调节内屏亮度。系统只启用 `ssc-light`，不因此开放自动旋转或其他传感器。
+
+首次使用时，准备服务从当前 Android 槽的 dsp、vendor 和 persist 只读提取传感器文件；persist 不写。SSC 使用 `/var/lib/tb323fu-sensors/registry` 的可写副本。Steam 关闭自适应亮度会停止渐变并释放光感；Plasma 使用 KWin 的原生自动亮度设置。
+
 ## G9 手柄
 
 五代适配 G9 2026（USB `3537:1136`）：

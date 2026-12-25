@@ -102,8 +102,17 @@ def read_installed_channel(*, state_path, origin_ref):
         remainder)
     if match is None or not any(match.groups()):
         raise ValueError("invalid OSTree origin reference")
+    selected = read_selected_channel(state_path)
+    if selected is not None:
+        return selected
     origin_channel = match.group(1)
+    if origin_channel is not None:
+        return origin_channel
+    raise ValueError("digest-only origin requires installed channel state")
 
+
+def read_selected_channel(state_path, *, allow_empty=False):
+    """Read the selected channel, optionally accepting the empty tmpfiles placeholder."""
     destination = Path(state_path)
     if not destination.is_absolute():
         raise ValueError("channel state path must be absolute")
@@ -112,9 +121,7 @@ def read_installed_channel(*, state_path, origin_ref):
     try:
         destination_info = destination.lstat()
     except FileNotFoundError:
-        if origin_channel is not None:
-            return origin_channel
-        raise ValueError("digest-only origin requires installed channel state")
+        return None
     if not stat.S_ISREG(destination_info.st_mode):
         raise ValueError("channel state is not a regular file")
 
@@ -128,6 +135,8 @@ def read_installed_channel(*, state_path, origin_ref):
         content = os.read(fd, 33)
     finally:
         os.close(fd)
+    if allow_empty and not content:
+        return None
     try:
         content = content.decode("ascii")
     except UnicodeDecodeError:

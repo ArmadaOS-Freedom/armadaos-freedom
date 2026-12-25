@@ -14,7 +14,7 @@ export interface CatalogApp {
   category: string;
   icon: string;
   note: string;
-  installType: "flatpak" | "appimage" | "deckyplugin" | "proton" | "turnip" | "system" | "android" | "";
+  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;
@@ -68,6 +68,7 @@ export interface InstalledInfo {
 export interface Update {
   latest: string;
   date?: string;
+  manualOnly?: boolean;
 }
 
 export type Updates = Record<string, Update>;

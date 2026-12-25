@@ -454,6 +454,29 @@ grep -x 'sleep' "$WORK/fake-sleep-call" >/dev/null
 grep -Fx '<unset>' "$WORK/fake-sleep-freeze-env" >/dev/null
 [[ ! -e "$WORK/sleep-call" ]]
 
+# Exercise Elden's dispatch path without ever running a real remoteproc helper.
+python3 -B "$ROOT/tests/tb322fc-soccp-suspend-test.py"
+cp "$DISPATCH" "$WORK/suspend-dispatch"
+DISPATCH="$WORK/suspend-dispatch"
+cat >"$WORK/tb322fc-soccp-suspend" <<'PYEOF'
+from pathlib import Path
+marker = Path(__file__).with_name('soccp-called')
+marker.touch()
+if marker.with_name('fail-handshake').exists():
+    raise SystemExit(1)
+PYEOF
+dispatch s2idle lenovo-tb322fc  # unsupported mem_sleep
+printf '[s2idle] deep\n' >"$WORK/mem_sleep"
+dispatch fake lenovo-tb322fc
+dispatch s2idle lenovo-tb323fu
+[[ ! -e "$WORK/soccp-called" ]]
+dispatch s2idle lenovo-tb322fc
+[[ -e "$WORK/soccp-called" ]]
+grep -x 'suspend' "$WORK/sleep-call" >/dev/null
+touch "$WORK/fail-handshake"
+if dispatch s2idle lenovo-tb322fc; then exit 1; fi
+[[ ! -e "$WORK/sleep-call" && ! -e "$WORK/fake-sleep-call" ]]
+
 # A device-env that resolves nothing must not reach real suspend.
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$WORK/device-env"
 chmod +x "$WORK/device-env"

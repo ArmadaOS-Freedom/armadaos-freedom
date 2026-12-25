@@ -1017,6 +1017,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Baldur CPU idle and topology rebase of the pinned tree's legacy 0031, 0106, 0117 and 0118 onto the 7.2.6 preimages; every other machine is unchanged.
+- `patches/0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch`
+  source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
+  upstream: unknown
+  notes: Boot-only alternative to 1043 for isolated TB323FU trials. Preserve the existing runtime guard by default and require the cluster gate to be closed at probe before allowing system-domain runtime idle.
 - `patches/0177-power-supply-battmgr-baldur-usb-current.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/8bf7d9240bb97353f4c6dca53e4a65c18ade7bcf
   upstream: unknown
@@ -1393,6 +1397,60 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: https://github.com/armada-os/armada/pull/723
   notes: Describe the SoCCP, its SMP2P edge and D-state register. The board DTS enables the nodes for Elden and the staging service supplies the firmware from the tablet's stock modem partition.
+- `patches/0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch`
+  source: https://github.com/armada-os/armada/pull/723
+  upstream: local
+  notes: Drops Elden's PCIe DDR/LLCC suspend vote after link teardown and confirmed SoCCP D3. Retains the suspend operating point when either condition is unavailable.
+- `patches/0266-clk-qcom-elden-power-off-pcie-gdscs.patch`
+  source: https://github.com/armada-os/armada/pull/723
+  upstream: local
+  notes: Allows the Elden PCIe controller and PHY domains to power off during suspend so they do not require the suspend vote to exit retention. Other SM8750 boards retain their current domain states.
+- `patches/eld-pci-qcom-retry-soccp-d3.patch`
+  source: https://github.com/ArmadaOS-Freedom/armadaos-freedom/pull/379
+  upstream: local
+  notes: Log each mapped SoCCP suspend decision after programming the PCIe OPP. Set pcie_qcom.soccp_d3_retry=1 for a 10 ms s2idle retry budget on a valid non-D3 sample after link teardown. Preserve the floor on timeout or read error.
+- `patches/eld-remoteproc-soccp-handshake.patch`
+  source: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/remoteproc/qcom_q6v5_pas.c#L1138-L1279
+  upstream: local
+  notes: Add manual, paired SoCCP wake and sleep requests with TCSR and SPARE checks and optional s2idle phase logging on Elden. See [debug procedure](soccp-debug.md). No request is sent automatically.
+- `patches/eld-llcc-reserve-sm8750-island1.patch`
+  source: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+  notes: Backport the SM8750 ISLAND1 reserved-way change before testing LPASS clock release.
+- `patches/0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/cd054a6e272caa97ab808ef6f5588749a1429108
+- `patches/0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/eb667d0fbdd38d5a800b9e7aafc9a6c14530b9bf
+- `patches/0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
+  upstream: https://git.kernel.org/torvalds/c/541735571578b84987868c5662089f73bac36895
+- `patches/0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/b9b23e72abef91ab4689f1467cefc2517042ab26
+- `patches/0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
+  upstream: https://git.kernel.org/torvalds/c/b05482e7ce1b110f86b08a99768ac41e4c9e4dfa
+- `patches/0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
+  upstream: https://git.kernel.org/torvalds/c/b8ca90fafe6adc401601f91d1394ba76bacf67ed
+- `patches/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
+- `patches/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
+- `patches/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+  upstream: local
+- `patches/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+  upstream: local
+- `patches/0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch`
+  source: https://github.com/armada-os/armada/blob/b2bef5bbcd4f32c0f1f820e361dd197c8bfa60e7/packages/kernel/patches/0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
+  upstream: local
+
 - `dts/sm8750-lenovo-elden-camera-bus.patch`
   source: armada
   upstream: local
@@ -1574,11 +1632,29 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y31/patches/1072-media-iris-y700-decoder-clock-policy.patch
   upstream: unknown
   notes: Adapted for the Freedom kernel and TB323FU integration.
-- `patches/0259-drm-msm-baldur-opt-in-a840-clx.patch`
+- `patches/0259-drm-msm-baldur-enable-a840-clx.patch`
   source: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches
   upstream: unknown
-  notes: Adapted for the Freedom kernel and TB323FU integration.
+  notes: CLX/IFF/PCLX are required on TB323FU at every GMU start; no boot option or non-CLX fallback.
+- `patches/0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch`
+  source: Freedom
+  upstream: not submitted
+  notes: TB323FU starts its first GMU frequency and bandwidth vote at the lowest enabled GPU operating point.
 - `patches/0226a-drm-msm-baldur-avoid-duplicate-active-boost.patch`
   source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y40/patches/1081-drm-msm-y700-active-once.patch
   upstream: unknown
   notes: Adapted for the Freedom kernel and TB323FU integration.
+- `patches/0570-pstore-ram-baldur-buffer-boot-ecc.patch`
+  source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches/1079-pstore-ram-y700-check-the-old-data-on-a-copy-in-ordinary-memory.patch
+  upstream: unknown
+  notes: Adapted for the Freedom kernel and TB323FU integration.
+
+- `patches/eld-clk-rpmh-initial-sleep-vote.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/c01a3bc1ac2a
+  upstream: local
+  notes: Send the initial sleep vote for active-only RPMh clocks.
+
+- `patches/eld-sm8750-bcm-sleep-votes.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/1b76995c62fa
+  upstream: local
+  notes: Match the vendor SM8750 BCM settings. The existing LLCC ISLAND1 patch is retained.

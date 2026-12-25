@@ -1,0 +1,354 @@
+Subject: [PATCH] power: set Elden charge thresholds from Steam
+
+Give devices that opt in to threshold control a five percentage point
+gap between the firmware stop and resume thresholds. Enable protection
+before programming, verify the values, and restore the previous settings
+on failure. Steam's reset only disables protection.
+---
+diff --git a/steamos-manager/src/power.rs b/steamos-manager/src/power.rs
+--- a/steamos-manager/src/power.rs
++++ b/steamos-manager/src/power.rs
+@@ -81,7 +81,10 @@
+ const POWER_SUPPLY_PATHS: &[&str] = &["power_supply_class"];
+ pub const BATTERY_DEFAULT_SUGGESTED_MINIMUM_LIMIT: i32 = 10;
+ const SB_LIMIT_PATH: &str = "charge_control_end_threshold";
++const SB_START_PATH: &str = "charge_control_start_threshold";
+ const SB_SWITCH_PATH: &str = "charge_control_en";
++const POWER_SUPPLY_SWITCH_MIN_LIMIT: i32 = 55;
++const POWER_SUPPLY_SWITCH_HYSTERESIS: i32 = 5;
+ 
+ #[derive(Display, EnumString, Hash, Eq, PartialEq, Debug, Copy, Clone)]
+ #[strum(serialize_all = "lowercase")]
+@@ -278,6 +281,7 @@
+     AcpiSb,
+     PowerSupply,
+     PowerSupplySwitch,
++    PowerSupplySwitchWithThresholds,
+     HwmonAttribute {
+         hwmon: String,
+         attribute: String,
+@@ -722,22 +726,26 @@
+     }
+ }
+ 
+-async fn find_battery_charge_path() -> Result<PathBuf> {
++async fn find_battery_charge_path() -> Result<(PathBuf, BatteryChargeLimitMethod)> {
+     let config = device_config().await?;
+     let config = config
+         .as_ref()
+         .and_then(|config| config.battery_charge_limit.as_ref())
+         .ok_or(anyhow!("No battery charge limit configured"))?;
+ 
+-    let (bases, attribute) = match &config.method {
++    let method = config.method.clone();
++    let (bases, attribute) = match &method {
+         BatteryChargeLimitMethod::AcpiSb => (SB_PATHS, SB_LIMIT_PATH),
+         BatteryChargeLimitMethod::PowerSupply => (POWER_SUPPLY_PATHS, SB_LIMIT_PATH),
+-        BatteryChargeLimitMethod::PowerSupplySwitch => (POWER_SUPPLY_PATHS, SB_SWITCH_PATH),
++        BatteryChargeLimitMethod::PowerSupplySwitch
++        | BatteryChargeLimitMethod::PowerSupplySwitchWithThresholds => {
++            (POWER_SUPPLY_PATHS, SB_SWITCH_PATH)
++        }
+         BatteryChargeLimitMethod::HwmonAttribute { hwmon, attribute } => {
+             let base = find_hwmon(hwmon.as_str()).await?;
+             let path = base.join(attribute);
+             if try_exists(&path).await? {
+-                return Ok(path);
++                return Ok((path, method));
+             }
+             bail!("Battery not found");
+         }
+@@ -762,7 +770,7 @@
+                 _ => continue,
+             };
+             if try_exists(&path).await? {
+-                return Ok(path);
++                return Ok((path, method));
+             }
+         }
+     }
+@@ -781,37 +789,138 @@
+     }
+ }
+ 
++async fn read_charge_protection_switch(path: &Path) -> Result<bool> {
++    let enabled = read_to_string(path).await?;
++    match enabled.trim() {
++        "0" => Ok(false),
++        "1" => Ok(true),
++        value => bail!("Invalid charge protection switch value: {value}"),
++    }
++}
++
++async fn write_charge_protection_switch(path: &Path, enabled: bool) -> Result<()> {
++    fs::write(path, if enabled { b"1" } else { b"0" }).await?;
++    ensure!(
++        read_charge_protection_switch(path).await? == enabled,
++        "Firmware did not apply the charge protection switch"
++    );
++    Ok(())
++}
++
+ pub(crate) async fn get_max_charge_level() -> Result<i32> {
+-    let path = find_battery_charge_path().await?;
+-    if path.ends_with(SB_SWITCH_PATH) {
+-        let enabled = read_to_string(&path).await?;
+-        return match enabled.trim() {
+-            "0" => Ok(-1),
+-            "1" => parse_max_charge_level(read_to_string(path.with_file_name(SB_LIMIT_PATH)).await),
+-            value => bail!("Invalid charge protection switch value: {value}"),
+-        };
+-    }
++    let (path, _) = find_battery_charge_path().await?;
++    let path = if path.ends_with(SB_SWITCH_PATH) {
++        if !read_charge_protection_switch(&path).await? {
++            return Ok(-1);
++        }
++        path.with_file_name(SB_LIMIT_PATH)
++    } else {
++        path
++    };
+     parse_max_charge_level(read_to_string(path).await)
+ }
+ 
+-pub(crate) async fn set_max_charge_level(limit: i32) -> Result<oneshot::Receiver<SysfsWritten>> {
++pub(crate) async fn set_max_charge_level(
++    limit: i32,
++) -> Result<Option<oneshot::Receiver<SysfsWritten>>> {
+     ensure!((0..=100).contains(&limit), "Invalid limit");
+-    let path = find_battery_charge_path().await?;
+-    let data = charge_control_value(&path, limit).to_string();
+-    sysfs_queued_write(path, data.as_bytes().to_owned()).await
+-}
+-
+-fn charge_control_value(path: &Path, limit: i32) -> i32 {
+-    if path.ends_with(SB_SWITCH_PATH) {
+-        // RootManager maps Steam's reset (-1) to 0. Any percentage enables
+-        // protection using the firmware's existing thresholds.
+-        i32::from(limit != 0)
+-    } else if limit == 0 && path.ends_with(SB_LIMIT_PATH) {
++    let (path, method) = find_battery_charge_path().await?;
++    let limit = match method {
++        BatteryChargeLimitMethod::PowerSupplySwitchWithThresholds => {
++            set_power_supply_switch_limit(&path, limit).await?;
++            return Ok(None);
++        }
++        BatteryChargeLimitMethod::PowerSupplySwitch => i32::from(limit != 0),
+         // A power supply's end threshold has no off value: no limit is 100.
+-        100
++        _ if limit == 0 && path.ends_with(SB_LIMIT_PATH) => 100,
++        _ => limit,
++    };
++    sysfs_queued_write(path, limit.to_string().into_bytes())
++        .await
++        .map(Some)
++}
++
++async fn set_power_supply_switch_limit(switch: &Path, limit: i32) -> Result<()> {
++    ensure!(
++        limit == 0 || (POWER_SUPPLY_SWITCH_MIN_LIMIT..=100).contains(&limit),
++        "Charge limit must be between {POWER_SUPPLY_SWITCH_MIN_LIMIT} and 100"
++    );
++    let was_enabled = read_charge_protection_switch(switch).await?;
++    if limit == 0 {
++        if was_enabled {
++            write_charge_protection_switch(switch, false).await?;
++        }
++        return Ok(());
++    }
++
++    let stop_path = switch.with_file_name(SB_LIMIT_PATH);
++    let resume_path = switch.with_file_name(SB_START_PATH);
++    let previous_stop = parse_max_charge_level(read_to_string(&stop_path).await)?;
++    let previous_resume = parse_max_charge_level(read_to_string(&resume_path).await)?;
++    let result = async {
++        if !was_enabled {
++            write_charge_protection_switch(switch, true).await?;
++        }
++        apply_charge_thresholds(
++            &stop_path,
++            &resume_path,
++            limit,
++            limit - POWER_SUPPLY_SWITCH_HYSTERESIS,
++        )
++        .await
++    }
++    .await;
++
++    if let Err(mut error) = result {
++        if matches!(read_charge_protection_switch(switch).await, Ok(true))
++            && let Err(restore) =
++                apply_charge_thresholds(&stop_path, &resume_path, previous_stop, previous_resume)
++                    .await
++        {
++            error = anyhow!("{error}. Could not restore the previous thresholds: {restore}");
++        }
++        if !was_enabled
++            && let Err(restore) = write_charge_protection_switch(switch, false).await
++        {
++            error = anyhow!("{error}. Could not restore the previous protection switch: {restore}");
++        }
++        return Err(error);
++    }
++    Ok(())
++}
++
++async fn apply_charge_thresholds(
++    stop_path: &Path,
++    resume_path: &Path,
++    stop: i32,
++    resume: i32,
++) -> Result<()> {
++    let current_stop = parse_max_charge_level(read_to_string(stop_path).await)?;
++    // This refreshes the kernel's cached resume value before the stop write.
++    let current_resume = parse_max_charge_level(read_to_string(resume_path).await)?;
++    let current_resume = if current_stop != stop {
++        fs::write(stop_path, stop.to_string()).await?;
++        let applied = parse_max_charge_level(read_to_string(stop_path).await)?;
++        ensure!(
++            applied == stop,
++            "Firmware reported a stop threshold of {applied}% after requesting {stop}%"
++        );
++        // The driver may lower the resume threshold as part of changing stop.
++        parse_max_charge_level(read_to_string(resume_path).await)?
+     } else {
+-        limit
+-    }
++        current_resume
++    };
++    if current_resume != resume {
++        // With stop already set, the driver's resume write keeps it in place.
++        fs::write(resume_path, resume.to_string()).await?;
++        let applied_stop = parse_max_charge_level(read_to_string(stop_path).await)?;
++        let applied_resume = parse_max_charge_level(read_to_string(resume_path).await)?;
++        ensure!(
++            (applied_stop, applied_resume) == (stop, resume),
++            "Firmware reported stop/resume thresholds of {applied_stop}%/{applied_resume}% after requesting {stop}%/{resume}%"
++        );
++    }
++    Ok(())
+ }
+ 
+ #[derive(Default, Deserialize, Display, EnumString, VariantNames, PartialEq, Debug, Clone)]
+@@ -1614,7 +1723,7 @@
+             .expect("write");
+ 
+         assert_eq!(
+-            find_battery_charge_path().await.unwrap(),
++            find_battery_charge_path().await.unwrap().0,
+             path(SB_PATHS[0]).join("BAT1/charge_control_end_threshold")
+         );
+ 
+@@ -1665,18 +1774,18 @@
+             .expect("symlink");
+ 
+         assert_eq!(
+-            find_battery_charge_path().await.unwrap(),
++            find_battery_charge_path().await.unwrap().0,
+             class.join("battery/charge_control_end_threshold")
+         );
+         assert_eq!(get_max_charge_level().await.unwrap(), 80);
+     }
+ 
+     #[tokio::test]
+-    async fn power_supply_switch_preserves_firmware_limit() {
++    async fn power_supply_switch_sets_five_point_hysteresis() {
+         let handle = testing::start();
+         let config = DeviceConfig {
+             battery_charge_limit: Some(BatteryChargeLimitConfig {
+-                method: BatteryChargeLimitMethod::PowerSupplySwitch,
++                method: BatteryChargeLimitMethod::PowerSupplySwitchWithThresholds,
+                 ..BatteryChargeLimitConfig::default()
+             }),
+             ..DeviceConfig::default()
+@@ -1686,20 +1795,34 @@
+         let battery = path(POWER_SUPPLY_PATHS[0]).join("battery");
+         create_dir_all(&battery).await.unwrap();
+         write(battery.join("type"), "Battery\n").await.unwrap();
+-        write(battery.join(SB_LIMIT_PATH), "80\n").await.unwrap();
++        let end = battery.join(SB_LIMIT_PATH);
++        write(&end, "80\n").await.unwrap();
+         assert!(find_battery_charge_path().await.is_err());
+ 
+         let switch = battery.join(SB_SWITCH_PATH);
+         write(&switch, "0\n").await.unwrap();
+         assert_eq!(get_max_charge_level().await.unwrap(), -1);
+-        write(&switch, "1\n").await.unwrap();
+-        assert_eq!(get_max_charge_level().await.unwrap(), 80);
+-
+-        let control = find_battery_charge_path().await.unwrap();
+-        assert_eq!(control, switch);
+-        assert_eq!(charge_control_value(&control, 0), 0);
+-        assert_eq!(charge_control_value(&control, 70), 1);
+-        assert_eq!(charge_control_value(&control, 100), 1);
++        assert!(set_max_charge_level(54).await.is_err());
++        assert!(set_max_charge_level(101).await.is_err());
++        assert!(set_max_charge_level(75).await.is_err());
++        assert_eq!(read_to_string(&switch).await.unwrap(), "0\n");
++        assert_eq!(read_to_string(&end).await.unwrap(), "80\n");
++
++        let start = battery.join(SB_START_PATH);
++        write(&start, "70\n").await.unwrap();
++        for limit in [80, 85, 75, 55, 100] {
++            assert!(set_max_charge_level(limit).await.unwrap().is_none());
++            assert_eq!(get_max_charge_level().await.unwrap(), limit);
++            assert_eq!(
++                read_to_string(&start).await.unwrap(),
++                (limit - 5).to_string()
++            );
++        }
++
++        set_max_charge_level(0).await.unwrap();
++        assert_eq!(get_max_charge_level().await.unwrap(), -1);
++        assert_eq!(read_to_string(&end).await.unwrap(), "100");
++        assert_eq!(read_to_string(&start).await.unwrap(), "95");
+     }
+ 
+     #[tokio::test]
+@@ -1725,7 +1848,7 @@
+             .expect("write");
+ 
+         assert_eq!(
+-            find_battery_charge_path().await.unwrap(),
++            find_battery_charge_path().await.unwrap().0,
+             path(SB_PATHS[1]).join("BAT1/charge_control_end_threshold")
+         );
+ 
+@@ -1766,7 +1889,7 @@
+             .expect("write");
+ 
+         assert_eq!(
+-            find_battery_charge_path().await.unwrap(),
++            find_battery_charge_path().await.unwrap().0,
+             path(HWMON_PREFIX).join("hwmon6/max_battery_charge_level")
+         );
+ 
+diff --git a/steamos-manager/src/manager/root.rs b/steamos-manager/src/manager/root.rs
+--- a/steamos-manager/src/manager/root.rs
++++ b/steamos-manager/src/manager/root.rs
+@@ -700,14 +700,22 @@
+         level: i32,
+         #[zbus(connection)] connection: &Connection,
+         #[zbus(header)] header: Header<'_>,
++        #[zbus(signal_emitter)] ctx: SignalEmitter<'_>,
+     ) -> fdo::Result<()> {
+         if !self.order.check_header(header) {
+             debug!("SetMaxChargeLevel: discarding out of order serial");
+             return Ok(());
+         }
+-        let written = set_max_charge_level(if level == -1 { 0 } else { level })
+-            .await
+-            .map_err(to_zbus_fdo_error)?;
++        // The switch-backed method sets the switch and threshold while this
++        // mutable D-Bus method serializes competing requests.
++        let Some(written) = set_max_charge_level(if level == -1 { 0 } else { level })
++            .await
++            .map_err(to_zbus_fdo_error)?
++        else {
++            return Self::max_charge_level_changed(&ctx)
++                .await
++                .map_err(to_zbus_fdo_error);
++        };
+         let connection = connection.clone();
+         spawn(async move {
+             if let Ok(SysfsWritten::Written(res)) = written.await {
