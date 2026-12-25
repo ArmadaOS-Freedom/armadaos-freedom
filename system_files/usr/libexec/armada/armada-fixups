@@ -5,6 +5,7 @@ import pathlib
 import re
 import stat
 import tempfile
+from itertools import zip_longest
 
 import vdf
 
@@ -21,6 +22,9 @@ STEAM_SETTINGS = ("installconfigstore", "software", "valve", "steam", "compattoo
 STEAM_TOOL_PATHS = (".local/share/Steam/compatibilitytools.d", ".steam/root/compatibilitytools.d")
 SYSTEM_TOOL_PATH = pathlib.Path("/usr/share/steam/compatibilitytools.d")
 STEAM_OOBE_IMAGE = pathlib.Path("/etc/steamos-oobe-image")
+VDF_TOKEN = re.compile(r'"(?:[^"\\]++|\\.)*+"|//[^\r\n]*|\S', re.DOTALL)
+MANIFEST_LIMIT = 256 << 10
+CONFIG_LIMIT = 16 << 20
 
 
 def fix_desktop_ownership():
@@ -47,19 +51,49 @@ def vdf_child(block, name):
     return None
 
 
+def vdf_tokens(text):
+    return (m[0] for m in VDF_TOKEN.finditer(text) if not m[0].startswith("//"))
+
+
+def read_steam_vdf(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError(f"Not a bounded regular VDF file: {path}")
+        content = stream.read(limit + 1)
+    if len(content) > limit:
+        raise ValueError(f"VDF file exceeds size limit: {path}")
+    # Steam's writer emits one key/value or brace per line. vdf 3.4 can silently
+    # discard trailing tokens in other layouts, so only use lossless parses.
+    original = content.decode("utf-8-sig", errors="surrogateescape")
+    data = vdf.loads(original, mapper=vdf.VDFDict, merge_duplicate_keys=False, escaped=False)
+    if any(a != b for a, b in zip_longest(vdf_tokens(original), vdf_tokens(vdf.dumps(data, escaped=False)))):
+        raise ValueError(f"VDF layout cannot be read without losing data: {path}")
+    return data, stat.S_IMODE(info.st_mode)
+
+
 def installed_compat_tools():
     tools = set()
     for root in (SYSTEM_TOOL_PATH, *(HOME_DIR / path for path in STEAM_TOOL_PATHS)):
-        for pattern in ("*.vdf", "*/compatibilitytool.vdf"):
-            for manifest in root.glob(pattern):
-                try:
-                    with manifest.open(encoding="utf-8") as stream:
-                        data = vdf.load(stream)
-                except (FileNotFoundError, IsADirectoryError, SyntaxError, ValueError):
+        try:
+            entries = list(root.iterdir())
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            try:
+                if stat.S_ISDIR(entry.stat().st_mode):
+                    manifest = entry / "compatibilitytool.vdf"
+                elif entry.suffix == ".vdf":
+                    manifest = entry
+                else:
                     continue
-                registered = vdf_child(vdf_child(data, "compatibilitytools"), "compat_tools")
-                if isinstance(registered, dict):
-                    tools.update(registered)
+                data, _ = read_steam_vdf(manifest, MANIFEST_LIMIT)
+            except FileNotFoundError:
+                continue
+            registered = vdf_child(vdf_child(data, "compatibilitytools"), "compat_tools")
+            if isinstance(registered, dict):
+                tools.update(registered)
     return tools
 
 
@@ -72,15 +106,20 @@ def migrate_bundled_proton():
             if path in seen:
                 continue
             seen.add(path)
-            with path.open(encoding="utf-8", errors="surrogateescape") as stream:
-                mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
-                data = vdf.load(stream, mapper=vdf.VDFDict, merge_duplicate_keys=False)
-        except (FileNotFoundError, SyntaxError, ValueError):
+            data, mode = read_steam_vdf(path, CONFIG_LIMIT)
+        except (OSError, SyntaxError, ValueError):
             continue
 
         mappings = data
         for key in STEAM_SETTINGS:
-            mappings = vdf_child(mappings, key)
+            if not isinstance(mappings, vdf.VDFDict):
+                break
+            # Duplicate blocks make Steam's effective mapping ambiguous.
+            children = [value for name, value in mappings.items() if name.casefold() == key]
+            if len(children) != 1:
+                mappings = None
+                break
+            mappings = children[0]
         if not isinstance(mappings, vdf.VDFDict):
             continue
 
@@ -89,7 +128,11 @@ def migrate_bundled_proton():
             tool = vdf_child(entry, "name")
             if appid.isascii() and appid.isdecimal() and isinstance(tool, str) and BUNDLED_CACHYOS_ID.fullmatch(tool):
                 if installed is None:
-                    installed = installed_compat_tools()
+                    try:
+                        installed = installed_compat_tools()
+                    except (OSError, SyntaxError, ValueError) as error:
+                        print(f"Skipping CachyOS migration: cannot verify installed tools ({error})")
+                        return
                 if tool not in installed:
                     continue
             retained[appid] = entry
@@ -104,7 +147,7 @@ def migrate_bundled_proton():
         try:
             with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as stream:
                 os.fchmod(stream.fileno(), mode)
-                vdf.dump(data, stream, pretty=True)
+                vdf.dump(data, stream, pretty=True, escaped=False)
             os.replace(tmp, path)
         finally:
             pathlib.Path(tmp).unlink(missing_ok=True)

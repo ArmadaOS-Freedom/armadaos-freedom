@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -104,6 +107,56 @@ class SteamCachyOSMigrationTests(unittest.TestCase):
         self.seed({"10": mapping(SYSTEM_ID)})
         self.migrate()
         self.assertEqual(self.read_steam()["CompatToolMapping"], {})
+
+    def test_nonregular_steam_files_do_not_block_or_erase_bindings(self):
+        self.seed({"10": mapping(SYSTEM_ID)})
+        fifo = self.install_custom("unreadable", SYSTEM_ID) / "compatibilitytool.vdf"
+        fifo.unlink()
+        os.mkfifo(fifo)
+        before = self.config.read_bytes()
+        self.configs = (fifo, *self.configs)
+        # Start a process so a blocking read fails this test instead of hanging the suite.
+        subprocess.run([sys.executable, "-c", '''
+import pathlib, runpy, sys
+home = pathlib.Path(sys.argv[2])
+migrate = runpy.run_path(sys.argv[1])["migrate_bundled_proton"]
+migrate.__globals__.update(HOME_DIR=home, SYSTEM_TOOL_PATH=home / "system-tools",
+                           STEAM_CONFIGS=tuple(map(pathlib.Path, sys.argv[3:])))
+migrate()
+''', str(FIXUPS), str(self.home), *(str(path) for path in self.configs)], check=True, timeout=4)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_oversized_manifest_is_not_evidence_that_a_tool_is_absent(self):
+        self.seed({"10": mapping(SYSTEM_ID)})
+        path = self.install_custom("unverified", SYSTEM_ID) / "compatibilitytool.vdf"
+        with path.open("wb") as stream:
+            stream.seek(1 << 20)
+            stream.write(b"\n")
+        before = self.config.read_bytes()
+        self.migrate()
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_lossy_vdf_parse_does_not_replace_the_config(self):
+        self.seed({"10": mapping(SYSTEM_ID)})
+        text = self.config.read_text(encoding="utf-8").replace(
+            '"LaunchOptions" "' + SYSTEM_ID + '"',
+            '"LaunchOptions" "' + SYSTEM_ID + '" "OtherPreference" "kept"',
+        )
+        self.assertIn('"OtherPreference"', text)
+        self.config.write_text(text, encoding="utf-8")
+        self.migrate()
+        self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_duplicate_mapping_blocks_are_not_partially_migrated(self):
+        self.seed({"10": mapping(SYSTEM_ID)})
+        text = self.config.read_text(encoding="utf-8").replace(
+            '"LaunchOptions" "' + SYSTEM_ID + '"',
+            vdf.dumps({"CompatToolMapping": {"20": mapping(SYSTEM_ID)}}),
+        )
+        self.assertEqual(text.count('"CompatToolMapping"'), 2)
+        self.config.write_text(text, encoding="utf-8")
+        self.migrate()
+        self.assertEqual(self.config.read_text(encoding="utf-8"), text)
 
     def test_malformed_config_is_left_intact(self):
         text = f'"InstallConfigStore"\n{{\n"pin" "{OLD_ID}"\n'

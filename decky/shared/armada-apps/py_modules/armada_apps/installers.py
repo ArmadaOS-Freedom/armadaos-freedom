@@ -706,7 +706,10 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
     """A Steam compatibility tool or Turnip driver, unpacked into its kind's folder under
     the name app_id, so an update replaces it in place."""
     kind = install["type"]
-    tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
+    checksum = install.get("checksum")
+    if app_id == "proton-cachyos-11.0-arm64" and not checksum:
+        raise RuntimeError("CachyOS Proton requires a release checksum")
+    tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], checksum)
     if paths.image_component_dir(kind, app_id) is not None:
         from . import catalog, records
         info = catalog.installed_info({"id": app_id, "install": install}, records.load_state(), set())

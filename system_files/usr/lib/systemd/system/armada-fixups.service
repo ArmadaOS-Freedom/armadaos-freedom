@@ -10,7 +10,7 @@ Before=display-manager.service
 Type=oneshot
 ExecStart=/usr/libexec/armada/armada-fixups
 ExecStart=-/usr/bin/runuser -u armada -- /usr/bin/python3 /usr/libexec/armada/register-armada-gaming.py
-ExecStart=/usr/bin/runuser -u armada -- /usr/libexec/armada/armada-fixups --migrate-bundled-proton
+ExecStart=-/usr/bin/runuser -u armada -- /usr/bin/timeout --kill-after=1s 5s /usr/libexec/armada/armada-fixups --migrate-bundled-proton
 StandardOutput=journal
 StandardError=journal
 

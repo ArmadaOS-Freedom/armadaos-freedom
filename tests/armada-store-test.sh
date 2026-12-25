@@ -463,6 +463,17 @@ dest = home / ".local/share/Steam/compatibilitytools.d/foo-proton"
 manifest = dest / "compatibilitytool.vdf"
 installers.install_component("foo-proton", pinstall, cancel, noop, noop)
 assert '"display_name" "Foo Proton 1.2"' in manifest.read_text()
+cachyos = "proton-cachyos-11.0-arm64"
+entry = {"id": cachyos, "name": "Proton CachyOS 11", "category": "compattools", "icon": "", "install": pinstall}
+without_checksum = jobs.Job(cachyos, "install", entry)
+jobs._execute(without_checksum)
+assert without_checksum.phase == "error" and "checksum" in without_checksum.error.lower()
+assert not (dest.parent / cachyos).exists()
+serve(tool, hashlib.sha512(tool.read_bytes()).hexdigest())
+with_checksum = jobs.Job(cachyos, "install", dict(entry, install=dict(pinstall, checksum="sha512sum")))
+jobs._execute(with_checksum)
+assert with_checksum.phase == "done" and (dest.parent / cachyos / "compatibilitytool.vdf").is_file(), with_checksum.error
+jobs._execute(jobs.Job(cachyos, "uninstall", entry))
 # Simulate an existing Store manifest, then verify rename doesn't move the tool or alter its ID.
 installers.rename_compat_tools({"foo-proton": "Foo Proton"})
 vdf = manifest.read_text()
