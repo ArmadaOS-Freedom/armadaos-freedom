@@ -1,12 +1,15 @@
 [Unit]
 Description=Apply Armada state fixups
 After=local-fs.target
+Wants=run-armada-gaming.mount
+After=run-armada-gaming.mount
 RequiresMountsFor=/var/home/armada
 Before=display-manager.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/armada/armada-fixups
+ExecStart=-/usr/bin/runuser -u armada -- /usr/bin/python3 /usr/libexec/armada/register-armada-gaming.py
 ExecStart=/usr/bin/runuser -u armada -- /usr/libexec/armada/armada-fixups --migrate-bundled-proton
 StandardOutput=journal
 StandardError=journal

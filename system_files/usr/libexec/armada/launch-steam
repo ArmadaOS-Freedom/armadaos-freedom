@@ -35,6 +35,11 @@ export SYSTEM_PATH="${PATH}"
 export SYSTEM_LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}"
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
 
+# The Store links point outside the home shared by pressure-vessel.
+if [[ -d /run/armada/gaming/armada-proton || -d /run/armada/gaming/armada-turnip ]]; then
+    export PRESSURE_VESSEL_FILESYSTEMS_RO="${PRESSURE_VESSEL_FILESYSTEMS_RO:+${PRESSURE_VESSEL_FILESYSTEMS_RO}:}/run/armada/gaming"
+fi
+
 # prune the Proton 11 registration earlier releases wrote; the internal-name
 # match keeps user-created tool dirs safe
 proton11_reg="${steam_root}/compatibilitytools.d/proton-11-arm64"

@@ -650,6 +650,16 @@ def _compat_tool_payload(tree, names, app_id, install, name):
     platforms = (_vdf_value(tool, "from_oslist"), _vdf_value(tool, "to_oslist"))
     if platforms != ("windows", "linux") or install.get("from") != "windows":
         raise RuntimeError("Release is not a Windows-to-Linux compatibility tool")
+    if app_id == "armada-proton":
+        # Wine's ARM64 ntdll starts files/bin/wineserver, but the ARM-only
+        # distribution ships both executables under files/bin-arm64.
+        files = _inside(folder, "files")
+        for binary in ("wine", "wineserver"):
+            path = _inside(files, "bin-arm64/" + binary)
+            if not os.path.isfile(path) or not os.access(path, os.X_OK):
+                raise RuntimeError("Missing ARM64 " + binary)
+        if not os.path.lexists(os.path.join(files, "bin")):
+            os.symlink("bin-arm64", os.path.join(files, "bin"))
     display = _display_name(name) or _display_name(_vdf_value(tool, "display_name")) or app_id
     # Replace instead of writing through an extracted link.
     manifest = os.path.join(folder, TOOL_MANIFEST)
@@ -782,7 +792,22 @@ def remove_component(kind, app_id):
     except FileNotFoundError:
         return
     try:
-        userfs.remove_entry(dest_fd, app_id)
+        bundled = paths.bundled_component(kind, app_id)
+        if bundled is None:
+            userfs.remove_entry(dest_fd, app_id)
+            return
+        # Exchange only the user's entry. Never follow a link into the image.
+        home_fd, staging_name, staging_fd = userfs.make_staging(kind)
+        preserved = [False]
+        try:
+            os.symlink(bundled, "image", dir_fd=staging_fd)
+            _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved, "image")
+        finally:
+            if preserved[0]:
+                os.close(staging_fd)
+                os.close(home_fd)
+            else:
+                userfs.cleanup_staging(home_fd, staging_name, staging_fd)
     finally:
         os.close(dest_fd)
 

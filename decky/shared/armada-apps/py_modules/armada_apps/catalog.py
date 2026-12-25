@@ -8,7 +8,7 @@ import time
 from . import icons, records, target
 from .proc import clean_env
 from .profile import profile
-from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
+from .paths import apps_dir, bundled_plugins_dir, bundled_version, component_dir, plugin_dir, plugins_dir, user_home
 
 
 _flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}, "commits": {}}
@@ -448,6 +448,9 @@ def installed_info(app, state, refs):
     if kind == "system":
         return {"installed": bool(install.get("exec")) and os.path.exists(install["exec"])}
     if kind in COMPONENT_TYPES:
+        version = bundled_version(kind, app.get("id"))
+        if version:
+            return {"installed": True, "version": version}
         installed = (component_dir(kind) / app.get("id", "")).is_dir()
         info = {"installed": installed}
         record = (state.get("components") or {}).get(app.get("id")) or {}
@@ -590,6 +593,8 @@ def bundled_plugin(app):
 
 def removable(app):
     kind = (app.get("install") or {}).get("type")
+    if kind in COMPONENT_TYPES:
+        return not bundled_version(kind, app.get("id"))
     return kind != "system" and not bundled_plugin(app)
 
 

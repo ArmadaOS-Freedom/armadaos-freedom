@@ -177,7 +177,9 @@ def known(current=None):
                     updates[app_id] = {"latest": catalog.version_label(app, tag)}
                 continue
             record = (state.get(RELEASE_BUCKETS[kind]) or {}).get(app_id) or {}
-            have, latest = record.get("stamp") or "", stamps.get(key) or ""
+            # Image links have a pinned tag, not a Store download timestamp.
+            have = info.get("date") if kind in catalog.COMPONENT_TYPES else record.get("stamp")
+            latest = stamps.get(key) or ""
             if not (have and latest):
                 # A mutable tag like "nightly" never changes, so the release
                 # date is the only signal; fall back for pre-stamp records.

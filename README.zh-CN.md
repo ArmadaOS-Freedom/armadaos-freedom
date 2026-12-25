@@ -98,11 +98,13 @@
 
 使用 TF 游戏库时，先在 Android 端通过智能 TF 卡分配器划分空间，再到 Freedom Controller 的 TF 卡游戏库页面配置预留的 Linux 分区。首次分配会重新分区并清空所选整张卡，请先备份。应用迁移范围取决于 Android、设备固件及应用本身。这套工具用于配置存储，不会把 Linux 系统安装到 TF 卡。
 
-### Turnip 驱动
+### Proton 和 Turnip 驱动
 
-Stable 随镜像提供，仍是默认驱动。要试用上游实验版，请到 **Armada Store → Turnip 驱动** 安装 **Armada Experimental Turnip**。再到 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 选择 **Armada Experimental**，重开游戏后生效。
+系统内置 **Armada Proton** 和 **Armada Experimental Turnip**，无需从商店另行下载。启用自动应用后，Freedom Control 为未指定兼容工具的 Windows 游戏优先选择 Armada Proton；不可用时依次选择 Valve Proton Experimental ARM64 和 Proton 11 ARM64。升级不会批量改绑已有游戏。Steam 首次运行游戏时可能仍需下载运行时。
 
-镜像不再内置 Devel 或 WinNative。仍选用这两种旧驱动的游戏会用 Stable 启动；卸载已选中的商店驱动也会回到 Stable。实验包是 ARM64 版，FEX 的 x86 Vulkan 仍使用 Stable。
+游戏默认使用 Armada Experimental Turnip。要换回 Stable，请在 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 中选择 Stable 并重启游戏。桌面和 FEX 的 x86 Vulkan 仍使用 Stable。旧的 Devel、WinNative 或其他已失效的驱动选择会回退到 Stable。
+
+两个组件都可以通过 **Armada Store** 独立更新。商店安装的版本优先于镜像内置版，卸载更新后恢复内置版。
 
 ## 开发与构建
 

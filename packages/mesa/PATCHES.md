@@ -61,9 +61,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 ## Experimental Turnip
 
-The image no longer builds the Devel and WinNative variants. Armada Store
-installs [Armada Experimental Turnip](https://github.com/armada-os/armada-turnip/releases)
-from upstream. Its Mesa pin and patch list live in
+The image uses a pinned [Armada Experimental Turnip](https://github.com/armada-os/armada-turnip/releases)
+release for ARM64 games instead of building the Devel and WinNative variants.
+Armada Store can update it independently. Its Mesa pin and patch list live in
 [`armada-os/armada:packages/armada-turnip`](https://github.com/armada-os/armada/tree/main/packages/armada-turnip),
 separate from the Stable sources here.
 

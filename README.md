@@ -99,17 +99,22 @@ A **TF card game library** stores games for the running system; it is separate f
 
 For a TF game library, first allocate the card's space on Android with Smart TF Card Allocator, then configure the reserved Linux partition through Freedom Controller's TF card game-library page. Initial allocation repartitions and erases the selected card; back it up first. App migration depends on Android, device firmware and app support. These tools configure storage and do not install Linux onto the card.
 
-### Turnip drivers
+### Proton and Turnip drivers
 
-Stable Turnip is built in and remains the default. To try the upstream driver,
-install **Armada Experimental Turnip** from **Armada Store → Turnip Drivers**.
-In Freedom Control's game or default settings, open **Advanced → Drivers**,
-select **Armada Experimental**, then restart the game.
+The image includes **Armada Proton** and **Armada Experimental Turnip**. With
+automatic selection enabled, Freedom Control prefers Armada Proton for Windows
+games without a compatibility override, then Valve Proton Experimental ARM64
+and Proton 11 ARM64. Upgrades preserve existing game pins. Steam may still need
+to download a runtime on first launch.
 
-The image no longer includes Devel or WinNative. Games still set to either old
-variant use Stable until you select another driver. Removing a selected Store
-package also falls back to Stable. The experimental package is ARM64; FEX's
-x86 Vulkan drivers remain Stable.
+Games default to Armada Experimental Turnip. To switch back, select Stable in
+**Freedom Control → game or default settings → Advanced → Drivers** and restart
+the game. The desktop and FEX's x86 Vulkan drivers stay on Stable. Unavailable
+drivers, including the old Devel and WinNative variants, fall back to Stable.
+
+Update either component independently in **Armada Store**. Store installations
+take precedence over the bundled versions. Uninstalling an update restores the
+image copy.
 
 ## Development
 

@@ -171,7 +171,7 @@ factory_tweaks = gt.load()
 factory_global = factory_tweaks["global"]
 check("factory declares every displayed default", set(factory_global) == {
     "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
-    "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "wineTopology",
+    "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "turnipDriver", "wineTopology",
 })
 check("factory FEX profile loaded", factory_global["fexProfile"] == "default")
 check("factory core masks are unset",
@@ -475,6 +475,20 @@ try:
     (turnip_root / "stable" / "variant.json").unlink()
     check("stable is listed even without its version file",
           at.list_drivers(home)[0] == {"id": "stable", "label": "Stable", "version": ""})
+    factory = gt.load_defaults()
+    check("Armada is the factory Turnip driver", factory["global"].get("turnipDriver") == "user:armada-turnip")
+    check("missing bundled Turnip leaves Stable active", turnip_env(factory["global"]) == dict.fromkeys(vk_keys))
+    (user_root / "armada-turnip").symlink_to(user_root / "Banners.Turnip-1")
+    override = pathlib.Path(WORK) / "turnip-overrides.json"
+    override.write_text('{"games":{"620":{"turnipDriver":"stable"}}}')
+    prefs = gt.load(overrides_path=override)
+    manifest = pathlib.Path(WORK) / "armada-turnip/armada-turnip.json"
+    check("factory driver keeps x86 guest defaults", turnip_env(gt.merged_settings(prefs, "730")) ==
+          dict.fromkeys(vk_keys, ":".join([str(manifest), *launch.GUEST_TURNIP_MANIFESTS])))
+    check("picker sees the linked Armada driver", any(d["id"] == "user:armada-turnip" for d in at.list_drivers(home)))
+    check("game Stable wins over factory Armada", turnip_env(gt.merged_settings(prefs, "620")) == dict.fromkeys(vk_keys))
+    override.write_text('{"global":{"turnipDriver":"stable"}}')
+    check("global Stable wins over factory Armada", turnip_env(gt.load(overrides_path=override)["global"]) == dict.fromkeys(vk_keys))
     turnip_tweaks = {"global": {"turnipDriver": good.name},
                      "games": {"620": {"turnipDriver": "stable"}, "730": {"nice": 1},
                                "840": {"enabled": False, "turnipDriver": "stable"},
@@ -583,7 +597,7 @@ check("device-env SM8750 prime", odin3.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env SM8750 irq unrestricted", odin3.get("ARMADA_IRQ_CORES") == "''")
 check("device-env non-SM8250 Proton defaults",
       odin3.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton-experimental-arm64:proton_11-arm64")
+      "armada-proton:proton-experimental-arm64:proton_11-arm64")
 gen4 = run_device_env("Lenovo Legion Y700 Gen4")
 check("device-env Gen4 big", gen4.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env Gen4 prime", gen4.get("ARMADA_PRIME_CORES") == "6-7")
@@ -658,7 +672,7 @@ check("device-env Pocket DS enables sync suspend",
 pocket5 = run_device_env("Retroid Pocket 5")
 check("device-env SM8250 Proton defaults",
       pocket5.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton-experimental-arm64:proton_11-arm64")
+      "armada-proton:proton-experimental-arm64:proton_11-arm64")
 mangmi = run_device_env("MANGMI Air Y Pro")
 check("device-env MANGMI profile",
       mangmi.get("ARMADA_DEVICE_ID") == "mangmi-air-y-pro" and
