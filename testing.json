@@ -2,24 +2,24 @@
   "channel": "testing",
   "kind": "freedom-channel",
   "minimumUpdaterVersion": "0.8.2",
-  "ociDigest": "sha256:57ac81dd0933f09ea8962b1389933b160fe202e975aa15127401ab0b0594ba16",
-  "ostreeCommit": "8d2088aa6dd6c89e1f6cc216b522a55896d5ed8e8fc4f45dd3d73467729be584",
+  "ociDigest": "sha256:9acc0860957fa2cfb382dcc5431aded35151c3df69b99c870e7a905cc23380a5",
+  "ostreeCommit": "9ba30479ff7b41007364be49d69e16c5b4066b85c1d4134ec3bf693461801582",
   "packageDescriptor": {
-    "bytes": 577784,
-    "sha256": "54523d1496a82edae6b108489eea58b92d22cf10ab037b95897dd526b608221b",
-    "signatureUrl": "https://github.com/ArmadaOS-Freedom/armadaos-freedom/releases/download/20261212.db2875a/ArmadaOS-Freedom-20261212.db2875a.zip.update.json.sig",
-    "url": "https://github.com/ArmadaOS-Freedom/armadaos-freedom/releases/download/20261212.db2875a/ArmadaOS-Freedom-20261212.db2875a.zip.update.json"
+    "bytes": 588336,
+    "sha256": "38bce86a59f5e1936a70d5138e8b0a06687c5eefa4981bf5cb5a17550a1c8e8f",
+    "signatureUrl": "https://github.com/ArmadaOS-Freedom/armadaos-freedom/releases/download/20261224.b7eb1e8/ArmadaOS-Freedom-20261224.b7eb1e8.zip.update.json.sig",
+    "url": "https://github.com/ArmadaOS-Freedom/armadaos-freedom/releases/download/20261224.b7eb1e8/ArmadaOS-Freedom-20261224.b7eb1e8.zip.update.json"
   },
   "product": "armadaos-freedom",
-  "publishedAt": "2026-12-13T02:57:05Z",
-  "releaseId": "20261212.db2875a",
+  "publishedAt": "2026-12-25T07:59:55Z",
+  "releaseId": "20261224.b7eb1e8",
   "schemaVersion": 1,
-  "sourceRevision": "db2875a1c4f3b3ce6736905465320409a422076d",
+  "sourceRevision": "b7eb1e813f7363327dc5d46f76fa47df6f639bb4",
   "supportedModels": [
     "TB322FC",
     "TB323FU",
     "TB710FU"
   ],
-  "version": "20261212.db2875a",
+  "version": "20261224.b7eb1e8",
   "withdrawn": false
 }
