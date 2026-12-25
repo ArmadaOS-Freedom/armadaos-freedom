@@ -1676,6 +1676,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
   notes: Adapt the Perpetua interrupted-call, DMA retention and removal fixes to the Linux 7.2 FastRPC ABI. Keep calls woken by channel removal pending until teardown can release both the call and its outstanding reply reference.
 
+- `patches/0280-misc-fastrpc-add-polling-mode.patch`
+  source: https://github.com/denialwm/linux-perpetua/commit/96e62cc0a84d
+  upstream: https://github.com/torvalds/linux/commit/96e62cc0a84dfd3822b614cd149b4e932c6953c7
+  notes: Backport the FastRPC polling ioctl and shared-memory completion to 7.2. Preserve the 7.2 wire ID layout and share reply ownership with the removal fix.
+
 - `patches/0275-soc-qcom-add-qmi-remote-thermal-mitigation.patch`
   source: https://github.com/denialwm/linux-perpetua/commit/35e0895effea
   upstream: https://lore.kernel.org/r/20260721-b4-qmi-tmd-v5-2-99620e07f505@oss.qualcomm.com
