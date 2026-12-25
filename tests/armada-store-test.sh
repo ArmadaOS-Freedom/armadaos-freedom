@@ -620,41 +620,68 @@ assert catalog.installed_map()["droiddeck-turnip"]["version"] == "1.0.0"
 # The boot links and Store updates share one ID and one live folder per component.
 from armada_apps import paths
 from unittest.mock import patch
+paths.IMAGE_BUNDLE_ROOT = work / "image-bundles"
 paths.BUNDLE_ROOT = work / "bundles"
-for app_id, kind, folder, archive, spec in (
-        ("armada-proton", "compattool", "Foo Proton 1.2", tool, pinstall),
-        ("armada-turnip", "turnip", "linux", turnip, install)):
+paths.BUNDLE_ROOT.symlink_to(paths.IMAGE_BUNDLE_ROOT)
+for app_id, kind, folder, archive, spec, pinned, older, newer in (
+        ("armada-proton", "compattool", "Foo Proton 1.2", tool, pinstall,
+         "v11.0-20261203-7", "v11.0-20261203-6", "v11.0-20261203-10"),
+        ("armada-turnip", "turnip", "linux", turnip, install,
+         "v0.2.3", "v0.2.2", "v0.2.10")):
     bundled = paths.BUNDLE_ROOT / app_id
-    bundled.mkdir(parents=True)
-    (bundled / ".armada-version").write_text("v0.9.0\n")
+    (paths.IMAGE_BUNDLE_ROOT / app_id).mkdir(parents=True)
+    (bundled / ".armada-version").write_text(pinned + "\n")
     live = paths.component_dir(kind) / app_id
     live.symlink_to(bundled)
     entry = {"id": app_id, "install": dict(spec, path=folder), "name": app_id}
     assert not catalog.removable(entry), "image links must not be removable"
     records.record_component(app_id, "v0.8.0", "old")
-    assert catalog.installed_info(entry, records.load_state(), set()) == {"installed": True, "version": "v0.9.0"}
+    assert catalog.installed_info(entry, records.load_state(), set()) == {"installed": True, "version": pinned}
     key = updates._release_key(entry["install"])
     with patch.object(catalog, "all_apps", return_value=[entry]), patch.object(updates, "_cache", {
-            "tags": {key: "v0.9.0"}, "stamps": {key: "new"}, "flatpak": {}}):
-        assert app_id not in updates.known()
-        updates._cache["tags"][key] = "v1.0.0"
-        assert app_id in updates.known()
-    serve(archive, "0" * 64)
-    job = jobs.Job(app_id, "install", entry)
-    jobs._execute(job)
-    assert job.phase == "error" and live.is_symlink() and live.samefile(bundled)
+            "tags": {}, "stamps": {key: "new"}, "flatpak": {}}):
+        for tag in (pinned, older, "nightly", newer):
+            updates._cache["tags"][key] = tag
+            assert (app_id in updates.known()) == (tag == newer), (app_id, tag)
     serve(archive, hashlib.sha256(archive.read_bytes()).hexdigest())
-    job = jobs.Job(app_id, "install", entry)
-    jobs._execute(job)
+    resolve = installers.resolve_release
+    with patch.object(installers, "resolve_release", side_effect=lambda *args: (older, *resolve(*args)[1:])):
+        job = jobs.Job(app_id, "install", entry)
+        jobs._execute(job)
+    assert job.phase == "error" and live.is_symlink() and live.samefile(bundled), job.error
+    serve(archive, "0" * 64)
+    with patch.object(installers, "resolve_release", side_effect=lambda *args: (newer, *resolve(*args)[1:])):
+        job = jobs.Job(app_id, "install", entry)
+        jobs._execute(job)
+    assert job.phase == "error" and "checksum" in job.error.lower(), job.error
+    assert live.is_symlink() and live.samefile(bundled)
+    serve(archive, hashlib.sha256(archive.read_bytes()).hexdigest())
+    with patch.object(installers, "resolve_release", side_effect=lambda *args: (newer, *resolve(*args)[1:])):
+        job = jobs.Job(app_id, "install", entry)
+        jobs._execute(job)
     assert job.phase == "done" and live.is_dir() and not live.is_symlink(), job.error
-    assert catalog.removable(entry) and catalog.installed_info(entry, records.load_state(), set())["version"] == "v1.0.0"
+    assert catalog.removable(entry) and catalog.installed_info(entry, records.load_state(), set())["version"] == newer
     if app_id == "armada-proton":
         assert (live / "files/bin/wineserver").is_file(), "Wine cannot find its ARM64 server"
         assert (live / "files/bin/wineserver").samefile(live / "files/bin-arm64/wineserver")
+    before = records.load_state()["components"][app_id]
+    middle = {"armada-proton": "v11.0-20261203-8", "armada-turnip": "v0.2.4"}[app_id]
+    with patch.object(installers, "resolve_release", side_effect=lambda *args: (middle, *resolve(*args)[1:])):
+        job = jobs.Job(app_id, "install", entry)
+        jobs._execute(job)
+    assert job.phase == "error" and records.load_state()["components"][app_id] == before, job.error
+    paths.BUNDLE_ROOT.unlink()
+    try:
+        job = jobs.Job(app_id, "uninstall", entry)
+        jobs._execute(job)
+        assert job.phase == "error" and live.is_dir() and not live.is_symlink(), job.error
+        assert records.load_state()["components"][app_id] == before
+    finally:
+        paths.BUNDLE_ROOT.symlink_to(paths.IMAGE_BUNDLE_ROOT)
     job = jobs.Job(app_id, "uninstall", entry)
     jobs._execute(job)
     assert job.phase == "done" and live.is_symlink() and live.samefile(bundled), job.error
-    assert not catalog.removable(entry) and (bundled / ".armada-version").read_text() == "v0.9.0\n"
+    assert not catalog.removable(entry) and (bundled / ".armada-version").read_text() == pinned + "\n"
 
 # Uninstall through the job runner removes exactly the app's folder.
 job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinstall})

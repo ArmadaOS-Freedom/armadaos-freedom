@@ -47,7 +47,15 @@ def component_dir(kind):
 
 
 BUNDLE_ROOT = Path("/run/armada/gaming")
+IMAGE_BUNDLE_ROOT = Path("/usr/share/armada/gaming")
 BUNDLED_COMPONENTS = {"compattool": "armada-proton", "turnip": "armada-turnip"}
+
+
+def image_component_dir(kind, app_id):
+    if not app_id or BUNDLED_COMPONENTS.get(kind) != app_id:
+        return None
+    target = IMAGE_BUNDLE_ROOT / app_id
+    return target if target.is_dir() else None
 
 
 def bundled_component(kind, app_id):

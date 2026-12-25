@@ -8,7 +8,8 @@ import time
 from . import icons, records, target
 from .proc import clean_env
 from .profile import profile
-from .paths import apps_dir, bundled_plugins_dir, bundled_version, component_dir, plugin_dir, plugins_dir, user_home
+from .paths import (apps_dir, bundled_plugins_dir, bundled_version, component_dir,
+                    image_component_dir, plugin_dir, plugins_dir, user_home)
 
 
 _flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}, "commits": {}}
@@ -67,6 +68,31 @@ def parse_version(value):
     while len(parts) > 1 and parts[-1] == 0:
         parts.pop()
     return tuple(parts)
+
+
+def _gaming_release_version(app_id, tag):
+    version = (tag or "").removeprefix("v")
+    if app_id == "armada-proton":
+        # Proton uses Wine version, source date, then the Armada build number.
+        match = re.fullmatch(r"(\d{1,6}\.\d{1,6})-([0-9]{8})-([0-9]{1,6})", version)
+        if not match:
+            return None
+        return (*map(int, match[1].split(".")), int(match[2]), int(match[3]))
+    return parse_version(version)
+
+
+def bundled_update_is_newer(kind, app_id, tag, installed_tag=None):
+    """None on images without the bundle; otherwise require a newer release."""
+    image = image_component_dir(kind, app_id)
+    if image is None:
+        return None
+    try:
+        pinned = _gaming_release_version(app_id, (image / ".armada-version").read_text(encoding="ascii").strip())
+    except (OSError, UnicodeError):
+        return False
+    target = _gaming_release_version(app_id, tag)
+    installed = _gaming_release_version(app_id, installed_tag)
+    return bool(target and pinned and target > pinned and (installed is None or target > installed))
 
 
 def _read_version(path):

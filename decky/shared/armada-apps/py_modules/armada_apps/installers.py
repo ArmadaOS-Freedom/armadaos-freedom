@@ -707,6 +707,11 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
     the name app_id, so an update replaces it in place."""
     kind = install["type"]
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
+    if paths.image_component_dir(kind, app_id) is not None:
+        from . import catalog, records
+        info = catalog.installed_info({"id": app_id, "install": install}, records.load_state(), set())
+        if not catalog.bundled_update_is_newer(kind, app_id, tag, info.get("version")):
+            raise RuntimeError("Release is not newer than the installed or bundled version")
     asset_name = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])
     home_fd, staging_name, staging_fd = userfs.make_staging(kind)
     dest_fd = None
@@ -794,6 +799,8 @@ def remove_component(kind, app_id):
     try:
         bundled = paths.bundled_component(kind, app_id)
         if bundled is None:
+            if paths.image_component_dir(kind, app_id) is not None:
+                raise RuntimeError("The bundled copy is unavailable. Restart the system before removing this update.")
             userfs.remove_entry(dest_fd, app_id)
             return
         # Exchange only the user's entry. Never follow a link into the image.
