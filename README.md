@@ -111,6 +111,32 @@ variant use Stable until you select another driver. Removing a selected Store
 package also falls back to Stable. The experimental package is ARM64; FEX's
 x86 Vulkan drivers remain Stable.
 
+#### ChromaVK (experimental)
+
+ChromaVK is an optional ARM64 Vulkan driver tested on the Y700 Gen 4 (Adreno
+830). With an ArmadaOS build that supports ChromaVK, download the
+`chromavk-aarch64` artifact from the [ChromaVK driver workflow](.github/workflows/chromavk.yml)
+and run these commands from the directory containing the extracted files:
+
+```sh
+sha256sum -c chromavk.zip.sha256
+mkdir -p ~/.local/share/armada/turnip
+unzip -o chromavk.zip -d ~/.local/share/armada/turnip
+```
+
+Select **ChromaVK** under **Freedom Control → Game or Default Settings →
+Advanced → Drivers**, then relaunch the game. The ARM64 driver can be used by
+native Vulkan applications and by FEX's host Vulkan forwarding for x86 games.
+Direct x86_64 and i686 Vulkan driver loading uses the bundled Stable ICDs.
+Select **Stable** and relaunch to switch back. Unpacking an updated package into the same directory
+keeps existing selections. Removing the `chromavk` directory restores the system
+driver for any remaining ChromaVK selections.
+
+The build pins [Mesa-Chromaos at `5c24e58`](https://github.com/Project-ChromaOS/Mesa-Chromaos/tree/5c24e58dd2cb38de84c8069dfa22eb910273b901)
+and builds Vulkan with the MSM kernel interface. The package includes the
+upstream GPLv3 and Mesa license texts. The workflow uploads the corresponding
+source archive and build scripts alongside the binary. Distribute them together.
+
 ## Development
 
 <details>

@@ -412,6 +412,10 @@ try:
     for folder, content in user_libs.items():
         (user_root / folder).mkdir(parents=True)
         (user_root / folder / at.LIBRARY).write_bytes(content)
+    chromavk = user_root / "chromavk"
+    chromavk.mkdir()
+    (chromavk / at.CHROMAVK_LIBRARY).write_bytes(arm64_glibc)
+    (chromavk / "meta.json").write_text('{"name": "ChromaVK", "mesaVersion": "27.0.0-devel"}')
     (user_root / "Banners.Turnip-1" / "meta.json").write_text(
         '{"name": "Banners Linux", "mesaVersion": "27.0.0-devel"}')
     (user_root / "has space (1)" / "meta.json").write_text('{"name": 1, "mesaVersion": true}')
@@ -433,6 +437,16 @@ try:
         check("user turnip manifest points at the user library",
               json.load(f)["ICD"]["library_path"]
               == str(user_root / "Banners.Turnip-1" / at.LIBRARY))
+    chromavk_manifest = user_manifest.with_name("chromavk.json")
+    check("ChromaVK selects its own host driver and the Stable guest ICDs",
+          turnip_env({"turnipDriver": "user:chromavk"}) == dict.fromkeys(
+              vk_keys, ":".join([str(chromavk_manifest), *launch.GUEST_TURNIP_MANIFESTS]))
+          and json.loads(chromavk_manifest.read_text())["ICD"]["library_path"]
+          == str(chromavk / at.CHROMAVK_LIBRARY))
+    check("ChromaVK falls back if the manifest cache is unwritable",
+          turnip_env({"turnipDriver": "user:chromavk"}, {"XDG_CACHE_HOME": WORK + "/not-a-dir"})
+          == dict.fromkeys(vk_keys))
+    os.environ["XDG_CACHE_HOME"] = WORK
     for value in ("user:empty", "user:android", "user:x86", "user:a:b", "user:.hidden", "user:missing",
                   "user:fifo-lib", "user:link-lib", "user:" + "n" * 101,
                   "user:../turnip/Banners.Turnip-1", "user:"):
@@ -440,11 +454,11 @@ try:
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
     os.environ["STEAM_COMPAT_SHADER_PATH"] = str(shader_path)
     vkd3d_dirs = set()
-    for folder in ("has space (1)", "Banners.Turnip-1"):
+    for folder in ("has space (1)", "Banners.Turnip-1", "chromavk"):
         turnip_env({"turnipDriver": "user:" + folder})
         vkd3d_dirs.add(os.environ.pop("VKD3D_SHADER_CACHE_PATH", None))
     check("distinct user drivers get distinct vkd3d caches",
-          len(vkd3d_dirs) == 2 and variant_cache not in vkd3d_dirs)
+          len(vkd3d_dirs) == 3 and variant_cache not in vkd3d_dirs)
     del os.environ["STEAM_COMPAT_SHADER_PATH"]
     for key in vk_keys:
         os.environ.pop(key, None)
@@ -468,6 +482,7 @@ try:
           listed == [{"id": "stable", "label": "Stable", "version": "26.2.3"},
                      {"id": good.name, "label": "Test variant", "version": "26.3.0-devel"},
                      {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": "27.0.0-devel"},
+                     {"id": "user:chromavk", "label": "ChromaVK", "version": "27.0.0-devel"},
                      {"id": "user:fifo-meta", "label": "fifo-meta", "version": ""},
                      {"id": "user:has space (1)", "label": "has space (1)", "version": ""},
                      {"id": "user:huge-meta", "label": "huge-meta", "version": ""}]

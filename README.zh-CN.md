@@ -104,6 +104,20 @@ Stable 随镜像提供，仍是默认驱动。要试用上游实验版，请到 
 
 镜像不再内置 Devel 或 WinNative。仍选用这两种旧驱动的游戏会用 Stable 启动；卸载已选中的商店驱动也会回到 Stable。实验包是 ARM64 版，FEX 的 x86 Vulkan 仍使用 Stable。
 
+#### ChromaVK（实验性）
+
+ChromaVK 是在 Y700 四代（Adreno 830）上验证的可选 ARM64 Vulkan 驱动。在支持 ChromaVK 的 ArmadaOS 版本上，从 [ChromaVK 驱动工作流](.github/workflows/chromavk.yml)下载并解压 `chromavk-aarch64` 产物，然后在解压目录运行：
+
+```sh
+sha256sum -c chromavk.zip.sha256
+mkdir -p ~/.local/share/armada/turnip
+unzip -o chromavk.zip -d ~/.local/share/armada/turnip
+```
+
+在 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 选择 **ChromaVK**，然后重开游戏。ARM64 原生应用和 FEX 转发至宿主机的 Vulkan 调用可使用该驱动。x86_64 或 i686 程序直接加载 Vulkan 驱动时使用随系统提供的 Stable ICD。切回 **Stable** 后重开游戏即可恢复。更新时解压到同一目录会保留已有选择，移除 `chromavk` 目录则会使仍选择 ChromaVK 的游戏使用系统默认驱动。
+
+构建使用 [Mesa-Chromaos 的 `5c24e58` 提交](https://github.com/Project-ChromaOS/Mesa-Chromaos/tree/5c24e58dd2cb38de84c8069dfa22eb910273b901)，启用 Vulkan 和 MSM 内核接口。安装包附有上游 GPLv3 和 Mesa 许可证文本。工作流同时上传对应源码归档和构建脚本，分发二进制时请一并提供。
+
 ## 开发与构建
 
 <details>
