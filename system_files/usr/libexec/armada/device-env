@@ -46,22 +46,16 @@ case "$model" in
     *) profile= ;;
 esac
 
-# An exact compatible token takes priority over auto-detected model strings.
-# An explicit ARMADA_MODEL overrides the device tree.
+# The board compatible identifies the Lenovo tablet when its model text
+# varies. An explicit ARMADA_MODEL still takes precedence.
 if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
     while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
-        if [[ "$entry" == "lenovo,elden" ]]; then
-            profile=lenovo-tb322fc
-            break
-        fi
-        if [[ "$entry" == "lenovo,tb710fu" ]]; then
-            profile=lenovo-tb710fu
-            break
-        fi
-        if [[ "$entry" == "lenovo,wuji" ]]; then
-            profile=lenovo-tb324zc
-            break
-        fi
+        case "$entry" in
+            lenovo,elden) profile=lenovo-tb322fc; break ;;
+            lenovo,baldur|lenovo,tb323fu) profile=lenovo-tb323fu; break ;;
+            lenovo,tb710fu) profile=lenovo-tb710fu; break ;;
+            lenovo,wuji) profile=lenovo-tb324zc; break ;;
+        esac
     done <"$dt_root/compatible"
 fi
 

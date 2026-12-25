@@ -1,0 +1,48 @@
+diff --git a/src/scripting/workspace_wrapper.cpp b/src/scripting/workspace_wrapper.cpp
+--- a/src/scripting/workspace_wrapper.cpp
++++ b/src/scripting/workspace_wrapper.cpp
+@@ -27,6 +27,7 @@
+ #endif
+ 
+ #include <QJSEngine>
++#include <QPointer>
+ 
+ namespace KWin
+ {
+@@ -256,6 +257,20 @@
+ SLOTWRAPPER(slotSwitchDesktopDown, Down)
+ 
+ #undef SLOTWRAPPER
++
++bool WorkspaceWrapper::tileWindowOnSide(KWin::Window *window, bool left)
++{
++    if (!window || window != activeWindow() || window->isDeleted()
++        || !window->isNormalWindow() || !window->isResizable() || window->isFullScreen()
++        || !effects || effects->isScreenLocked()) {
++        return false;
++    }
++
++    const QPointer<Window> target(window);
++    const auto mode = left ? QuickTileFlag::Left : QuickTileFlag::Right;
++    target->setQuickTileModeAtCurrentPosition(mode);
++    return target && !target->isDeleted() && target->requestedQuickTileMode() == mode;
++}
+ 
+ void WorkspaceWrapper::setActiveWindow(KWin::Window *window)
+ {
+diff --git a/src/scripting/workspace_wrapper.h b/src/scripting/workspace_wrapper.h
+--- a/src/scripting/workspace_wrapper.h
++++ b/src/scripting/workspace_wrapper.h
+@@ -509,6 +509,12 @@
+      * \since 6.0
+      */
+     Q_INVOKABLE bool isEffectActive(const QString &pluginId) const;
++
++    /**
++     * Quick-tile the active window on its current output.
++     * Returns whether the requested tile was accepted.
++     */
++    Q_INVOKABLE bool tileWindowOnSide(KWin::Window *window, bool left);
+ 
+     /*!
+      * \qmlmethod void Workspace::constrain(Window below, Window above)

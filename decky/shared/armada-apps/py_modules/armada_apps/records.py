@@ -25,18 +25,43 @@ def _write(name, data):
     tmp.replace(path)
 
 
+def compattool_entry(entry):
+    """Read the legacy Windows Proton spelling without changing its identity."""
+    install = entry.get("install") if isinstance(entry, dict) else None
+    if isinstance(install, dict) and install.get("type") == "proton" and "from" not in install:
+        return dict(entry, install=dict(install, type="compattool", **{"from": "windows"}))
+    return entry
+
+
+def _state_entries(state, convert):
+    entries = state.get("entries") if isinstance(state, dict) else None
+    if isinstance(entries, dict):
+        return dict(state, entries={key: convert(entry) for key, entry in entries.items()})
+    return state
+
+
+def _disk_entry(entry):
+    # Keep Windows records readable by an older Store after OS rollback.
+    install = entry.get("install") if isinstance(entry, dict) else None
+    if isinstance(install, dict) and install.get("type") == "compattool" and install.get("from") == "windows":
+        legacy = dict(install, type="proton")
+        del legacy["from"]
+        return dict(entry, install=legacy)
+    return entry
+
+
 def load_state():
     with _lock:
-        return _read(STATE_FILE, dict)
+        return _state_entries(_read(STATE_FILE, dict), compattool_entry)
 
 
 def _mutate_state(mutate):
     with _lock:
-        state = _read(STATE_FILE, dict)
+        state = load_state()
         before = json.dumps(state, sort_keys=True)
         mutate(state)
         if json.dumps(state, sort_keys=True) != before:
-            _write(STATE_FILE, state)
+            _write(STATE_FILE, _state_entries(state, _disk_entry))
         return state
 
 

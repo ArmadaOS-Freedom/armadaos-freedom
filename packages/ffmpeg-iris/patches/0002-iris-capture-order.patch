@@ -1,0 +1,294 @@
+Subject: [PATCH] avcodec/v4l2: wait for Iris initial source-change before CAPTURE
+
+diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
+--- a/libavcodec/v4l2_context.c
++++ b/libavcodec/v4l2_context.c
+@@ -713,8 +713,7 @@
+ int ff_v4l2_context_init(V4L2Context* ctx)
+ {
+     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+-    struct v4l2_requestbuffers req;
+-    int ret, i;
++    int ret;
+ 
+     if (!v4l2_type_supported(ctx)) {
+         av_log(logger(ctx), AV_LOG_ERROR, "type %i not supported\n", ctx->type);
+@@ -724,6 +723,15 @@
+     ret = ioctl(s->fd, VIDIOC_G_FMT, &ctx->format);
+     if (ret)
+         av_log(logger(ctx), AV_LOG_ERROR, "%s VIDIOC_G_FMT failed\n", ctx->name);
++
++    return ff_v4l2_context_alloc_buffers(ctx);
++}
++
++int ff_v4l2_context_alloc_buffers(V4L2Context *ctx)
++{
++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++    struct v4l2_requestbuffers req;
++    int ret, i;
+ 
+     memset(&req, 0, sizeof(req));
+     req.count = ctx->num_buffers;
+diff --git a/libavcodec/v4l2_context.h b/libavcodec/v4l2_context.h
+--- a/libavcodec/v4l2_context.h
++++ b/libavcodec/v4l2_context.h
+@@ -103,6 +103,9 @@
+  */
+ int ff_v4l2_context_init(V4L2Context* ctx);
+ 
++/* Allocate using the format already returned by G_FMT. */
++int ff_v4l2_context_alloc_buffers(V4L2Context *ctx);
++
+ /**
+  * Sets the V4L2Context format in the v4l2 driver.
+  *
+diff --git a/libavcodec/v4l2_m2m.c b/libavcodec/v4l2_m2m.c
+--- a/libavcodec/v4l2_m2m.c
++++ b/libavcodec/v4l2_m2m.c
+@@ -84,6 +84,8 @@
+                      v4l2_splane_video(&cap) ? "splane" : "unknown");
+ 
+     if (v4l2_mplane_video(&cap)) {
++        s->iris_decoder = s->avctx && av_codec_is_decoder(s->avctx->codec) &&
++                          !strncmp((const char *)cap.driver, "iris_driver", sizeof(cap.driver));
+         s->capture.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+         s->output.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+         return 0;
+diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -53,6 +53,10 @@
+     sem_t refsync;
+     atomic_uint refcount;
+     int reinit;
++
++    /* Iris initial CAPTURE setup is deferred until the first source change. */
++    int iris_decoder;
++    int wait_source_change;
+ 
+     /* null frame/packet received */
+     int draining;
+diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -22,10 +22,12 @@
+  */
+ 
+ #include <linux/videodev2.h>
++#include <poll.h>
+ #include <sys/ioctl.h>
+ #include "libavutil/pixfmt.h"
+ #include "libavutil/pixdesc.h"
+ #include "libavutil/opt.h"
++#include "libavutil/time.h"
+ #include "libavcodec/avcodec.h"
+ #include "codec_internal.h"
+ #include "libavcodec/decode.h"
+@@ -33,6 +35,66 @@
+ #include "v4l2_context.h"
+ #include "v4l2_m2m.h"
+ #include "v4l2_fmt.h"
++
++#define IRIS_SOURCE_CHANGE_TIMEOUT_MS 2000
++
++static int iris_wait_initial_source(V4L2m2mContext *s, int timeout, int output_ready)
++{
++    struct pollfd pfd = { .fd = s->fd, .events = POLLPRI | (output_ready ? POLLOUT : 0) };
++    int64_t deadline = av_gettime_relative() + timeout * 1000LL;
++
++    for (;;) {
++        struct v4l2_event event = { 0 };
++        int64_t remaining = deadline - av_gettime_relative();
++        int ret = poll(&pfd, 1, FFMAX(0, (remaining + 999) / 1000));
++
++        if (ret < 0 && errno != EINTR)
++            return AVERROR(errno);
++        if (ret > 0) {
++            if (pfd.revents & POLLNVAL)
++                return AVERROR(EBADF);
++            if (pfd.revents & POLLPRI) {
++                int err = ioctl(s->fd, VIDIOC_DQEVENT, &event);
++                if (err < 0 && errno != EAGAIN && errno != EINTR)
++                    return AVERROR(errno);
++                if (!err && event.type == V4L2_EVENT_SOURCE_CHANGE &&
++                    (event.u.src_change.changes & V4L2_EVENT_SRC_CH_RESOLUTION)) {
++                    s->wait_source_change = 0;
++                    return 0;
++                }
++                if (!err && event.type == V4L2_EVENT_EOS)
++                    return AVERROR_INVALIDDATA;
++                if (!err && av_gettime_relative() < deadline)
++                    continue;
++            }
++            if (pfd.revents & POLLHUP)
++                return AVERROR(EIO);
++            if (pfd.revents & POLLOUT)
++                return AVERROR(EAGAIN);
++        }
++        if (!timeout)
++            return AVERROR(EAGAIN);
++        if (ret == 0 || av_gettime_relative() >= deadline)
++            return AVERROR(ETIMEDOUT);
++    }
++}
++
++static int iris_get_capture_size(V4L2m2mContext *s)
++{
++    V4L2Context *cap = &s->capture;
++    struct v4l2_selection sel = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
++                                  .target = V4L2_SEL_TGT_COMPOSE };
++    if (cap->av_pix_fmt == AV_PIX_FMT_NONE)
++        return AVERROR(EINVAL);
++    if (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) < 0)
++        return AVERROR(errno);
++    if (sel.r.left || sel.r.top || !sel.r.width || !sel.r.height ||
++        sel.r.width > cap->format.fmt.pix_mp.width || sel.r.height > cap->format.fmt.pix_mp.height)
++        return AVERROR_INVALIDDATA;
++    cap->width = sel.r.width;
++    cap->height = sel.r.height;
++    return 0;
++}
+ 
+ static int v4l2_try_start(AVCodecContext *avctx)
+ {
+@@ -58,37 +120,42 @@
+     capture->format.type = capture->type;
+     ret = ioctl(s->fd, VIDIOC_G_FMT, &capture->format);
+     if (ret) {
++        int err = errno;
+         av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_FMT ioctl\n");
+-        return ret;
++        return s->iris_decoder ? AVERROR(err) : ret;
+     }
+ 
+     /* 2.1 update the AVCodecContext */
+     avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
+     capture->av_pix_fmt = avctx->pix_fmt;
+ 
+-    /* 3. set the crop parameters */
+-    selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+-    selection.r.height = avctx->coded_height;
+-    selection.r.width = avctx->coded_width;
+-    ret = ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
+-    if (!ret) {
+-        ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
+-        if (ret) {
+-            av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_SELECTION ioctl\n");
+-        } else {
+-            av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n", selection.r.width, selection.r.height);
+-            /* update the size of the resulting frame */
+-            capture->height = selection.r.height;
+-            capture->width  = selection.r.width;
++    if (s->iris_decoder) {
++        ret = iris_get_capture_size(s);
++        if (ret < 0)
++            return ret;
++    } else {
++        selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++        selection.r.height = avctx->coded_height;
++        selection.r.width = avctx->coded_width;
++        ret = ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
++        if (!ret) {
++            ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
++            if (ret) {
++                av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_SELECTION ioctl\n");
++            } else {
++                av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n", selection.r.width, selection.r.height);
++                capture->height = selection.r.height;
++                capture->width  = selection.r.width;
++            }
+         }
+     }
+ 
+     /* 4. init the capture context now that we have the capture format */
+     if (!capture->buffers) {
+-        ret = ff_v4l2_context_init(capture);
++        ret = s->iris_decoder ? ff_v4l2_context_alloc_buffers(capture) : ff_v4l2_context_init(capture);
+         if (ret) {
+             av_log(avctx, AV_LOG_ERROR, "can't request capture buffers\n");
+-            return AVERROR(ENOMEM);
++            return s->iris_decoder ? ret : AVERROR(ENOMEM);
+         }
+     }
+ 
+@@ -114,7 +181,9 @@
+     memset(&sub, 0, sizeof(sub));
+     sub.type = V4L2_EVENT_SOURCE_CHANGE;
+     ret = ioctl(s->fd, VIDIOC_SUBSCRIBE_EVENT, &sub);
+-    if ( ret < 0) {
++    if (ret < 0) {
++        if (s->iris_decoder)
++            return AVERROR(errno);
+         if (output->height == 0 || output->width == 0) {
+             av_log(s->avctx, AV_LOG_ERROR,
+                 "the v4l2 driver does not support VIDIOC_SUBSCRIBE_EVENT\n"
+@@ -123,6 +192,7 @@
+         }
+     }
+ 
++    s->wait_source_change = s->iris_decoder;
+     memset(&sub, 0, sizeof(sub));
+     sub.type = V4L2_EVENT_EOS;
+     ret = ioctl(s->fd, VIDIOC_SUBSCRIBE_EVENT, &sub);
+@@ -142,11 +212,30 @@
+ 
+     if (!s->buf_pkt.size) {
+         ret = ff_decode_get_packet(avctx, &s->buf_pkt);
+-        if (ret < 0) {
+-            if (ret == AVERROR(EAGAIN))
+-                return ff_v4l2_context_dequeue_frame(capture, frame, 0);
+-            else if (ret != AVERROR_EOF)
++        if (ret == AVERROR(EAGAIN)) {
++            if (s->wait_source_change) {
++                if (!output->streamon)
++                    return ret;
++                ret = iris_wait_initial_source(s, 0, 0);
++                if (ret < 0)
++                    return ret;
++                ret = v4l2_try_start(avctx);
++                if (ret < 0)
++                    return ret;
++            }
++            return ff_v4l2_context_dequeue_frame(capture, frame, 0);
++        }
++        if (ret < 0 && ret != AVERROR_EOF)
++            return ret;
++        if (ret == AVERROR_EOF && s->wait_source_change) {
++            if (!output->streamon)
+                 return ret;
++            ret = iris_wait_initial_source(s, IRIS_SOURCE_CHANGE_TIMEOUT_MS, 0);
++            if (ret < 0)
++                goto fail;
++            ret = v4l2_try_start(avctx);
++            if (ret < 0)
++                goto fail;
+         }
+     }
+ 
+@@ -161,11 +250,24 @@
+     if (ret != AVERROR(EAGAIN))
+         av_packet_unref(&s->buf_pkt);
+ 
++    if (s->wait_source_change) {
++        int pending = ret == AVERROR(EAGAIN);
++        if (!output->streamon) {
++            ret = ff_v4l2_context_set_status(output, VIDIOC_STREAMON);
++            if (ret < 0)
++                goto fail;
++        }
++        ret = iris_wait_initial_source(s, pending ? IRIS_SOURCE_CHANGE_TIMEOUT_MS : 0, pending);
++        if (ret == AVERROR(EAGAIN))
++            return ret;
++        if (ret < 0)
++            goto fail;
++    }
++
+     if (!s->draining) {
+         ret = v4l2_try_start(avctx);
+         if (ret) {
+-            /* can't recover */
+-            if (ret != AVERROR(ENOMEM))
++            if (!s->iris_decoder && ret != AVERROR(ENOMEM))
+                 ret = 0;
+             goto fail;
+         }

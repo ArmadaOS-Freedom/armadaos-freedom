@@ -74,7 +74,7 @@ class SteamUiTest(unittest.TestCase):
                 self.subTest(ui=ui, track=track),
                 patch.object(decky_ui, "compatible_pin", return_value="v4.0.0-pre2"),
                 patch.object(decky_ui, "detect_ui", return_value=ui),
-                patch.object(decky_source, "_fetch_release_page", return_value=(releases, False, 100)),
+                patch.object(decky_source, "_fetch_index", return_value=releases),
             ):
                 self.assertEqual(decky_source.fetch_release(track).tag, expected)
 
@@ -86,7 +86,7 @@ class SteamUiTest(unittest.TestCase):
         with (
             patch.object(decky_ui, "detect_ui", return_value="vite"),
             patch.object(decky_ui, "compatible_pin", return_value="v4.0.0-pre2"),
-            patch.object(decky_source, "_fetch_release_page", return_value=(releases, False, 100)),
+            patch.object(decky_source, "_fetch_index", return_value=releases),
         ):
             self.assertEqual(decky_source.fetch_release("stable").tag, "v4.0.0")
 

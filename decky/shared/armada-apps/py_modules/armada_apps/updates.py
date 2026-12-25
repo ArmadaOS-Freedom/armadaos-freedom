@@ -1,3 +1,4 @@
+import re
 import subprocess
 import threading
 import time
@@ -10,13 +11,19 @@ from .installers import resolve_release
 TTL = 3600.0
 RETRY = 300.0  # after a check some source did not answer
 # Where each release-fed install type keeps its records.
-RELEASE_BUCKETS = {"appimage": "appimages", "deckyplugin": "plugins", "proton": "components", "turnip": "components"}
+RELEASE_BUCKETS = {"appimage": "appimages", "deckyplugin": "plugins", "compattool": "components", "turnip": "components"}
 
 _lock = threading.Lock()
 # at=None, not 0.0: monotonic() is seconds since boot, so a zero epoch would
 # make the first check look fresh (and skip) on a recently booted device.
 _cache = {"at": None, "flatpak": {}, "tags": {}, "stamps": {}}
 _check = {"state": "", "tried": None}
+
+
+def compattool_major(app_id, tag):
+    prefix = {"ge-proton": "GE-Proton", "droiddeck-proton": "DroidDeck-Proton-"}.get(app_id)
+    match = re.match(re.escape(prefix) + r"([0-9]+)-", tag or "") if prefix else None
+    return match[1] if match else None
 
 
 def _release_key(install):
@@ -176,6 +183,11 @@ def known(current=None):
                 # date is the only signal; fall back for pre-stamp records.
                 have, latest = info.get("version") or "", tag
             if latest and have and latest != have:
-                updates[app_id] = {"latest": catalog.version_label(app, tag),
-                                   "date": stamps.get(key) or ""}
+                update = {"latest": catalog.version_label(app, tag), "date": stamps.get(key) or ""}
+                if kind == "compattool":
+                    installed_major = compattool_major(app_id, record.get("tag"))
+                    target_major = compattool_major(app_id, tag)
+                    if installed_major and target_major and installed_major != target_major:
+                        update["manualOnly"] = True
+                updates[app_id] = update
     return updates

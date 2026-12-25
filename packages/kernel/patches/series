@@ -159,8 +159,20 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 # ============== Video decode ==============
 1030-media-iris-send-the-stream-POC-type.patch
 1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch
+1032-dt-bindings-media-qcom-kaanapali-iris.patch
+1033-media-iris-size-vpu4x-av1-persistent-buffer.patch
+1034-media-iris-add-kaanapali-platform-data.patch
+1035-media-iris-size-vpu4x-hevc-line-buffer.patch
+1036-media-iris-clear-vpu4x-mvp-noc-low-power-request.patch
+1037-arm64-dts-qcom-add-kaanapali-iris-node.patch
+1038-media-iris-avoid-waiting-for-irq-under-core-lock.patch
+1039-media-iris-vpu4x-size-opb-line-buffer-for-ten-bit-output.patch
+1040-media-iris-ignore-picture-flags-on-decoder-input.patch
+1041-media-iris-serialize-core-initialization-and-recovery.patch
+1042-media-iris-baldur-av1-clock-allowance.patch
 
 # ============== System tweaks ==============
+0570-pstore-ram-baldur-buffer-boot-ecc.patch
 0500-ROCKNIX-set-boot-fanspeed.patch
 0501-ROCKNIX-fix-wifi-and-bt-mac.patch
 0503-ROCKNIX-battery-name.patch
@@ -273,6 +285,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0166-input-nt36536-fixes-for-tb323fu.patch
 0167-input-nt36536-make-the-pen-a-tablet-libinput-accepts.patch
 0167-input-nt36536-fix-panel-suspend-and-resume.patch
+0167a-Input-nt36536-order-panel-follower-lifetime.patch
 
 # ============== SM8850 Kaanapali Baldur panels (Lenovo Y700 Gen5 / TB323FU) ==============
 0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
@@ -282,8 +295,10 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0172-iommu-arm-smmu-qcom-kaanapali-MDSS-identity-domain.patch
 0173-drm-panel-nt36523-baldur-CSOT-60-and-30-Hz-modes.patch
 0174-drm-panel-nt36523-baldur-add-90-Hz-and-165-Hz-modes.patch
+0167b-Input-drm-add-baldur-double-tap-screen-wake.patch
 0175-drm-msm-baldur-dsc12-video.patch
 0176-arm64-baldur-cpu-idle-topology.patch
+0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch
 0177-power-supply-battmgr-baldur-usb-current.patch
 0178-drm-msm-baldur-dsi-phy-runtime-pm.patch
 0179-clk-qcom-baldur-gdsc-runtime-reference.patch
@@ -298,10 +313,12 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0186-soc-qcom-baldur-gpr-apm.patch
 0187-ASoC-baldur-audio-paths.patch
 0188-wifi-ath12k-baldur-range-scans.patch
+0188a-wifi-ath12k-fix-range-scan-cancellation.patch
 0189-Bluetooth-qca-baldur-brahma.patch
 0190-drm-msm-baldur-vfp-switch.patch
 0191-drm-msm-baldur-idle-refresh.patch
 0191a-drm-msm-dpu-baldur-idle-refresh-timeouts.patch
+0191b-drm-msm-baldur-update-idle-refresh-base-at-matching-vtotal.patch
 0192-usb-baldur-runtime-pm.patch
 0193-drm-msm-baldur-new-state-bandwidth.patch
 0194-wifi-ath12k-baldur-rx-panic.patch
@@ -326,6 +343,12 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0208e-Input-aw86927-handle-the-AW8693X-play-and-boost-regi.patch
 0208f-Input-aw86927-stop-playback-over-suspend-and-on-shut.patch
 0208g-Input-aw86927-retry-playback-after-failed-suspend.patch
+0208h-Input-aw86927-stop-queuing-after-close.patch
+0208i-Input-aw86927-fix-AW8693x-AUTO_BST-bit-and-VBAT-mode.patch
+0208j-Input-aw86927-add-AW86937-analog-init-and-DT-boost-v.patch
+0208k-Input-aw86927-add-170-Hz-waveform-bank-optional-RAM-.patch
+0208l-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch
+0208m-Input-aw86927-expire-standalone-AW86937-clicks.patch
 0209-leds-rgb-add-aw22127-driver.patch
 0209a-arm64-dts-qcom-kaanapali-gcc-cx-domain.patch
 0210-drm-msm-snapshot-sspp-rec-blocks.patch
@@ -351,6 +374,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0224-drm-msm-dpu-sm8850-inline-rotation.patch
 0225-drm-msm-sm8850-output-lut.patch
 0226-drm-msm-whole-gpu-busy-time.patch
+0226a-drm-msm-baldur-avoid-duplicate-active-boost.patch
 
 # ============== SM8650 Lenovo Xiaoxin Pad Pro GT (TB710FU) ==============
 # Authored against the full Armada set above, so this section follows all of it.
@@ -404,9 +428,33 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
+0259-drm-msm-baldur-enable-a840-clx.patch
+0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch
+0260-drm-msm-baldur-preserve-touch-idle-refresh-kicks.patch
+0261-wifi-ath12k-baldur-apply-station-power-save-from-vif.patch
 0259-dt-bindings-arm-qcom-add-lenovo-wuji.patch
 0260-dt-bindings-clock-kaanapali-gcc-cx-domain.patch
 0261-dt-bindings-remoteproc-kaanapali-soccp-pas.patch
 0262-dt-bindings-arm-coresight-primecell-ids.patch
 0263-remoteproc-qcom-manage-sm8750-soccp.patch
 0264-arm64-dts-qcom-describe-sm8750-soccp.patch
+0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch
+0266-clk-qcom-elden-power-off-pcie-gdscs.patch
+
+# Elden LPASS standby test
+eld-pci-qcom-retry-soccp-d3.patch
+eld-remoteproc-soccp-handshake.patch
+eld-llcc-reserve-sm8750-island1.patch
+0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
+0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
+0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
+0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
+0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
+0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
+0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
+0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
+0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
+eld-clk-rpmh-initial-sleep-vote.patch
+eld-sm8750-bcm-sleep-votes.patch

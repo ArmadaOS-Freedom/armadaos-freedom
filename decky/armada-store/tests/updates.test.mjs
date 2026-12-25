@@ -6,12 +6,12 @@ const source = await readFile(new URL("../src/armada-apps/lib/updates.ts", impor
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 });
-const { listedUpdates, startableUpdates, runningUpdates } =
+const { holdsCompatTool, listedUpdates, startableUpdates, runningUpdates } =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const ids = (apps) => apps.map((app) => app.id);
 const app = (id, extra = {}) => ({ id, name: id.toUpperCase(), installType: "appimage", ...extra });
-const apps = [app("z"), app("b"), app("proton", { installType: "proton" }), app("conflict"),
+const apps = [app("z"), app("b"), app("proton", { installType: "compattool" }), app("conflict"),
   app("blocked", { canInstall: false }), app("done"), app("gone"), app("other")];
 const updates = Object.fromEntries(["z", "b", "proton", "conflict", "blocked"].map((id) => [id, { latest: "2" }]));
 const installed = { conflict: { installed: true, conflicts: [{ type: "flatpak" }] }, done: { installed: true } };
@@ -26,6 +26,12 @@ assert.deepEqual(listedUpdates(apps, { ...status, updates: undefined }, new Map(
 
 assert.deepEqual(ids(startableUpdates(apps, status, new Map(), false)), ["z", "b", "proton"]);
 assert.deepEqual(ids(startableUpdates(apps, status, new Map(), true)), ["z", "b"]);
+assert.equal(holdsCompatTool(apps[2], true), true);
+assert.equal(holdsCompatTool(apps[2], false), false);
+assert.equal(holdsCompatTool(app("driver", { installType: "turnip" }), true), false);
+const majorSwitch = { ...status, updates: { ...updates, proton: { latest: "11-14", manualOnly: true } } };
+assert.ok(ids(listedUpdates(apps, majorSwitch, new Map())).includes("proton"));
+assert.deepEqual(ids(startableUpdates(apps, majorSwitch, new Map(), false)), ["z", "b"]);
 assert.deepEqual(ids(startableUpdates(apps, status, new Map([job("z", "queued"), job("b", "error")]), false)), ["b", "proton"]);
 
 assert.deepEqual(ids(runningUpdates(apps, new Map([job("z", "queued"), job("b", "done"), job("done", "removing", "uninstall")]))), ["z"]);

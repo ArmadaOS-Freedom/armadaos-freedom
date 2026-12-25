@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+"""Measure battery discharge windows from manually collected TB323FU samples."""
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import sys
+import time
+
+NS_PER_SECOND = 1_000_000_000
+MAX_GAP_NS = 15 * NS_PER_SECOND
+MAX_CLOCK_DIFFERENCE_NS = 250_000_000
+COMPATIBLES = {b"lenovo,baldur", b"lenovo,tb323fu"}
+
+
+def read(path):
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def read_int(path):
+    value = read(path)
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def external_power(supplies, battery):
+    present = [read(node / "online") for node in supplies.iterdir() if node != battery]
+    if "1" in present:
+        return True
+    if present and all(value == "0" for value in present):
+        return False
+    return None
+
+
+def display_state(drm):
+    states = [read(node / "dpms") for node in drm.glob("card*-*")
+              if read(node / "status") == "connected" or read(node / "enabled") == "enabled"]
+    if "On" in states:
+        return "On"
+    if states and all(state == "Off" for state in states):
+        return "Off"
+    return None
+
+
+def sample(phase, sysfs=Path("/sys"), proc=Path("/proc")):
+    compatibles = (sysfs / "firmware/devicetree/base/compatible").read_bytes().split(b"\0")
+    if not COMPATIBLES.intersection(compatibles):
+        raise ValueError("Battery sampling requires a Lenovo TB323FU")
+    supplies = sysfs / "class/power_supply"
+    battery = supplies / "battery"
+    return {
+        "boot_id": read(proc / "sys/kernel/random/boot_id"),
+        "phase": phase,
+        "boottime_ns": time.clock_gettime_ns(time.CLOCK_BOOTTIME),
+        "monotonic_ns": time.monotonic_ns(),
+        "display": display_state(sysfs / "class/drm"),
+        "external_power": external_power(supplies, battery),
+        "status": read(battery / "status"),
+        "current_ua": read_int(battery / "current_now"),
+        "voltage_uv": read_int(battery / "voltage_now"),
+    }
+
+
+def power_mw(row):
+    current, voltage = row["current_ua"], row["voltage_uv"]
+    if type(current) is not int or type(voltage) is not int or current >= 0 or voltage <= 0:
+        return None
+    return -current * voltage / 1e9
+
+
+def interval_reason(old, new, elapsed_ns):
+    monotonic_ns = new["monotonic_ns"] - old["monotonic_ns"]
+    if monotonic_ns <= 0 or abs(elapsed_ns - monotonic_ns) > MAX_CLOCK_DIFFERENCE_NS:
+        return "suspend-or-clock-gap"
+    if elapsed_ns > MAX_GAP_NS:
+        return "sample-gap"
+    if old["phase"] != new["phase"]:
+        return "phase-change"
+    if old["display"] not in ("On", "Off") or old["display"] != new["display"]:
+        return "display-unknown-or-changed"
+    if old["external_power"] is not False or new["external_power"] is not False:
+        return "external-power-online-or-unknown"
+    if old["status"] != "Discharging" or new["status"] != "Discharging":
+        return "battery-not-confirmed-discharging"
+    if power_mw(old) is None or power_mw(new) is None:
+        return "invalid-instantaneous-reading"
+    return None
+
+
+def summarize(rows):
+    groups = defaultdict(lambda: {"observed_seconds": 0.0, "estimated_mwh": 0.0})
+    uncovered = defaultdict(float)
+    incomparable = 0
+    for old, new in zip(rows, rows[1:]):
+        elapsed_ns = new["boottime_ns"] - old["boottime_ns"]
+        if not old["boot_id"] or old["boot_id"] != new["boot_id"] or elapsed_ns <= 0:
+            incomparable += 1
+            continue
+        seconds = elapsed_ns / NS_PER_SECOND
+        reason = interval_reason(old, new, elapsed_ns)
+        if reason is not None:
+            uncovered[reason] += seconds
+            continue
+        group = groups[(new["phase"], new["display"])]
+        group["observed_seconds"] += seconds
+        group["estimated_mwh"] += (power_mw(old) + power_mw(new)) * seconds / 7200
+    return {
+        "scope": "Adjacent observed samples only; states between samples are unverified",
+        "estimates": [{"phase": phase, "display": display, **group}
+                      for (phase, display), group in groups.items()],
+        "uncovered_seconds": dict(uncovered),
+        "incomparable_intervals": incomparable,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sample", metavar="PHASE", help="emit one JSON sample; without this option, summarize JSON lines from stdin")
+    args = parser.parse_args()
+    try:
+        if args.sample is not None:
+            if not args.sample.strip():
+                raise ValueError("sample phase must not be empty")
+            print(json.dumps(sample(args.sample)))
+            return
+        rows = [json.loads(line) for line in sys.stdin if line.strip()]
+        print(json.dumps(summarize(rows), indent=2))
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        parser.exit(1, f"{parser.prog}: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,505 @@
+From: y700 <y700@local>
+Subject: [PATCH] Input: drm: make Baldur display-off double-tap optional
+
+Enter the shared Novatek controller's gesture mode before display-off
+commands and retain exactly one panel supply reference. Report only a
+hardware double tap. Scope the option to Baldur and default to deep
+sleep. During system suspend preparation revoke display-only gesture
+retention and leave existing touch resume checks in place.
+
+Source: Y700-Next c7c2b16381164e81e3abfc7f0860e949818f48f4, patches 1070 and 1071.
+---
+
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36523.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
+@@ -22,6 +22,7 @@
+ #include <drm/drm_mipi_dsi.h>
+ #include <drm/drm_modes.h>
+ #include <drm/drm_panel.h>
++#include <drm/panel_nt36523_gesture.h>
+ 
+ #define DSI_NUM_MIN 1
+ 
+@@ -36,6 +37,9 @@
+ 	struct regulator *vddio;
+ 	/* per-device copy: the DSI host fills pic_width and the RC fields */
+ 	struct drm_dsc_config *dsc;
++	void (*stop_gesture)(void *data);
++	void *gesture_data;
++	bool gesture_vddio;
+ };
+ 
+ struct panel_desc {
+@@ -998,16 +1002,78 @@
+ 	usleep_range(12000, 13000);
+ }
+ 
++static const struct drm_panel_funcs nt36523_panel_funcs;
++static const struct panel_desc baldur_csot_desc;
++
++static void nt36523_stop_gesture(struct panel_info *pinfo)
++{
++	void (*stop)(void *) = pinfo->stop_gesture;
++	void *data = pinfo->gesture_data;
++
++	pinfo->stop_gesture = NULL;
++	pinfo->gesture_data = NULL;
++	if (stop)
++		stop(data);
++}
++
++int nt36523_arm_gesture(struct drm_panel *panel, void (*stop)(void *),
++			void *data)
++{
++	struct panel_info *pinfo;
++
++	lockdep_assert_held(&panel->follower_lock);
++	if (panel->funcs != &nt36523_panel_funcs || !panel->prepared)
++		return -EOPNOTSUPP;
++
++	pinfo = to_panel_info(panel);
++	if (pinfo->desc != &baldur_csot_desc)
++		return -EOPNOTSUPP;
++	if (pinfo->stop_gesture)
++		return -EBUSY;
++
++	pinfo->stop_gesture = stop;
++	pinfo->gesture_data = data;
++	return 0;
++}
++EXPORT_SYMBOL_GPL(nt36523_arm_gesture);
++
++void nt36523_cancel_gesture(struct drm_panel *panel)
++{
++	struct panel_info *pinfo;
++	int ret;
++
++	lockdep_assert_held(&panel->follower_lock);
++	if (panel->funcs != &nt36523_panel_funcs)
++		return;
++
++	pinfo = to_panel_info(panel);
++	nt36523_stop_gesture(pinfo);
++	if (!pinfo->gesture_vddio)
++		return;
++
++	gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
++	ret = regulator_disable(pinfo->vddio);
++	if (!ret)
++		pinfo->gesture_vddio = false;
++	else
++		dev_err(panel->dev, "failed to release gesture vddio: %d\n", ret);
++}
++EXPORT_SYMBOL_GPL(nt36523_cancel_gesture);
++
+ static int nt36523_prepare(struct drm_panel *panel)
+ {
+ 	struct panel_info *pinfo = to_panel_info(panel);
+ 	int ret;
+ 
+-	ret = regulator_enable(pinfo->vddio);
+-	if (ret) {
+-		dev_err(panel->dev, "failed to enable vddio regulator: %d\n", ret);
+-		return ret;
++	nt36523_stop_gesture(pinfo);
++	if (!pinfo->gesture_vddio) {
++		ret = regulator_enable(pinfo->vddio);
++		if (ret) {
++			dev_err(panel->dev, "failed to enable vddio regulator: %d\n", ret);
++			return ret;
++		}
+ 	}
++	pinfo->gesture_vddio = false;
+ 
+ 	nt36523_reset(pinfo);
+ 
+@@ -1067,6 +1133,11 @@
+ {
+ 	struct panel_info *pinfo = to_panel_info(panel);
+ 
++	if (pinfo->stop_gesture) {
++		pinfo->gesture_vddio = true;
++		return 0;
++	}
++
+ 	gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
+ 	regulator_disable(pinfo->vddio);
+ 
+@@ -1078,6 +1149,9 @@
+ 	struct panel_info *pinfo = mipi_dsi_get_drvdata(dsi);
+ 
+ 	drm_panel_remove(&pinfo->panel);
++	mutex_lock(&pinfo->panel.follower_lock);
++	nt36523_cancel_gesture(&pinfo->panel);
++	mutex_unlock(&pinfo->panel.follower_lock);
+ }
+ 
+ /*
+@@ -1102,8 +1176,6 @@
+ 	BALDUR_MODE(218, 16, 128, 26, 50,  90),
+ 	BALDUR_MODE( 90, 16,  64, 26, 50, 165),
+ };
+-
+-static const struct panel_desc baldur_csot_desc;
+ 
+ static int nt36523_get_modes(struct drm_panel *panel,
+ 			       struct drm_connector *connector)
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -22,15 +22,27 @@
+ #include <linux/gpio.h>
+ #include <linux/proc_fs.h>
+ #include <linux/input/mt.h>
++#include <linux/jiffies.h>
+ #include <linux/of_irq.h>
+ #include <uapi/linux/sched/types.h>
+ #include "nt36xxx.h"
+ 
+ #if defined(CONFIG_DRM_PANEL)
+ #include <drm/drm_panel.h>
+-#endif
+-
+-static int32_t nvt_ts_suspend(struct device *dev);
++#include <drm/panel_nt36523_gesture.h>
++#endif
++
++static int32_t nvt_ts_suspend(struct device *dev, bool gesture);
++
++#if defined(CONFIG_DRM_PANEL)
++#define NVT_GESTURE_PACKET_LEN 109
++#define NVT_GESTURE_PROTOCOL 30
++#define NVT_GESTURE_FUNCTION_PAGE 1
++#define NVT_GESTURE_DOUBLE_TAP 15
++#define NVT_GESTURE_DEBOUNCE_MS 800
++#define NVT_HOST_CMD_GESTURE 0x13
++#endif
++#define NVT_HOST_CMD_DEEP_SLEEP 0x11
+ static int32_t nvt_ts_resume(struct device *dev);
+ struct nvt_ts_data *ts;
+ 
+@@ -862,6 +874,37 @@
+ return:
+ 	n.a.
+ *******************************************************/
++#if defined(CONFIG_DRM_PANEL)
++static bool nvt_is_double_tap(const u8 *report)
++{
++	u8 id = report[1] >> 3;
++
++	if (id == NVT_GESTURE_PROTOCOL) {
++		if (report[2] != NVT_GESTURE_FUNCTION_PAGE)
++			return false;
++		id = report[3];
++	}
++	return id == NVT_GESTURE_DOUBLE_TAP;
++}
++
++static void nvt_report_double_tap(struct nvt_ts_data *data, u8 *report)
++{
++	report[0] = 0;
++	if (CTP_SPI_READ(data->client, report, NVT_GESTURE_PACKET_LEN + 1))
++		return;
++	if (!nvt_is_double_tap(report))
++		return;
++	if (!time_after(jiffies, data->last_gesture + msecs_to_jiffies(NVT_GESTURE_DEBOUNCE_MS)))
++		return;
++
++	data->last_gesture = jiffies;
++	input_report_key(data->wake_input_dev, KEY_F24, 1);
++	input_sync(data->wake_input_dev);
++	input_report_key(data->wake_input_dev, KEY_F24, 0);
++	input_sync(data->wake_input_dev);
++}
++#endif
++
+ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ {
+ 	int32_t ret = -1;
+@@ -896,6 +939,14 @@
+ 			goto XFER_ERROR;
+ 		}
+ 	}
++
++#if defined(CONFIG_DRM_PANEL)
++	if (!bTouchIsAwake) {
++		if (ts->gesture_active && !READ_ONCE(ts->system_preparing))
++			nvt_report_double_tap(ts, point_data);
++		goto XFER_ERROR;
++	}
++#endif
+ 
+ 	point_data[0] = 0x00;
+ 	ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
+@@ -1192,6 +1243,54 @@
+ 	return ret;
+ }
+ 
++#if defined(CONFIG_DRM_PANEL)
++static bool dt2w;
++module_param(dt2w, bool, 0444);
++MODULE_PARM_DESC(dt2w, "Enable display-off double-tap on Lenovo TB323FU");
++
++static void nvt_register_double_tap(struct nvt_ts_data *data)
++{
++	struct device *dev = &data->client->dev;
++	struct input_dev *input;
++	struct drm_panel *panel = data->panel_follower.panel;
++	int ret;
++
++	if (!dt2w || !of_machine_is_compatible("lenovo,baldur") || !panel)
++		return;
++
++	/* Keep the panel supplier bound until the touch consumer detaches. */
++	if (!device_link_add(dev, panel->dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
++		dev_warn(dev, "cannot link panel for double-tap\n");
++		return;
++	}
++
++	input = devm_input_allocate_device(dev);
++	if (!input)
++		return;
++	input->name = "NVTWakeup";
++	input->phys = "input/ts_wake";
++	input->id.bustype = BUS_SPI;
++	input_set_capability(input, EV_KEY, KEY_F24);
++	ret = input_register_device(input);
++	if (ret) {
++		dev_warn(dev, "cannot register double-tap input: %d\n", ret);
++		return;
++	}
++	data->wake_input_dev = input;
++}
++
++static void nvt_finish_gesture(void *context)
++{
++	struct nvt_ts_data *data = context;
++
++	/* The threaded IRQ handler also acquires data->lock. */
++	nvt_irq_enable(false);
++	mutex_lock(&data->lock);
++	data->gesture_active = false;
++	mutex_unlock(&data->lock);
++}
++#endif
++
+ static void nvt_start_panel_events(struct nvt_ts_data *data)
+ {
+ #if defined(CONFIG_DRM_PANEL)
+@@ -1218,6 +1317,13 @@
+ 		return;
+ 
+ 	WRITE_ONCE(data->panel_ready, false);
++	if (data->wake_input_dev) {
++		struct drm_panel *panel = data->panel_follower.panel;
++
++		mutex_lock(&panel->follower_lock);
++		nt36523_cancel_gesture(panel);
++		mutex_unlock(&panel->follower_lock);
++	}
+ 	drm_panel_remove_follower(&data->panel_follower);
+ 	data->panel_follower.panel = NULL;
+ #endif
+@@ -1460,6 +1566,9 @@
+ 
+ 	INIT_WORK(&ts->resume_work, nvt_resume_work);
+ 
++#if defined(CONFIG_DRM_PANEL)
++	nvt_register_double_tap(ts);
++#endif
+ 	nvt_start_panel_events(ts);
+ 	NVT_LOG("end\n");
+ 
+@@ -1610,9 +1719,9 @@
+ return:
+ 	Executive outcomes. 0---succeed.
+ *******************************************************/
+-static int32_t nvt_ts_suspend(struct device *dev)
+-{
+-	u8 buf[] = { EVENT_MAP_HOST_CMD, 0x11 };
++static int32_t nvt_ts_suspend(struct device *dev, bool gesture)
++{
++	u8 buf[] = { EVENT_MAP_HOST_CMD, NVT_HOST_CMD_DEEP_SLEEP };
+ 	uint32_t i = 0;
+ 	int ret;
+ 
+@@ -1632,10 +1741,28 @@
+ 
+ 	bTouchIsAwake = 0;
+ 
++#if defined(CONFIG_DRM_PANEL)
++	if (gesture) {
++		buf[1] = NVT_HOST_CMD_GESTURE;
++		ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
++		if (!ret)
++			ret = CTP_SPI_WRITE(ts->client, buf, sizeof(buf));
++		if (!ret) {
++			ts->gesture_active = true;
++			ts->last_gesture = jiffies;
++			goto out_unlock;
++		}
++
++		buf[1] = NVT_HOST_CMD_DEEP_SLEEP;
++	}
++#endif
+ 	/* Enter deep sleep while the display panel is still prepared. */
+ 	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+ 	if (!ret)
+ 		ret = CTP_SPI_WRITE(ts->client, buf, sizeof(buf));
++#if defined(CONFIG_DRM_PANEL)
++out_unlock:
++#endif
+ 	mutex_unlock(&ts->lock);
+ 
+ 	/* release all touches */
+@@ -1668,6 +1795,10 @@
+ 	else
+ 		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
+ 
++#if defined(CONFIG_DRM_PANEL)
++	if (ts->gesture_active)
++		nvt_irq_enable(true);
++#endif
+ 	NVT_LOG("end\n");
+ 	pm_relax(dev);
+ 
+@@ -1744,6 +1875,8 @@
+ 	if (!READ_ONCE(ts->panel_ready))
+ 		return 0;
+ 
++	if (ts->wake_input_dev)
++		nt36523_cancel_gesture(follower->panel);
+ 	flush_workqueue(ts->event_wq);
+ 	queue_work(ts->event_wq, &ts->resume_work);
+ 
+@@ -1759,11 +1892,46 @@
+ 		return 0;
+ 
+ 	flush_workqueue(ts->event_wq);
+-	return nvt_ts_suspend(&ts->client->dev);
++	return nvt_ts_suspend(&ts->client->dev, false);
++}
++
++static int panel_disabling(struct drm_panel_follower *follower)
++{
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
++	int ret;
++
++	if (!READ_ONCE(data->panel_ready) || !data->wake_input_dev ||
++	    READ_ONCE(data->system_preparing))
++		return 0;
++
++	flush_workqueue(data->event_wq);
++	if (!bTouchIsAwake)
++		return 0;
++
++	ret = nt36523_arm_gesture(follower->panel, nvt_finish_gesture, data);
++	if (ret)
++		return 0;
++
++	WRITE_ONCE(data->panel_on, false);
++	ret = nvt_ts_suspend(&data->client->dev, true);
++	if (!data->gesture_active)
++		nt36523_cancel_gesture(follower->panel);
++	return ret;
++}
++
++static int panel_enabled(struct drm_panel_follower *follower)
++{
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
++
++	if (READ_ONCE(data->panel_ready) && data->wake_input_dev && !data->panel_on)
++		return panel_prepared(follower);
++	return 0;
+ }
+ 
+ static struct drm_panel_follower_funcs nt36xxx_panel_follower_funcs = {
+ 	.panel_prepared = panel_prepared,
++	.panel_enabled = panel_enabled,
++	.panel_disabling = panel_disabling,
+ 	.panel_unpreparing = panel_unpreparing,
+ };
+ #endif
+@@ -1801,7 +1969,35 @@
+ 	return 0;
+ }
+ 
++#if defined(CONFIG_DRM_PANEL)
++static int nvt_pm_prepare(struct device *dev)
++{
++	struct nvt_ts_data *data = dev_get_drvdata(dev);
++	struct drm_panel *panel = data->panel_follower.panel;
++
++	if (!data->wake_input_dev || !panel)
++		return 0;
++
++	mutex_lock(&panel->follower_lock);
++	WRITE_ONCE(data->system_preparing, true);
++	nt36523_cancel_gesture(panel);
++	mutex_unlock(&panel->follower_lock);
++	return 0;
++}
++
++static void nvt_pm_complete(struct device *dev)
++{
++	struct nvt_ts_data *data = dev_get_drvdata(dev);
++
++	WRITE_ONCE(data->system_preparing, false);
++}
++#endif
++
+ static const struct dev_pm_ops nvt_dev_pm_ops = {
++#if defined(CONFIG_DRM_PANEL)
++	.prepare = nvt_pm_prepare,
++	.complete = nvt_pm_complete,
++#endif
+ 	.suspend = nvt_pm_suspend,
+ 	.resume = nvt_pm_resume,
+ };
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.h b/drivers/input/touchscreen/nt36536/nt36xxx.h
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -124,6 +124,10 @@
+ #if defined(CONFIG_DRM_PANEL)
+ 	struct drm_panel_follower panel_follower;
+ 	bool panel_ready;
++	bool gesture_active;
++	bool system_preparing;
++	unsigned long last_gesture;
++	struct input_dev *wake_input_dev;
+ #endif
+ 	const char *fw_name;
+ 	uint8_t fw_ver;
+diff --git a/include/drm/panel_nt36523_gesture.h b/include/drm/panel_nt36523_gesture.h
+new file mode 100644
+--- /dev/null
++++ b/include/drm/panel_nt36523_gesture.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef DRM_PANEL_NT36523_GESTURE_H
++#define DRM_PANEL_NT36523_GESTURE_H
++
++#include <linux/errno.h>
++#include <linux/kconfig.h>
++
++struct drm_panel;
++
++/* Both helpers are called with panel->follower_lock held. */
++#if IS_REACHABLE(CONFIG_DRM_PANEL_NOVATEK_NT36523)
++int nt36523_arm_gesture(struct drm_panel *panel, void (*stop)(void *),
++			void *data);
++void nt36523_cancel_gesture(struct drm_panel *panel);
++#else
++static inline int nt36523_arm_gesture(struct drm_panel *panel,
++				     void (*stop)(void *), void *data)
++{
++	return -EOPNOTSUPP;
++}
++
++static inline void nt36523_cancel_gesture(struct drm_panel *panel)
++{
++}
++#endif
++
++#endif

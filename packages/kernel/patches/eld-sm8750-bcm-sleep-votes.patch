@@ -1,0 +1,108 @@
+From 1b76995c62fa1cc5b5e1ad832e4340997a4560c3 Mon Sep 17 00:00:00 2001
+From: Travis Geisinger <travis@geisinger.dev>
+Date: Thu, 3 Dec 2026 15:34:18 -0500
+Subject: [PATCH] interconnect, llcc: qcom: sm8750: match stock SM8750 BCM sleep votes
+
+Drop the QUP BCM keepalive and ACV votes, add the DDR and LLCC
+fast-path BCM votes on SM8750 so DDR and CX can enter low-power states.
+Keep the existing Linux 7.2.6 ISLAND1 patch in the series.
+
+Made with Claude Opus 5.5 and Gemini Neon.
+
+Origin: https://github.com/denialwm/linux-perpetua/commit/1b76995c62fa
+
+---
+diff --git a/drivers/interconnect/qcom/sm8750.c b/drivers/interconnect/qcom/sm8750.c
+index 1486c0b8f4c163..5de65e4fa7ba5a 100644
+--- a/drivers/interconnect/qcom/sm8750.c
++++ b/drivers/interconnect/qcom/sm8750.c
+@@ -1021,13 +1021,6 @@ static struct qcom_icc_node qns_gemnoc_sf = {
+ 	.link_nodes = { &qnm_snoc_sf },
+ };
+ 
+-static struct qcom_icc_bcm bcm_acv = {
+-	.name = "ACV",
+-	.enable_mask = BIT(0),
+-	.num_nodes = 1,
+-	.nodes = { &ebi },
+-};
+-
+ static struct qcom_icc_bcm bcm_ce0 = {
+ 	.name = "CE0",
+ 	.num_nodes = 1,
+@@ -1091,6 +1084,19 @@ static struct qcom_icc_bcm bcm_mc0 = {
+ 	.nodes = { &ebi },
+ };
+ 
++/*
++ * MC4 and SH5 are the DDR and LLCC fast-path BCMs. The vendor kernel's
++ * dcvs-fp keeps them at their lowest level (y = 1) while the APSS is
++ * awake and at 0 in its sleep set. Vote that lowest level in every set
++ * that has a DDR or LLCC vote.
++ */
++static struct qcom_icc_bcm bcm_mc4 = {
++	.name = "MC4",
++	.enable_mask = BIT(0),
++	.num_nodes = 1,
++	.nodes = { &ebi },
++};
++
+ static struct qcom_icc_bcm bcm_mm0 = {
+ 	.name = "MM0",
+ 	.num_nodes = 1,
+@@ -1110,7 +1116,6 @@ static struct qcom_icc_bcm bcm_mm1 = {
+ 
+ static struct qcom_icc_bcm bcm_qup0 = {
+ 	.name = "QUP0",
+-	.keepalive = true,
+ 	.vote_scale = 1,
+ 	.num_nodes = 1,
+ 	.nodes = { &qup0_core_slave },
+@@ -1118,7 +1123,6 @@ static struct qcom_icc_bcm bcm_qup0 = {
+ 
+ static struct qcom_icc_bcm bcm_qup1 = {
+ 	.name = "QUP1",
+-	.keepalive = true,
+ 	.vote_scale = 1,
+ 	.num_nodes = 1,
+ 	.nodes = { &qup1_core_slave },
+@@ -1126,7 +1130,6 @@ static struct qcom_icc_bcm bcm_qup1 = {
+ 
+ static struct qcom_icc_bcm bcm_qup2 = {
+ 	.name = "QUP2",
+-	.keepalive = true,
+ 	.vote_scale = 1,
+ 	.num_nodes = 1,
+ 	.nodes = { &qup2_core_slave },
+@@ -1152,6 +1155,13 @@ static struct qcom_icc_bcm bcm_sh1 = {
+ 		   &qns_gem_noc_cnoc, &qns_pcie },
+ };
+ 
++static struct qcom_icc_bcm bcm_sh5 = {
++	.name = "SH5",
++	.enable_mask = BIT(0),
++	.num_nodes = 1,
++	.nodes = { &qns_llcc },
++};
++
+ static struct qcom_icc_bcm bcm_sn0 = {
+ 	.name = "SN0",
+ 	.keepalive = true,
+@@ -1325,6 +1335,7 @@ static const struct qcom_icc_desc sm8750_cnoc_main = {
+ static struct qcom_icc_bcm * const gem_noc_bcms[] = {
+ 	&bcm_sh0,
+ 	&bcm_sh1,
++	&bcm_sh5,
+ 	&bcm_ubw0,
+ };
+ 
+@@ -1392,8 +1403,8 @@ static const struct qcom_icc_desc sm8750_lpass_lpicx_noc = {
+ };
+ 
+ static struct qcom_icc_bcm * const mc_virt_bcms[] = {
+-	&bcm_acv,
+ 	&bcm_mc0,
++	&bcm_mc4,
+ };
+ 
+ static struct qcom_icc_node * const mc_virt_nodes[] = {

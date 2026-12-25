@@ -126,7 +126,7 @@ powerbutton_screen_on() {
         return 1
     fi
     SCREEN_OFF=0
-    log "display on (short power press)"
+    log "display on (${1:-short power press})"
 }
 
 powerbutton_screen_toggle() {
@@ -141,10 +141,86 @@ powerbutton_screen_toggle() {
     fi
 }
 
+# The gesture watcher signals the daemon so only this process changes SCREEN_OFF.
+wakepid=
+wake_pending=0
+wake_handling=0
+
+powerbutton_wake_device() {
+    local dev input name phys bus
+
+    grep -azFxq lenovo,baldur /sys/firmware/devicetree/base/compatible 2>/dev/null || return 1
+    for dev in /dev/input/event*; do
+        [[ -e "$dev" ]] || continue
+        input=/sys/class/input/${dev##*/}/device
+        IFS= read -r name 2>/dev/null < "$input/name" || continue
+        [[ "$name" == NVTWakeup ]] || continue
+        IFS= read -r phys 2>/dev/null < "$input/phys" || continue
+        [[ "$phys" == input/ts_wake ]] || continue
+        IFS= read -r bus 2>/dev/null < "$input/id/bustype" || continue
+        [[ "$bus" == 001c ]] || continue
+        armada_dev_has_key "$dev" 194 2>/dev/null || continue
+        printf '%s\n' "$dev"
+        return 0
+    done
+    return 1
+}
+
+powerbutton_watch_wake() {
+    local dev="$1" owner="$2" line wake_event_pid=
+    (
+        trap 'exit 0' INT TERM
+        trap 'exec 4<&-; if [[ -n "$wake_event_pid" ]]; then
+                  kill "$wake_event_pid" 2>/dev/null || true
+                  wait "$wake_event_pid" 2>/dev/null || true
+              fi' EXIT
+        exec 3<&-
+        exec 4< <(exec evtest "$dev" 2>/dev/null)
+        wake_event_pid=$!
+
+        while IFS= read -r -u 4 line; do
+            case "$line" in
+                *" type 1 (EV_KEY), code 194 (KEY_F24), value 1")
+                    kill -USR2 "$owner" 2>/dev/null || return 0
+                    ;;
+            esac
+        done
+    ) &
+    wakepid=$!
+}
+
+powerbutton_handle_wake() {
+    (( wake_pending && ! wake_handling )) || return 0
+    wake_handling=1
+    wake_pending=0
+
+    if (( SCREEN_OFF )) && ! armada_lid_closed 2>/dev/null; then
+        powerbutton_screen_on "double tap" || log "double tap restore failed; next tap retries on"
+    fi
+
+    wake_pending=0
+    wake_handling=0
+}
+
+powerbutton_request_wake() {
+    wake_pending=1
+    # A physical button press owns the display transition until release.
+    if [[ "${state:-idle}" == idle ]]; then
+        powerbutton_handle_wake
+    fi
+}
+
 lidpid=
 power_event_pid=
 
 powerbutton_stop_watchers() {
+    trap '' USR2
+    wake_pending=0
+    if [[ -n "$wakepid" ]]; then
+        kill "$wakepid" 2>/dev/null || true
+        wait "$wakepid" 2>/dev/null || true
+        wakepid=
+    fi
     exec 3<&- || true
     if [[ -n "${power_event_pid:-}" ]]; then
         kill "$power_event_pid" 2>/dev/null || true
@@ -176,12 +252,16 @@ powerbutton_mark_lid_close() {
 
 powerbutton_reexec() {
     trap - USR1
+    trap '' USR2
     # The reexecuted daemon starts with SCREEN_OFF=0, so an owned off state must
     # be restored before the watchers go away. If that restore fails, keep this
     # process (and its state) instead of exec'ing into a daemon that forgot it.
     if ! powerbutton_screen_on; then
         log "display restore failed before reexec; keeping daemon and off state"
         trap powerbutton_reexec USR1
+        if [[ -n "$wakepid" ]]; then
+            trap powerbutton_request_wake USR2
+        fi
         return 0
     fi
     powerbutton_stop_watchers
@@ -198,7 +278,7 @@ powerbutton_write_pid() {
 }
 
 powerbutton_main() {
-    local liddev lid_line pdev line rem read_result state press_ms
+    local liddev lid_line pdev line rem read_result state press_ms wakedev
 
     trap 'exit 0' INT TERM
     trap powerbutton_reexec USR1
@@ -236,7 +316,16 @@ powerbutton_main() {
     state=idle
     press_ms=0
 
+    wakedev="$(powerbutton_wake_device || true)"
+    if [[ -n "$wakedev" ]]; then
+        trap powerbutton_request_wake USR2
+        powerbutton_watch_wake "$wakedev" "$BASHPID"
+    fi
+
     while :; do
+        if [[ "$state" == idle ]]; then
+            powerbutton_handle_wake
+        fi
         read_result=0
         case "$state" in
             held)

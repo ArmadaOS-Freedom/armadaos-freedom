@@ -1,0 +1,31 @@
+From: Victor Fuentes <victor@vlinkz.dev>
+Subject: [PATCH] media: iris: don't report picture flags on decoder input
+
+Firmware can return the previous picture's state on input buffers.
+Forwarding it marks successfully consumed bitstream buffers as corrupt
+and can make GStreamer drop frames.
+
+Keep the existing encoder input behavior since this helper handles both
+decoder bitstream and encoder raw input. Clear the driver's flags for
+each consumed decoder input. The capture buffer still reports all
+picture and error flags.
+
+Signed-off-by: Victor Fuentes <victor@vlinkz.dev>
+[Limit the backport to the decoder input path on Freedom.]
+Link: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0094-media-iris-Don-t-report-the-picture-state-on-decoder.patch
+---
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+@@ -340,8 +340,11 @@ static int iris_hfi_gen2_handle_input_buffer(struct iris_inst *inst,
+ 	buf->attr &= ~BUF_ATTR_QUEUED;
+ 	buf->attr |= BUF_ATTR_DEQUEUED;
+ 
+-	buf->flags = iris_hfi_gen2_get_driver_buffer_flags(inst, buffer->flags);
++	if (inst->domain == DECODER)
++		buf->flags = 0;
++	else
++		buf->flags = iris_hfi_gen2_get_driver_buffer_flags(inst, buffer->flags);
+ 
+ 	return 0;
+ }

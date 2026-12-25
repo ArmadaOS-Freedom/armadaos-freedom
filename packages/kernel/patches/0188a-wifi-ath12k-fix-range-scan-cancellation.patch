@@ -1,0 +1,40 @@
+Subject: [PATCH] wifi: ath12k: keep WCN7860 range scans cancellable
+
+Scan completion is deferred to the wiphy worker. For a range scan an
+intermediate completion runs that worker and starts another batch. Leaving
+finish_queued set makes the new batch look complete, so cancelling it can
+skip the firmware stop and drop the only path to reporting scan completion
+when the interface goes down. Subsequent scans can then fail with -EBUSY
+even after suspend and resume.
+
+Clear finish_queued when starting the next batch. If cancellation races
+with an already queued intermediate completion, mark the scan as aborting
+so the worker finishes the request without starting another batch.
+
+---
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -5625,8 +5625,13 @@ static void ath12k_scan_abort(struct ath12k *ar)
+ 			    ar->scan.state);
+ 		break;
+ 	case ATH12K_SCAN_RUNNING:
+-		if (ar->scan.finish_queued)
++		if (ar->scan.finish_queued) {
++			/* A completed batch may still have more channels to scan. */
++			if (ar->scan.range_req &&
++			    ar->scan.range_next < ar->scan.range_req->num_chan)
++				ar->scan.state = ATH12K_SCAN_ABORTING;
+ 			break;
++		}
+ 		ar->scan.state = ATH12K_SCAN_ABORTING;
+ 		spin_unlock_bh(&ar->data_lock);
+ 
+@@ -5724,6 +5729,7 @@ static void ath12k_scan_vdev_clean_work(struct wiphy *wiphy, struct wiphy_work *work)
+ 		    ar->scan.range_next < ar->scan.range_req->num_chan) {
+ 			reinit_completion(&ar->scan.started);
+ 			reinit_completion(&ar->scan.completed);
++			ar->scan.finish_queued = false;
+ 			ar->scan.state = ATH12K_SCAN_STARTING;
+ 			start_next = true;
+ 		}

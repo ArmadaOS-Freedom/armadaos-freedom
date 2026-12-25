@@ -6,6 +6,7 @@ key or a tampered file is refused before a generation is left behind.
 """
 
 import base64
+import errno
 import os
 import struct
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
@@ -78,10 +80,80 @@ class BootDiskGenerationBoardTests(unittest.TestCase):
         der = base64.b64decode(release._sign_bytes(manifest, key or self.priv))
         return {"manifest.bin": manifest, "manifest.sig": der, "board.dtb": self.dtb.read_bytes()}
 
-    def _stage(self, model: str, capsule: dict) -> str:
+    def _stage(self, model: str, capsule: dict, **stage_args) -> str:
         return boot_disk_generation.stage_generation(
             self.boot, model, kernel=self.kernel, initramfs=self.initramfs,
-            binding=self.binding, capsule=capsule, trusted_key=self.pub)
+            binding=self.binding, capsule=capsule, trusted_key=self.pub, **stage_args)
+
+    def _bls_payloads(self):
+        directory = Path("ostree") / f"default-{_COMMIT}"
+        (self.boot / directory).mkdir(parents=True)
+        kernel = directory / "vmlinuz-test"
+        initramfs = directory / "initramfs-test.img"
+        (self.boot / kernel).write_bytes(self.kernel.read_bytes())
+        (self.boot / initramfs).write_bytes(self.initramfs.read_bytes())
+        return kernel, initramfs
+
+    def test_reuses_verified_bls_without_changing_existing_generation(self):
+        model = "TB323FU"
+        capsule = self._capsule(model)
+        existing = self.boot / "armada" / self._stage(model, capsule)
+        paths = self._bls_payloads()
+        self.binding = boot_disk_generation.encode_binding(_POINTER, f"default/{'a' * 64}.0")
+        staged = self.boot / "armada" / self._stage(model, capsule, bls_payloads=paths)
+        for name, relative in zip(("kernel.img", "initramfs.img"), paths):
+            anchor = self.boot / relative
+            self.assertTrue(os.path.samefile(anchor, staged / name))
+            self.assertFalse(os.path.samefile(anchor, existing / name))
+            anchor.unlink()
+        for generation in (existing, staged):
+            boot_disk_generation.verify_generation(generation, model, trusted_key=self.pub)
+
+    def test_mismatched_or_symlink_bls_still_stages_verified_copies(self):
+        model = "TB323FU"
+        paths = self._bls_payloads()
+        kernel = self.boot / paths[0]
+        kernel.write_bytes(b"z" * self.kernel.stat().st_size)
+        initramfs = self.boot / paths[1]
+        initramfs.unlink()
+        initramfs.symlink_to(self.initramfs)
+        staged = self.boot / "armada" / self._stage(model, self._capsule(model), bls_payloads=paths)
+        self.assertFalse(os.path.samefile(kernel, staged / "kernel.img"))
+        self.assertFalse(os.path.samefile(initramfs, staged / "initramfs.img"))
+        boot_disk_generation.verify_generation(staged, model, trusted_key=self.pub)
+
+    def test_unavailable_hardlink_falls_back_to_verified_copies(self):
+        model = "TB323FU"
+        paths = self._bls_payloads()
+        with patch.object(os, "link", side_effect=OSError(errno.EXDEV, "cross-device link")):
+            staged = self.boot / "armada" / self._stage(model, self._capsule(model), bls_payloads=paths)
+        self.assertFalse(os.path.samefile(self.boot / paths[0], staged / "kernel.img"))
+        boot_disk_generation.verify_generation(staged, model, trusted_key=self.pub)
+
+    def test_copy_failure_cleans_partial_generation_and_preserves_anchor(self):
+        model = "TB323FU"
+        capsule = self._capsule(model)
+        existing = self.boot / "armada" / self._stage(model, capsule)
+        paths = self._bls_payloads()
+        (self.boot / paths[1]).unlink()
+        self.binding = boot_disk_generation.encode_binding(_POINTER, f"default/{'a' * 64}.0")
+        with patch.object(boot_disk_generation._io, "write_all",
+                          side_effect=OSError(errno.ENOSPC, "no space left")):
+            with self.assertRaises(OSError) as exc:
+                self._stage(model, capsule, bls_payloads=paths)
+        self.assertEqual(exc.exception.errno, errno.ENOSPC)
+        self.assertEqual([existing.name], self._generations())
+        self.assertEqual((self.boot / paths[0]).stat().st_nlink, 1)
+        boot_disk_generation.verify_generation(existing, model, trusted_key=self.pub)
+
+    def test_matching_bls_does_not_hide_a_bad_deployment_payload(self):
+        model = "TB323FU"
+        capsule = self._capsule(model)
+        paths = self._bls_payloads()
+        self.kernel.write_bytes(b"z" * self.kernel.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self._stage(model, capsule, bls_payloads=paths)
+        self.assertEqual([], self._generations())
 
     def _generations(self):
         return sorted(p.name for p in (self.boot / "armada").iterdir())

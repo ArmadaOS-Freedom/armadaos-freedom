@@ -1,0 +1,131 @@
+From: y700 workspace <y700@localhost>
+Subject: [PATCH] pstore: ram: optionally buffer boot-time ECC on TB323FU
+
+Reed-Solomon repeatedly reads the data block when checking a previous
+log. On TB323FU, use a bounded stack buffer for this check when the
+ramoops memory is write-combining and the option is enabled. Keep ECC
+geometry, errors and ring reconstruction unchanged.
+
+Only use the copy before the initialized zone is passed to pstore.
+Saving a crash log later uses the original path, since rewriting an
+entire block could otherwise overlap a live writer.
+
+Source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches/1079-pstore-ram-y700-check-the-old-data-on-a-copy-in-ordinary-memory.patch
+---
+diff --git a/fs/pstore/ram_core.c b/fs/pstore/ram_core.c
+--- a/fs/pstore/ram_core.c
++++ b/fs/pstore/ram_core.c
+@@ -12,6 +12,8 @@
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/list.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
+ #include <linux/rslib.h>
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>
+@@ -37,6 +39,11 @@
+ };
+ 
+ #define PERSISTENT_RAM_SIG (0x43474244) /* DBGC */
++#define PERSISTENT_RAM_BOOT_ECC_BUF_SIZE 128
++
++static bool baldur_boot_ecc_copy;
++module_param(baldur_boot_ecc_copy, bool, 0400);
++MODULE_PARM_DESC(baldur_boot_ecc_copy, "Check old TB323FU ramoops data using a cached buffer at probe");
+ 
+ static inline size_t buffer_size(struct persistent_ram_zone *prz)
+ {
+@@ -155,7 +162,7 @@
+ 				  prz->par_header);
+ }
+ 
+-static void persistent_ram_ecc_old(struct persistent_ram_zone *prz)
++static void persistent_ram_ecc_old(struct persistent_ram_zone *prz, u8 *scratch)
+ {
+ 	struct persistent_ram_buffer *buffer = prz->buffer;
+ 	uint8_t *block;
+@@ -171,7 +178,14 @@
+ 		int size = prz->ecc_info.block_size;
+ 		if (block + size > buffer->data + prz->buffer_size)
+ 			size = buffer->data + prz->buffer_size - block;
+-		numerr = persistent_ram_decode_rs8(prz, block, size, par);
++		if (scratch) {
++			memcpy_fromio(scratch, block, size);
++			numerr = persistent_ram_decode_rs8(prz, scratch, size, par);
++			if (numerr > 0)
++				memcpy_toio(block, scratch, size);
++		} else {
++			numerr = persistent_ram_decode_rs8(prz, block, size, par);
++		}
+ 		if (numerr > 0) {
+ 			pr_devel("error in block %p, %d\n", block, numerr);
+ 			prz->corrected_bytes += numerr;
+@@ -287,7 +301,7 @@
+ 	return ret;
+ }
+ 
+-void persistent_ram_save_old(struct persistent_ram_zone *prz)
++static void __persistent_ram_save_old(struct persistent_ram_zone *prz, u8 *scratch)
+ {
+ 	struct persistent_ram_buffer *buffer = prz->buffer;
+ 	size_t size = buffer_size(prz);
+@@ -308,7 +322,7 @@
+ 		persistent_ram_free_old(prz);
+ 
+ 	if (!prz->old_log) {
+-		persistent_ram_ecc_old(prz);
++		persistent_ram_ecc_old(prz, scratch);
+ 		prz->old_log = kvzalloc(size, GFP_KERNEL);
+ 	}
+ 	if (!prz->old_log) {
+@@ -319,6 +333,11 @@
+ 	prz->old_log_size = size;
+ 	memcpy_fromio(prz->old_log, &buffer->data[start], size - start);
+ 	memcpy_fromio(prz->old_log + size - start, &buffer->data[0], start);
++}
++
++void persistent_ram_save_old(struct persistent_ram_zone *prz)
++{
++	__persistent_ram_save_old(prz, NULL);
+ }
+ 
+ int notrace persistent_ram_write(struct persistent_ram_zone *prz,
+@@ -524,8 +543,10 @@
+ }
+ 
+ static int persistent_ram_post_init(struct persistent_ram_zone *prz, u32 sig,
+-				    struct persistent_ram_ecc_info *ecc_info)
+-{
++				    struct persistent_ram_ecc_info *ecc_info,
++				    bool copy_old_ecc)
++{
++	u8 scratch[PERSISTENT_RAM_BOOT_ECC_BUF_SIZE];
+ 	int ret;
+ 	bool zap = !!(prz->flags & PRZ_FLAG_ZAP_OLD);
+ 
+@@ -551,7 +572,12 @@
+ 		} else {
+ 			pr_debug("found existing buffer, size %zu, start %zu\n",
+ 				 buffer_size(prz), buffer_start(prz));
+-			persistent_ram_save_old(prz);
++			/* The zone is not yet published to pstore writers. */
++			if (copy_old_ecc &&
++			    prz->ecc_info.block_size <= sizeof(scratch))
++				__persistent_ram_save_old(prz, scratch);
++			else
++				persistent_ram_save_old(prz);
+ 		}
+ 	} else {
+ 		pr_debug("no valid data in buffer (sig = 0x%08x)\n",
+@@ -625,7 +651,9 @@
+ 	if (ret)
+ 		goto err;
+ 
+-	ret = persistent_ram_post_init(prz, sig, ecc_info);
++	ret = persistent_ram_post_init(prz, sig, ecc_info,
++				       baldur_boot_ecc_copy && memtype == MEM_TYPE_WCOMBINE &&
++				       of_machine_is_compatible("lenovo,baldur"));
+ 	if (ret)
+ 		goto err;
+ 
