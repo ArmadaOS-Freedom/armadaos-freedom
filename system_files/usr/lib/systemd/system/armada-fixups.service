@@ -7,6 +7,7 @@ Before=display-manager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/armada/armada-fixups
+ExecStart=/usr/bin/runuser -u armada -- /usr/libexec/armada/armada-fixups --migrate-bundled-proton
 StandardOutput=journal
 StandardError=journal
 

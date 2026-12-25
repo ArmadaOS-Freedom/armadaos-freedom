@@ -881,7 +881,9 @@ for legacy in (True, False):
     rc.fetch = online
     assert rc.refresh()
     assert rc.active()["origin"] == "remote"
-    assert set(shown()) == proton_ids
+    available_tools = proton_ids | {"proton-cachyos-11.0-arm64"}
+    assert set(shown()) == available_tools
+    assert catalog.find_app("proton-cachyos-11.0-arm64")["install"] == windows
     def offline(*args, **kwargs):
         raise rc.Unavailable("offline fixture")
     rc.fetch = offline
@@ -891,10 +893,11 @@ for legacy in (True, False):
     except rc.Unavailable:
         pass
     rc._memo.update(key=None, value=None)  # like a Store restart without a fetch
-    assert set(shown()) == proton_ids
-    for app in catalog.catalog_apps():
-        assert app["name"] == bundled_tools[app["id"]]["name"]
-        assert app["install"] == bundled_tools[app["id"]]["install"]
+    assert set(shown()) == available_tools
+    for tool_id, bundled_tool in bundled_tools.items():
+        app = catalog.find_app(tool_id)
+        assert app["name"] == bundled_tool["name"]
+        assert app["install"] == bundled_tool["install"]
     assert json.loads((state / rc.CACHE_FILE).read_text())["body"] == body
 
 # Simulate an old on-disk install and take it through detection, update lookup
