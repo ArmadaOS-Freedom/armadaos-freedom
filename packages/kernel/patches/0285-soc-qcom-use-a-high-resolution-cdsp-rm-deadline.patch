@@ -1,0 +1,175 @@
+Subject: [PATCH] soc: qcom: use a high-resolution deadline for CDSP RM votes
+
+Convert the DSP's absolute QTimer deadline to an absolute boottime
+deadline as the request arrives. A high-resolution timer removes the
+time-wheel rounding at HZ=250. The timer queues high-priority work for
+the sleepable QoS operations. The worker rechecks the current deadline
+so an older expiry cannot erase a renewed vote. Cancel the
+timer before draining work at removal.
+---
+diff --git a/drivers/soc/qcom/qcom_cdsp_rm.c b/drivers/soc/qcom/qcom_cdsp_rm.c
+--- a/drivers/soc/qcom/qcom_cdsp_rm.c
++++ b/drivers/soc/qcom/qcom_cdsp_rm.c
+@@ -2,7 +2,7 @@
+ /* Qualcomm CDSP resource manager CPU latency requests. */
+
+ #include <linux/cpu.h>
+-#include <linux/jiffies.h>
++#include <linux/hrtimer.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -33,9 +33,10 @@
+
+ struct qcom_cdsprm {
+ 	struct device *dev;
+-	struct delayed_work work;
+-	spinlock_t lock; /* Protects deadline, stopping and work scheduling. */
+-	u64 deadline;
++	struct work_struct work;
++	struct hrtimer expiry;
++	spinlock_t lock; /* Protects deadline, stopping and timer scheduling. */
++	ktime_t deadline;
+ 	u64 max_ticks;
+ 	s32 latency_us;
+ 	bool stopping;
+@@ -78,20 +79,32 @@
+ 	return 0;
+ }
+
++static enum hrtimer_restart qcom_cdsprm_expire(struct hrtimer *timer)
++{
++	struct qcom_cdsprm *rm = container_of(timer, struct qcom_cdsprm, expiry);
++
++	queue_work(system_highpri_wq, &rm->work);
++	return HRTIMER_NORESTART;
++}
++
++static bool qcom_cdsprm_vote_requested(struct qcom_cdsprm *rm)
++{
++	unsigned long flags;
++	bool requested;
++
++	spin_lock_irqsave(&rm->lock, flags);
++	requested = !rm->stopping && ktime_before(ktime_get_boottime(), rm->deadline);
++	spin_unlock_irqrestore(&rm->lock, flags);
++
++	return requested;
++}
++
+ static void qcom_cdsprm_work(struct work_struct *work)
+ {
+-	struct qcom_cdsprm *rm = container_of(to_delayed_work(work),
+-					     struct qcom_cdsprm, work);
+-	unsigned long delay, flags;
+-	u64 deadline, now;
++	struct qcom_cdsprm *rm = container_of(work, struct qcom_cdsprm, work);
+ 	int ret;
+
+-	spin_lock_irqsave(&rm->lock, flags);
+-	deadline = rm->deadline;
+-	spin_unlock_irqrestore(&rm->lock, flags);
+-
+-	now = __arch_counter_get_cntvct();
+-	if (deadline <= now) {
++	if (!qcom_cdsprm_vote_requested(rm)) {
+ 		qcom_cdsprm_release_votes(rm);
+ 		return;
+ 	}
+@@ -102,18 +115,8 @@
+ 		return;
+ 	}
+
+-	now = __arch_counter_get_cntvct();
+-	if (deadline <= now) {
++	if (!qcom_cdsprm_vote_requested(rm))
+ 		qcom_cdsprm_release_votes(rm);
+-		return;
+-	}
+-
+-	delay = usecs_to_jiffies(DIV_ROUND_UP_ULL((deadline - now) * USEC_PER_SEC,
+-						CDSPRM_QTIMER_HZ));
+-	spin_lock_irqsave(&rm->lock, flags);
+-	if (!rm->stopping && deadline == rm->deadline)
+-		mod_delayed_work(system_percpu_wq, &rm->work, delay);
+-	spin_unlock_irqrestore(&rm->lock, flags);
+ }
+
+ static int qcom_cdsprm_callback(struct rpmsg_device *rpdev, void *data,
+@@ -123,8 +126,9 @@
+ 	struct qcom_cdsprm *rm = smp_load_acquire(&rpdev->dev.driver_data);
+ 	const u8 *msg = data;
+ 	unsigned long flags;
+-	u64 deadline = 0;
+-	u64 now;
++	u64 ticks, now;
++	ktime_t base;
++	u32 qos;
+
+ 	if (!rm)
+ 		return -ENODEV;
+@@ -143,16 +147,15 @@
+ 		return -EOPNOTSUPP;
+ 	}
+
+-	switch (get_unaligned_le32(msg + 4)) {
++	qos = get_unaligned_le32(msg + 4);
++	switch (qos) {
+ 	case CDSPRM_QOS_IGNORE:
+ 		return 0;
+ 	case CDSPRM_QOS_ENABLE:
+-		deadline = get_unaligned_le64(msg + 8);
+-		now = __arch_counter_get_cntvct();
+-		if (deadline <= now || deadline - now > rm->max_ticks)
+-			return -ERANGE;
++		ticks = get_unaligned_le64(msg + 8);
+ 		break;
+ 	case CDSPRM_QOS_DISABLE:
++		ticks = 0;
+ 		break;
+ 	default:
+ 		return -EINVAL;
+@@ -163,8 +166,21 @@
+ 		spin_unlock_irqrestore(&rm->lock, flags);
+ 		return -ESHUTDOWN;
+ 	}
+-	rm->deadline = deadline;
+-	mod_delayed_work(system_percpu_wq, &rm->work, 0);
++	if (qos == CDSPRM_QOS_ENABLE) {
++		base = ktime_get_boottime();
++		now = __arch_counter_get_cntvct();
++		if (ticks <= now || ticks - now > rm->max_ticks) {
++			spin_unlock_irqrestore(&rm->lock, flags);
++			return -ERANGE;
++		}
++		rm->deadline = ktime_add_ns(base, DIV_ROUND_UP_ULL((ticks - now) * NSEC_PER_SEC,
++							       CDSPRM_QTIMER_HZ));
++		hrtimer_start(&rm->expiry, rm->deadline, HRTIMER_MODE_ABS);
++	} else {
++		rm->deadline = 0;
++		hrtimer_try_to_cancel(&rm->expiry);
++	}
++	queue_work(system_highpri_wq, &rm->work);
+ 	spin_unlock_irqrestore(&rm->lock, flags);
+
+ 	return 0;
+@@ -228,7 +244,8 @@
+ 	rm->latency_us = latency_us;
+ 	rm->max_ticks = (u64)hold_ms * (CDSPRM_QTIMER_HZ / MSEC_PER_SEC);
+ 	spin_lock_init(&rm->lock);
+-	INIT_DELAYED_WORK(&rm->work, qcom_cdsprm_work);
++	INIT_WORK(&rm->work, qcom_cdsprm_work);
++	hrtimer_setup(&rm->expiry, qcom_cdsprm_expire, CLOCK_BOOTTIME, HRTIMER_MODE_ABS);
+ 	/* The receive callback can run while the RPMsg device is probing. */
+ 	smp_store_release(&dev->driver_data, rm);
+ 	ret = 0;
+@@ -246,7 +263,8 @@
+ 	spin_lock_irqsave(&rm->lock, flags);
+ 	rm->stopping = true;
+ 	spin_unlock_irqrestore(&rm->lock, flags);
+-	cancel_delayed_work_sync(&rm->work);
++	hrtimer_cancel(&rm->expiry);
++	cancel_work_sync(&rm->work);
+ 	qcom_cdsprm_release_votes(rm);
+ 	/* RPMsg destroys the endpoint and drains callbacks before freeing devres. */
+ 	WRITE_ONCE(rpdev->dev.driver_data, NULL);

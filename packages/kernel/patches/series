@@ -457,10 +457,15 @@ eld-sm8750-bcm-sleep-votes.patch
 # Qualcomm DSP transport and service recovery
 0270-soc-qcom-pd-mapper-size-qmi-buffer-for-pfr.patch
 0271-rpmsg-glink-balance-channel-references-across-reopen.patch
+0282-rpmsg-glink-publish-the-reopened-lcid-under-idr-lock.patch
 0272-net-qrtr-ns-keep-announcing-services-after-send-failures.patch
 0273-misc-fastrpc-avoid-the-default-listener-client-id.patch
 0274-misc-fastrpc-drain-dsp-invocations-and-resume-interrupted-calls.patch
 0280-misc-fastrpc-add-polling-mode.patch
+0281-misc-fastrpc-wait-in-the-original-invoke.patch
 0275-soc-qcom-add-qmi-remote-thermal-mitigation.patch
+0283-soc-qcom-serialize-qmi-tmd-state-replay.patch
 0276-remoteproc-qcom-enable-elden-cdsp-qmi-cooling.patch
+0284-remoteproc-qcom-check-for-the-cooling-cells-property.patch
 0279-soc-qcom-add-cdsp-resource-manager.patch
+0285-soc-qcom-use-a-high-resolution-cdsp-rm-deadline.patch

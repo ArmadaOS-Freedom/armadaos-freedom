@@ -12,6 +12,7 @@ STUBS = r"""
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -35,22 +36,23 @@ STUBS = r"""
 #define spin_unlock_irqrestore(l, f) ((void)(f))
 #define dev_warn_ratelimited(...) ((void)0)
 #define dev_dbg(...) ((void)0)
-#define fatal_signal_pending(t) false
 #define dma_wmb() ((void)0)
 #define dma_rmb() ((void)0)
-#define complete(p) (++*(p))
-#define completion_done(p) (*(p))
+#define TASK_KILLABLE 1
+#define TASK_FREEZABLE 2
+#define DECLARE_COMPLETION_ONSTACK(name) struct completion name = { 0 }
+#define complete(p) (++(p)->count)
+#define completion_done(p) ((p)->count)
 #define read_poll_timeout_atomic(op, val, condition, delay, timeout, before, addr) +    (poll_checks++, (val) = op(addr), (condition) ? 0 : -ETIMEDOUT)
-#define wait_for_completion_timeout(p, t) (*(p))
-#define wait_for_completion_interruptible(p) wait_interruptible(p)
-#define fastrpc_put_args(c, k) (++copies, 0)
-#define fastrpc_restore_interrupted(...) NULL
-#define fastrpc_context_alloc(fl, ...) new_context(fl)
-#define fastrpc_invoke_send(ctx, ...) send_call(ctx)
+#define wait_for_completion_timeout(p, t) ((p)->count)
+#define up_read(l) do { assert(*(l)); *(l) = false; } while (0)
+#define down_read(l) do { assert(!*(l)); *(l) = true; } while (0)
+#define fastrpc_context_alloc(fl, sc, args) new_context(fl, args)
+#define fastrpc_invoke_send(ctx, kernel, handle, work) send_call(ctx, work)
 
 struct fastrpc_invoke_args;
 struct fastrpc_channel_ctx {
-    bool stopping, poll_mode_supported;
+    bool stopping, poll_mode_supported, device_lock;
     int lock, ctx_idr;
     void *dev;
 };
@@ -58,13 +60,16 @@ struct fastrpc_user {
     struct fastrpc_channel_ctx *cctx;
     struct list_head pending;
     bool sctx, poll_mode;
-    int pd;
+    int pd, lock;
 };
+struct completion { int count; };
 struct fastrpc_invoke_ctx {
     struct fastrpc_channel_ctx *cctx;
     struct list_head node;
-    bool awaiting_reply, interrupted;
-    int work, retval, refs, put_work;
+    bool awaiting_reply;
+    struct completion *waiter;
+    const struct fastrpc_invoke_args *args;
+    int retval, refs, put_work;
     u32 *poll_addr;
     u64 ctxid;
 };
@@ -75,20 +80,23 @@ static struct rpmsg_device rpmsg = { .dev = &channel };
 static struct fastrpc_user user = { .cctx = &channel, .sctx = true };
 static struct fastrpc_invoke_ctx call;
 static u32 poll_word;
-static int copies, poll_checks, reply_workers;
+static unsigned input, output, dsp_result;
+static int copies, poll_checks, reply_workers, sends;
 static enum {
     REMOVE, REPLY, DSP_EPIPE, NO_REPLY, SEND_FAIL,
-    POLL, POLL_REPLY, POLL_REMOVE, POLL_TIMEOUT,
+    POLL, POLL_REPLY, POLL_REMOVE, POLL_TIMEOUT, FREEZE, REMOVE_FROZEN,
 } scenario;
 
 #define dev_get_drvdata(dev) (*(dev))
 #define idr_find(idr, id) ((id) == 1 ? &call : NULL)
 #define schedule_work(work) (++reply_workers)
 
-static struct fastrpc_invoke_ctx *new_context(struct fastrpc_user *fl)
+static struct fastrpc_invoke_ctx *new_context(struct fastrpc_user *fl,
+                                            const struct fastrpc_invoke_args *args)
 {
     call = (struct fastrpc_invoke_ctx){
         .refs = 1, .cctx = fl->cctx, .ctxid = (2ULL << FASTRPC_CTXID_SEQ_SHIFT) | 0x10,
+        .args = args,
     };
     list_add_tail(&call.node, &fl->pending);
     return &call;
@@ -100,8 +108,15 @@ static void fastrpc_context_put(struct fastrpc_invoke_ctx *ctx)
     ctx->refs--;
 }
 
-static int send_call(struct fastrpc_invoke_ctx *ctx);
-static int wait_interruptible(int *work);
+static int send_call(struct fastrpc_invoke_ctx *ctx, struct completion *work);
+static int wait_for_completion_state(struct completion *work, unsigned state);
+
+static int fastrpc_put_args(struct fastrpc_invoke_ctx *ctx, u32 kernel)
+{
+    *(unsigned *)(uintptr_t)ctx->args[1].ptr = dsp_result;
+    copies++;
+    return 0;
+}
 
 static int copy_from_user(void *dst, const void *src, size_t len)
 {
@@ -143,19 +158,28 @@ static int reply(u64 ctxid, int retval)
     return fastrpc_rpmsg_callback(&rpmsg, &rsp, sizeof(rsp), NULL, 0);
 }
 
-static int wait_interruptible(int *work)
+static int wait_for_completion_state(struct completion *work, unsigned state)
 {
-    if (scenario == POLL_TIMEOUT) {
-        assert(poll_checks == 1 && !*work);
+    assert(!channel.device_lock && state == (TASK_KILLABLE | TASK_FREEZABLE));
+    if (scenario == POLL_TIMEOUT || scenario == FREEZE) {
+        assert(poll_checks == (scenario == POLL_TIMEOUT) && !work->count);
         assert(reply(call.ctxid, 0) == 0);
     }
-    return !*work;
+    if (scenario == REMOVE_FROZEN) {
+        stop_channel();
+        fastrpc_reclaim_pending(&user);
+        assert(!call.refs && !call.waiter && work->count);
+    }
+    return work->count ? 0 : -ERESTARTSYS;
 }
 
-static int send_call(struct fastrpc_invoke_ctx *ctx)
+static int send_call(struct fastrpc_invoke_ctx *ctx, struct completion *work)
 {
     if (scenario == SEND_FAIL)
         return -EPIPE;
+    sends++;
+    dsp_result = *(unsigned *)(uintptr_t)ctx->args[0].ptr * 2;
+    ctx->waiter = work;
     ctx->refs++;
     ctx->awaiting_reply = true;
     if (scenario == POLL || scenario == POLL_REPLY || scenario == POLL_REMOVE)
@@ -165,23 +189,30 @@ static int send_call(struct fastrpc_invoke_ctx *ctx)
     } else if (scenario == REPLY || scenario == DSP_EPIPE || scenario == POLL_REPLY) {
         /* A stale reply arrives for the same IDR slot before the real reply. */
         assert(reply(ctx->ctxid - (1ULL << FASTRPC_CTXID_SEQ_SHIFT), 0) == -ENOENT);
-        assert(ctx->awaiting_reply && !ctx->work);
+        assert(ctx->awaiting_reply && !ctx->waiter->count);
         assert(reply(ctx->ctxid, scenario == REPLY ? 0 : -EPIPE) == 0);
-        if (scenario != POLL_REPLY)
-            stop_channel();
     }
     return 0;
 }
 
 static void check(int event, bool kernel, u32 handle, bool poll, int expected)
 {
+    struct fastrpc_invoke_args args[] = {
+        { .ptr = (uintptr_t)&input, .length = sizeof(input), .fd = -1 },
+        { .ptr = (uintptr_t)&output, .length = sizeof(output), .fd = -1 },
+    };
+
     scenario = event;
     copies = poll_checks = reply_workers = poll_word = 0;
     channel.stopping = false;
     INIT_LIST_HEAD(&user.pending);
-    assert(fastrpc_internal_invoke(&user, kernel, handle, 0, NULL) == expected);
+    down_read(&channel.device_lock);
+    assert(fastrpc_internal_invoke(&user, kernel, handle, 0x10100, args) == expected);
+    up_read(&channel.device_lock);
     assert(poll_checks == poll);
     assert(copies == (expected == 0));
+    if (event == NO_REPLY)
+        assert(!call.waiter);
     if (event == REMOVE || event == POLL_REMOVE || event == NO_REPLY) {
         assert(!list_empty(&user.pending) && call.refs == 2 && call.awaiting_reply);
     } else {
@@ -197,6 +228,20 @@ static void check(int event, bool kernel, u32 handle, bool poll, int expected)
     }
     printf("event=%d kernel=%d remaining refs=%d\n", event, kernel, call.refs);
     assert(!call.refs && !call.awaiting_reply);
+}
+
+static void check_reuse(void)
+{
+    input = 11;
+    sends = 0;
+    check(FREEZE, false, 21, false, 0);
+    assert(output == 22 && sends == 1);
+    printf("FastRPC resumed original: input=%u output=%u sends=%d\n", input, output, sends);
+
+    input = 37;
+    check(REPLY, false, 21, false, 0);
+    assert(output == 74 && sends == 2);
+    printf("FastRPC reused buffers: input=%u output=%u sends=%d\n", input, output, sends);
 }
 
 static void check_poll_ioctl(void)
@@ -247,6 +292,9 @@ int main(void)
     check(POLL_REMOVE, false, 21, true, -EPIPE);
     check(POLL_TIMEOUT, false, 21, true, 0);
     check(NO_REPLY, false, 21, true, -ERESTARTSYS);
+    check(REMOVE_FROZEN, false, 2, false, -EPIPE);
+    user.poll_mode = false;
+    check_reuse();
 }
 """
 
@@ -259,6 +307,8 @@ def main():
     source = (args.tree / "drivers/misc/fastrpc.c").read_text()
     signatures = (
         "static bool fastrpc_context_claim_reply(",
+        "static void fastrpc_context_complete(",
+        "static int fastrpc_wait_for_response(",
         "static void fastrpc_notify_users(",
         "static void fastrpc_reclaim_pending(",
         "static bool fastrpc_poll_for_response(",
