@@ -8,7 +8,7 @@ from threading import Lock
 import time
 
 from armada_apps.proc import clean_env
-from wuji_sim import activate_primary, read_slots, status_for_slots
+from wuji_sim import activate_primary, available_slots, read_slots, status_for_slots
 
 
 PROFILE = "33e9e3dc-08a5-4b47-a471-2ec49621ac24"
@@ -27,6 +27,10 @@ SIGNAL_RANGES = {
 RADIO_LABELS = {"5g": "5G", "lte": "4G", "umts": "3G", "gsm": "2G"}
 CONNECTIVITY = {"1": "none", "2": "portal", "3": "limited", "4": "full"}
 PROFILE_LOCK = Lock()
+# TB324ZC routes the removable tray through physical slot 1 and the
+# embedded SIM through physical slot 2. The UIM eUICC flag is not reliable
+# on this firmware.
+WUJI_SIM_TYPES = {1: "sim", 2: "esim"}
 BAND_LOCK = Lock()
 BAND_CACHE_SECONDS = 10
 band_cache = None
@@ -94,12 +98,62 @@ def signal_measurements(groups, technology):
     return {}, None
 
 
+def qmi_signal_groups(report):
+    rats = {"LTE": "lte", "5G": "5g", "WCDMA": "umts", "GSM": "gsm"}
+    groups = {}
+    current = None
+    for line in report.splitlines():
+        line = line.strip()
+        if line.endswith(":"):
+            current = rats.get(line[:-1])
+            continue
+        if current is None:
+            continue
+        match = re.fullmatch(r"([A-Z]+): '(-?\d+(?:\.\d+)?) (dBm|dB)'", line)
+        if match is None:
+            continue
+        key, value, unit = match.groups()
+        key = {"sinr": "snr"}.get(key.lower(), key.lower())
+        expected_unit = "dBm" if key in {"rssi", "rsrp"} else "dB"
+        if key in SIGNAL_RANGES and unit == expected_unit:
+            groups.setdefault(current, {})[key] = value
+    return groups
+
+
 def read_signal(radio, technology):
     path = radio.get("dbus-path")
-    if not path:
+    if not path or not technology:
         return {}, None
-    result = mm("--modem", path, "--signal-get").get("modem", {}).get("signal", {})
-    return signal_measurements(result, technology)
+    groups = mm("--modem", path, "--signal-get").get("modem", {}).get("signal", {})
+    values, measured_technology = signal_measurements(groups, technology)
+    if measured_technology == technology:
+        return values, measured_technology
+
+    qrtr = re.fullmatch(r"qrtr([0-9]+)", radio["generic"].get("primary-port", ""))
+    if qrtr and Path(QMICLI).is_file():
+        try:
+            result = command(QMICLI, "-p", "-d", f"qrtr://{qrtr[1]}", "--nas-get-signal-info", timeout=4)
+            if result.returncode == 0:
+                fallback, fallback_technology = signal_measurements(qmi_signal_groups(result.stdout), technology)
+                if fallback and (fallback_technology == technology or not values):
+                    return fallback, fallback_technology
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return values, measured_technology
+
+
+def sim_cards(slots, generic):
+    physical = slots["slots"] if slots else {}
+    primary = slots["primary"] if slots else None
+    if primary is None and re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", generic.get("sim") or ""):
+        primary = next((number for number in WUJI_SIM_TYPES if str(number) == str(generic.get("primary-sim-slot"))), None)
+    cards = []
+    for number, kind in WUJI_SIM_TYPES.items():
+        state = physical.get(number, {}).get("state", "unknown")
+        if number == primary and generic.get("state") in {"registered", "connecting", "connected", "disconnecting"}:
+            state = "active"
+        cards.append({"slot": number, "kind": kind, "state": state})
+    return cards
 
 
 def serving_bands(radio):
@@ -184,12 +238,18 @@ def get_status():
         status["ipv6"] = route_type("-6", "2606:4700:4700::1111", mobile_interface)
         radio = modem(require_identifier=False)
         generic = radio.get("generic", {}) if radio else {}
+        slots = read_slots(command, QMICLI)
+        status["simCards"] = sim_cards(slots, generic)
+        status["selectedSimSlot"] = slots["primary"] if slots else None
+        if slots and (slots["primary"] in available_slots(slots) or slots["unassigned"]):
+            status["switchableSimSlots"] = available_slots(slots)
         valid_identifier = bool(re.fullmatch(r"[a-f0-9]{40}", str(generic.get("device-identifier", ""))))
         status["canChoose"] = exists or valid_identifier
         if exists:
-            status["apn"] = setting("gsm.apn")
+            status["apn"] = dial_settings()[0]
+            status["autoFallback"] = status["preferred"] == "wifi" and setting("connection.autoconnect") == "yes"
         if not radio or generic.get("state") == "failed":
-            sim_status = status_for_slots(read_slots(command, QMICLI))
+            sim_status = status_for_slots(slots)
             if sim_status:
                 status.update(sim_status)
             elif generic.get("state-failed-reason") == "sim-missing":
@@ -225,12 +285,16 @@ def get_status():
         if 0 <= signal <= 100:
             status["signalPercent"] = signal
             status["signalRecent"] = str(quality.get("recent")).lower() in {"yes", "true"}
+        if status["technology"]:
+            try:
+                status["signal"], status["signalTechnology"] = read_signal(radio, status["technology"])
+                status["bands"] = serving_bands(radio)
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                pass
         if connected:
             try:
                 status["mobileIpv4"] = connectivity(device, 4)
                 status["mobileIpv6"] = connectivity(device, 6)
-                status["signal"], status["signalTechnology"] = read_signal(radio, status["technology"])
-                status["bands"] = serving_bands(radio)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                 pass
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
@@ -269,8 +333,8 @@ def create_profile(radio, preferred, *, temporary=False):
        *metric_options(metric, metric))
 
 
-def wait_registered():
-    deadline = time.monotonic() + 45
+def wait_registered(*, expected_slot=None, seconds=45):
+    deadline = time.monotonic() + seconds
     enabled = set()
     registered = None
     while time.monotonic() < deadline:
@@ -280,7 +344,8 @@ def wait_registered():
         gpp = radio.get("3gpp", {}) if radio else {}
         state = generic.get("state")
         sim = generic.get("sim", "")
-        if (path and re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", sim or "")
+        if (path and (expected_slot is None or str(generic.get("primary-sim-slot")) == str(expected_slot))
+                and re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", sim or "")
                 and state in {"registered", "connected"}
                 and gpp.get("registration-state") in {"home", "roaming"}
                 and gpp.get("packet-service-state") == "attached"):
@@ -313,11 +378,12 @@ def dial_settings():
     return ("" if apn == "--" else apn, auto_config, autoconnect)
 
 
-def activate_mobile_profile(radio, apn, *, temporary):
+def activate_mobile_profile(radio, apn, *, temporary, autoconnect=None):
     created = not profile_exists()
     if created:
         create_profile(radio, "wifi", temporary=True)
     previous = dial_settings()
+    saved_autoconnect = previous[2] if autoconnect is None else autoconnect
     candidate = (apn, "no" if apn else "yes", "no")
     try:
         modify_profile(*dial_options(candidate), temporary=True)
@@ -343,7 +409,7 @@ def activate_mobile_profile(radio, apn, *, temporary):
     if dial_settings() != candidate:
         raise RuntimeError("Mobile settings changed during this connection attempt")
     try:
-        modify_profile(*dial_options((apn, candidate[1], "yes")), temporary=temporary)
+        modify_profile(*dial_options((apn, candidate[1], saved_autoconnect)), temporary=temporary)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         raise RuntimeError("Mobile data is connected, but the settings could not be saved") from error
 
@@ -370,14 +436,118 @@ def set_dial(connected, apn, *, sim_slot=None, temporary=False):
                     raise RuntimeError("Another modem is present")
                 newly_selected = activate_primary(command, QMICLI, sim_slot)
                 if newly_selected or generic.get("state") == "failed" or (radio and not generic.get("sim")):
-                    restarted = command(SYSTEMCTL, "restart", "ModemManager.service", timeout=20)
-                    if restarted.returncode:
-                        raise RuntimeError("ModemManager could not reopen the selected SIM")
+                    restart_modem_manager()
             activate_mobile_profile(wait_registered(), apn, temporary=temporary)
         elif profile_exists():
             modify_profile("connection.autoconnect", "no", temporary=temporary)
             if active_device():
                 nm("--wait", "20", "connection", "down", "uuid", PROFILE, timeout=25)
+
+
+def restart_modem_manager():
+    result = command(SYSTEMCTL, "restart", "ModemManager.service", timeout=20)
+    if result.returncode:
+        raise RuntimeError("ModemManager could not reopen the selected SIM")
+
+
+class SimSwitchError(RuntimeError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def set_sim_slot(slot, *, temporary=False):
+    require_board()
+    if type(slot) is not int or slot not in WUJI_SIM_TYPES:
+        raise ValueError("Invalid SIM slot")
+    with PROFILE_LOCK:
+        slots = read_slots(command, QMICLI, fresh=True)
+        available = available_slots(slots)
+        if slot not in available:
+            raise SimSwitchError("unavailable")
+        previous_slot = slots["primary"]
+        if previous_slot == slot:
+            return
+        if not slots["unassigned"] and previous_slot not in available:
+            raise SimSwitchError("unavailable")
+        radio = modem(require_identifier=False)
+        if len(mm("--list-modems").get("modem-list", [])) > (1 if radio else 0):
+            raise SimSwitchError("unavailable")
+        previous = dial_settings() if profile_exists() else None
+        session = active_profile_path() if previous is not None else None
+        restore_connection = bool(session or (previous and previous[2] == "yes"))
+        changed = False
+        selected = False
+        try:
+            if previous and previous[2] == "yes":
+                modify_profile("connection.autoconnect", "no", temporary=True)
+            if session:
+                nm("--wait", "20", "connection", "down", "apath", session, timeout=25)
+            changed = True
+            activate_primary(command, QMICLI, slot, replace=previous_slot)
+            selected = True
+            restart_modem_manager()
+            target = wait_registered(expected_slot=slot, seconds=30)
+            autoconnect = previous[2] if previous else "no"
+            if restore_connection:
+                activate_mobile_profile(target, "", temporary=temporary, autoconnect=autoconnect)
+            elif previous:
+                modify_profile(*dial_options(("", "yes", autoconnect)), temporary=temporary)
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            try:
+                if previous_slot is None and changed:
+                    if previous:
+                        modify_profile(*dial_options(previous), temporary=True)
+                elif changed:
+                    current = read_slots(command, QMICLI, fresh=True)
+                    if not current or current["endpoint"] != slots["endpoint"]:
+                        raise RuntimeError("The modem changed while restoring the previous SIM")
+                    current_slot = current["primary"]
+                    if current_slot not in (previous_slot, slot, None):
+                        raise RuntimeError("The primary SIM changed outside the switch")
+                    session = active_profile_path() if previous and profile_exists() else None
+                    if session:
+                        nm("--wait", "20", "connection", "down", "apath", session, timeout=25)
+                    if current_slot != previous_slot:
+                        activate_primary(command, QMICLI, previous_slot, replace=slot)
+                    restart_modem_manager()
+                if restore_connection and previous_slot is not None and not active_device():
+                    original = wait_registered(expected_slot=previous_slot)
+                    activate_mobile_profile(original, previous[0], temporary=True, autoconnect=previous[2])
+                if previous and (previous_slot is not None or not changed):
+                    modify_profile(*dial_options(previous), temporary=True)
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as recovery_error:
+                raise SimSwitchError("restore_failed") from recovery_error
+            if previous_slot is None:
+                raise SimSwitchError("registration_failed") from error
+            raise SimSwitchError("restored" if selected else "activation_failed") from error
+
+
+def set_auto_fallback(enabled, *, temporary=False):
+    require_board()
+    if type(enabled) is not bool:
+        raise ValueError("Invalid automatic mobile data setting")
+    with PROFILE_LOCK:
+        exists = profile_exists()
+        if not enabled:
+            if not exists or setting("connection.autoconnect") != "yes":
+                return
+            session = active_profile_path()
+            modify_profile("connection.autoconnect", "no", temporary=temporary)
+            if session:
+                try:
+                    nm("--wait", "20", "connection", "down", "apath", session, timeout=25)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    modify_profile("connection.autoconnect", "yes", temporary=temporary)
+                    raise
+            return
+        if exists and setting("ipv4.route-metric") == PRIORITY["mobile"]:
+            raise RuntimeError("Select Wi-Fi priority before enabling fallback")
+        if active_device():
+            modify_profile("connection.autoconnect", "yes", temporary=temporary)
+            return
+        apn = dial_settings()[0] if exists else ""
+        activate_mobile_profile(wait_registered(), apn, temporary=temporary, autoconnect="yes")
 
 
 def set_priority(preferred, *, temporary=False):

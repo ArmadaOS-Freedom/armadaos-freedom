@@ -96,10 +96,16 @@ def read_slots(command, qmicli, *, fresh=False):
         return snapshot
 
 
+def available_slots(snapshot):
+    if not snapshot:
+        return []
+    return sorted(slot for slot, card in snapshot["slots"].items() if card["state"] == "available")
+
+
 def status_for_slots(snapshot):
     if not snapshot or not snapshot["slots"]:
         return {}
-    available = sorted(slot for slot, card in snapshot["slots"].items() if card["state"] == "available")
+    available = available_slots(snapshot)
     states = {card["state"] for card in snapshot["slots"].values()}
     if states == {"absent"}:
         return {"state": "no_sim", "canDial": False}
@@ -115,15 +121,16 @@ def status_for_slots(snapshot):
 
 
 
-def activate_primary(command, qmicli, requested_slot):
+def activate_primary(command, qmicli, requested_slot, *, replace=None):
     snapshot = read_slots(command, qmicli, fresh=True)
     if not snapshot:
         raise RuntimeError("The modem did not report its SIM slots")
-    if snapshot["primary"] in status_for_slots(snapshot).get("simChoices", []) and requested_slot in (None, snapshot["primary"]):
+    primary = snapshot["primary"]
+    choices = available_slots(snapshot)
+    if primary in choices and requested_slot in (None, primary):
         return False
-    if not snapshot["unassigned"]:
+    if not snapshot["unassigned"] and (replace is None or primary != replace):
         raise RuntimeError("The modem already has a different primary SIM")
-    choices = status_for_slots(snapshot).get("simChoices", [])
     slot = choices[0] if requested_slot is None and len(choices) == 1 else requested_slot
     if slot not in choices:
         raise RuntimeError("Choose a SIM slot with an available card")
@@ -147,7 +154,14 @@ def activate_primary(command, qmicli, requested_slot):
         raise RuntimeError("The modem changed while preparing to dial")
     if current["primary"] == slot:
         return False
-    if not current["unassigned"] or slot not in status_for_slots(current).get("simChoices", []):
+    if slot not in available_slots(current):
+        raise RuntimeError("The selected SIM is no longer available")
+    if replace is not None and current["primary"] == replace:
+        qmi("--uim-change-provisioning-session=session-type=primary-gw-provisioning,activate=no", timeout=17)
+        current = read_slots(command, qmicli, fresh=True)
+        if not current or current["endpoint"] != snapshot["endpoint"]:
+            raise RuntimeError("The modem changed while releasing the original SIM")
+    if not current["unassigned"] or slot not in available_slots(current):
         raise RuntimeError("The selected SIM is no longer available")
     aid = current["slots"][slot]["aid"]
     qmi("--uim-change-provisioning-session=session-type=primary-gw-provisioning,"
@@ -155,7 +169,7 @@ def activate_primary(command, qmicli, requested_slot):
     deadline = time.monotonic() + 32
     while time.monotonic() < deadline:
         current = read_slots(command, qmicli, fresh=True)
-        if current and current["primary"] == slot:
+        if current and current["endpoint"] == snapshot["endpoint"] and current["primary"] == slot:
             return True
         time.sleep(2)
     raise RuntimeError("The selected SIM did not become the primary SIM")

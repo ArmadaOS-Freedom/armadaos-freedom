@@ -14,3 +14,14 @@ class Plugin:
     async def set_network_priority(self, preferred):
         await asyncio.to_thread(mobile_state.set_priority, preferred)
         return await self.get_mobile_status()
+
+    async def set_sim_slot(self, slot):
+        try:
+            await asyncio.to_thread(mobile_state.set_sim_slot, slot)
+        except mobile_state.SimSwitchError as error:
+            return {"error": error.code, "status": await self.get_mobile_status()}
+        return {"status": await self.get_mobile_status()}
+
+    async def set_auto_fallback(self, enabled):
+        await asyncio.to_thread(mobile_state.set_auto_fallback, enabled)
+        return await self.get_mobile_status()
