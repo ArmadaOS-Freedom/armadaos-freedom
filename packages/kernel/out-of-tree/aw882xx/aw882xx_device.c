@@ -12,7 +12,11 @@
  */
 
 /* #define DEBUG */
+#include <linux/atomic.h>
+#include <linux/bitmap.h>
+#include <linux/jiffies.h>
 #include <linux/miscdevice.h>
+#include <linux/wait.h>
 #include <linux/module.h>
 #include <linux/i2c.h>
 #include <sound/core.h>
@@ -46,9 +50,14 @@ static DEFINE_MUTEX(g_ext_dsp_prof_wr_lock); /*lock ext wr flag*/
 static unsigned int g_fade_in_time = AW_1000_US / 10;
 static unsigned int g_fade_out_time = AW_1000_US >> 1;
 static LIST_HEAD(g_dev_list);
-static DEFINE_MUTEX(g_dev_lock);
+static DECLARE_BITMAP(aw882xx_channels, AW_DEV_CH_MAX);
+DEFINE_MUTEX(aw882xx_dev_lock);
+static DECLARE_WAIT_QUEUE_HEAD(aw882xx_cali_waitq);
+static atomic_t aw882xx_removals = ATOMIC_INIT(0);
 
+#ifdef AW_ALGO_AUTH_DSP
 static DEFINE_MUTEX(g_algo_auth_dsp_lock);
+#endif
 int g_algo_auth_st;
 
 /*********************************algo auth*************************************/
@@ -161,148 +170,64 @@ exit:
 }
 #endif
 /*********************************algo_auth_misc*************************************/
-static int aw_algo_auth_misc_ops_write(struct aw_device *aw_dev,
-		unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-	unsigned int data_len = _IOC_SIZE(cmd);
-	struct algo_auth_data algo_data;
-
-	aw_dev_dbg(aw_dev->dev, "write algo auth data, len=%d", data_len);
-
-	if (copy_from_user(&algo_data, (void __user *)arg, data_len))
-		ret = -EFAULT;
-
-	aw882xx_dev_algo_auth_mode(aw_dev, &algo_data);
-
-	aw_dev_dbg(aw_dev->dev, "ret=%d,mode=%d,reg_crc=0x%x,random=0x%x,id=0x%x,res=%d",
-		ret, algo_data.auth_mode, algo_data.reg_crc, algo_data.random,
-		algo_data.chip_id, algo_data.check_result);
-
-	return ret;
-}
-
-static int aw_algo_auth_misc_ops_read(struct aw_device *aw_dev,
-		unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-	int16_t data_len = _IOC_SIZE(cmd);
-	struct algo_auth_data algo_data;
-
-	aw_dev_dbg(aw_dev->dev, "read algo auth data, len=%d", data_len);
-	memset(&algo_data, 0x0, sizeof(struct algo_auth_data));
-
-	algo_data.auth_mode = aw_dev->auth_desc.auth_mode;
-	algo_data.chip_id = aw_dev->auth_desc.chip_id;
-	algo_data.random = aw_dev->auth_desc.random;
-	algo_data.reg_crc = aw_dev->auth_desc.reg_crc;
-	algo_data.check_result = aw_dev->auth_desc.check_result;
-
-	if (copy_to_user((void __user *)arg, (char *)&algo_data, data_len))
-		ret = -EFAULT;
-
-	aw_dev_dbg(aw_dev->dev, "ret=%d,mode=%d,reg_crc=0x%x,random=0x%x,id=0x%x,res=%d",
-		ret, algo_data.auth_mode, algo_data.reg_crc, algo_data.random,
-		algo_data.chip_id, algo_data.check_result);
-
-	return ret;
-}
-
-static int aw_algo_auth_misc_ops(struct aw_device *aw_dev,
-			unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-
-	switch (cmd) {
-	case AW_IOCTL_SET_ALGO_AUTH: {
-		ret = aw_algo_auth_misc_ops_write(aw_dev, cmd, arg);
-	} break;
-	case AW_IOCTL_GET_ALGO_AUTH: {
-		ret = aw_algo_auth_misc_ops_read(aw_dev, cmd, arg);
-	} break;
-	default:
-		aw_dev_err(aw_dev->dev, "unsupported  cmd %d", cmd);
-		ret = -EINVAL;
-		break;
-	}
-
-	return ret;
-}
-
 static long aw_algo_auth_misc_unlocked_ioctl(struct file *file,
-			unsigned int cmd, unsigned long arg)
+					     unsigned int cmd, unsigned long arg)
 {
-	int ret = 0;
-	struct aw_device *aw_dev = NULL;
+	struct algo_auth_data data = { 0 };
+	struct aw_device *aw_dev = file->private_data;
+	void __user *user = (void __user *)arg;
 
-	if (((_IOC_TYPE(cmd)) != (AW_IOCTL_MAGIC_S))) {
-		aw_pr_err("cmd magic err");
+	if (cmd != AW_IOCTL_SET_ALGO_AUTH && cmd != AW_IOCTL_GET_ALGO_AUTH)
 		return -EINVAL;
+	if (cmd == AW_IOCTL_SET_ALGO_AUTH &&
+	    copy_from_user(&data, user, sizeof(data)))
+		return -EFAULT;
+
+	{
+		guard(mutex)(&aw882xx_dev_lock);
+		if (list_empty(&aw_dev->list_node))
+			return -ENODEV;
+		if (cmd == AW_IOCTL_SET_ALGO_AUTH)
+			return aw882xx_dev_algo_auth_mode(aw_dev, &data);
+
+		data.auth_mode = aw_dev->auth_desc.auth_mode;
+		data.chip_id = aw_dev->auth_desc.chip_id;
+		data.random = aw_dev->auth_desc.random;
+		data.reg_crc = aw_dev->auth_desc.reg_crc;
+		data.check_result = aw_dev->auth_desc.check_result;
 	}
-	aw_dev = (struct aw_device *)file->private_data;
-	ret = aw_algo_auth_misc_ops(aw_dev, cmd, arg);
-	if (ret)
-		return -EINVAL;
 
-	return 0;
+	return copy_to_user(user, &data, sizeof(data)) ? -EFAULT : 0;
 }
 
 #ifdef CONFIG_COMPAT
 static long aw_algo_auth_misc_compat_ioctl(struct file *file,
 	unsigned int cmd, unsigned long arg)
 {
-	int ret = 0;
-	struct aw_device *aw_dev = NULL;
-
-	if (((_IOC_TYPE(cmd)) != (AW_IOCTL_MAGIC_S))) {
-		aw_pr_err("cmd magic err");
-		return -EINVAL;
-	}
-	aw_dev = (struct aw_device *)file->private_data;
-	ret = aw_algo_auth_misc_ops(aw_dev, cmd, arg);
-	if (ret)
-		return -EINVAL;
-
-	return 0;
+	return aw_algo_auth_misc_unlocked_ioctl(file, cmd, arg);
 }
 #endif
 
 static int aw_algo_auth_misc_open(struct inode *inode, struct file *file)
 {
-	int ret;
-	struct list_head *dev_list = NULL;
-	struct list_head *pos = NULL;
-	struct aw_device *local_dev = NULL;
+	struct aw_device *aw_dev;
 
-	ret = aw882xx_dev_get_list_head(&dev_list);
-	if (ret) {
-		aw_pr_err("get dev list failed");
-		file->private_data = NULL;
-		return -EINVAL;
+	guard(mutex)(&aw882xx_dev_lock);
+	list_for_each_entry(aw_dev, &g_dev_list, list_node) {
+		if (aw_dev->channel == 0) {
+			refcount_inc(&aw_dev->refs);
+			file->private_data = aw_dev;
+			return 0;
+		}
 	}
-
-	/* find select dev */
-	list_for_each(pos, dev_list) {
-		local_dev = container_of(pos, struct aw_device, list_node);
-		if (local_dev->channel == 0)
-			break;
-	}
-
-	if (local_dev == NULL) {
-		aw_pr_err("can't find dev num %d", 0);
-		return -EINVAL;
-	}
-
-	file->private_data = (void *)local_dev;
-
-	aw_dev_dbg(local_dev->dev, "misc open success");
-	return 0;
+	return -ENODEV;
 }
 
 
 static int aw_algo_auth_misc_release(struct inode *inode, struct file *file)
 {
-	file->private_data = (void *)NULL;
+	aw882xx_dev_put(file->private_data);
+	file->private_data = NULL;
 
 	aw_pr_dbg("misc release success");
 	return 0;
@@ -850,65 +775,50 @@ static void aw_dev_set_dither(struct aw_device *aw_dev, bool dither)
 	aw_dev_info(aw_dev->dev, "done");
 }
 
-static void aw_dev_set_psm(struct aw_device *aw_dev, bool psm)
+static int aw_dev_set_psm(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_psm_desc *desc = &aw_dev->psm_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, psm: %d", psm);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (psm)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-static void aw_dev_set_mpd(struct aw_device *aw_dev, bool mpd)
+static int aw_dev_set_mpd(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_mpd_desc *desc = &aw_dev->mpd_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, mpd: %d", mpd);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (mpd)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-static void aw_dev_set_dsmzth(struct aw_device *aw_dev, bool dsmzth)
+static int aw_dev_set_dsmzth(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_dsmzth_desc *desc = &aw_dev->dsmzth_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, dsmzth: %d", dsmzth);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (dsmzth)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-void aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste)
+int aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste)
 {
-	aw_dev_set_psm(aw_dev, power_waste);
-	aw_dev_set_mpd(aw_dev, power_waste);
-	aw_dev_set_dsmzth(aw_dev, power_waste);
+	int ret, err;
+
+	/* A failed register write must not prevent restoring the other two. */
+	err = aw_dev_set_psm(aw_dev, power_waste);
+	ret = aw_dev_set_mpd(aw_dev, power_waste);
+	if (!err)
+		err = ret;
+	ret = aw_dev_set_dsmzth(aw_dev, power_waste);
+	return err ?: ret;
 }
 
 int aw882xx_dev_get_int_status(struct aw_device *aw_dev, uint16_t *int_status)
@@ -1476,9 +1386,6 @@ static int aw_device_parse_sound_channel_dt(struct aw_device *aw_dev)
 {
 	int ret = 0;
 	uint32_t channel_value = 0;
-	struct list_head *dev_list = NULL;
-	struct list_head *pos = NULL;
-	struct aw_device *local_dev = NULL;
 
 	ret = of_property_read_u32(aw_dev->dev->of_node, "sound-channel", &channel_value);
 	if (ret < 0) {
@@ -1490,22 +1397,12 @@ static int aw_device_parse_sound_channel_dt(struct aw_device *aw_dev)
 	if (channel_value >= AW_DEV_CH_MAX)
 		channel_value = AW_DEV_CH_PRI_L;
 
-	/* when dev_num > 0, get dev list to compare*/
-	if (aw_dev->ops.aw_get_dev_num() > 0) {
-		ret = aw882xx_dev_get_list_head(&dev_list);
-		if (ret) {
-			aw_dev_err(aw_dev->dev, "get dev list failed");
-			return ret;
-		}
-
-		list_for_each(pos, dev_list) {
-			local_dev = container_of(pos, struct aw_device, list_node);
-			if (local_dev->channel == channel_value) {
-				aw_dev_err(local_dev->dev, "sound-channel:%d already exists",
-					channel_value);
-				return -EINVAL;
-			}
-		}
+	/* The list only contains ready devices. Reserve the channel through
+	 * probe and teardown too, while its shared interfaces may be live.
+	 */
+	if (test_and_set_bit_lock(channel_value, aw882xx_channels)) {
+		aw_dev_err(aw_dev->dev, "sound-channel:%d already exists", channel_value);
+		return -EBUSY;
 	}
 
 	aw_dev->channel = channel_value;
@@ -1545,8 +1442,17 @@ static int aw_device_parse_dt(struct aw_device *aw_dev)
 	return ret;
 }
 
+void aw882xx_dev_put(void *data)
+{
+	struct aw_device *aw_dev = data;
+
+	if (refcount_dec_and_test(&aw_dev->refs))
+		kfree(aw_dev);
+}
+
 int aw882xx_dev_get_list_head(struct list_head **head)
 {
+	lockdep_assert_held(&aw882xx_dev_lock);
 	if (list_empty(&g_dev_list))
 		return -EINVAL;
 
@@ -1565,34 +1471,57 @@ int aw882xx_device_probe(struct aw_device *aw_dev)
 	if (ret)
 		return ret;
 
-	if (aw_dev->channel == 0)
-		aw882xx_algo_auth_misc_init(aw_dev);
+	ret = aw882xx_spin_init(&aw_dev->spin_desc);
+	if (ret)
+		goto release_channel;
 
 	ret = aw882xx_cali_init(&aw_dev->cali_desc);
 	if (ret)
-		return ret;
+		goto release_channel;
 
 	aw882xx_monitor_init(&aw_dev->monitor_desc);
-	/*aw_afe_init();*/
+	aw_dev->auth_registered = aw_dev->channel == 0 &&
+				  !aw882xx_algo_auth_misc_init(aw_dev);
 
-	ret = aw882xx_spin_init(&aw_dev->spin_desc);
-	if (ret)
-		return ret;
-
-	mutex_lock(&g_dev_lock);
+	mutex_lock(&aw882xx_dev_lock);
 	list_add(&aw_dev->list_node, &g_dev_list);
-	mutex_unlock(&g_dev_lock);
+	mutex_unlock(&aw882xx_dev_lock);
 
+	return 0;
+
+release_channel:
+	clear_bit_unlock(aw_dev->channel, aw882xx_channels);
+	return ret;
+}
+
+int aw882xx_dev_wait_calibration(unsigned int ms)
+{
+	lockdep_assert_held(&aw882xx_dev_lock);
+	if (wait_event_timeout(aw882xx_cali_waitq, atomic_read(&aw882xx_removals),
+			       msecs_to_jiffies(ms)))
+		return -ENODEV;
 	return 0;
 }
 
 int aw882xx_device_remove(struct aw_device *aw_dev)
 {
+	/* Calibration holds the list lock across all channels. Let it restore
+	 * their hardware state before we unlink any of them.
+	 */
+	atomic_inc(&aw882xx_removals);
+	wake_up_all(&aw882xx_cali_waitq);
+	mutex_lock(&aw882xx_dev_lock);
+	aw882xx_cali_detach(aw_dev);
+	list_del_init(&aw_dev->list_node);
+	atomic_dec(&aw882xx_removals);
+	mutex_unlock(&aw882xx_dev_lock);
+
+	/* Removing sysfs files can wait for callbacks that take the list lock. */
 	aw882xx_monitor_deinit(&aw_dev->monitor_desc);
 	aw882xx_cali_deinit(&aw_dev->cali_desc);
-	if (aw_dev->channel == 0)
+	if (aw_dev->auth_registered)
 		aw882xx_algo_auth_misc_deinit(aw_dev);
-	/*aw_afe_deinit();*/
+	clear_bit_unlock(aw_dev->channel, aw882xx_channels);
 	return 0;
 }
 
