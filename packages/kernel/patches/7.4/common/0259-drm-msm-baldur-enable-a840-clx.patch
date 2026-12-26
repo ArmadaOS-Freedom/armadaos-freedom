@@ -1,0 +1,333 @@
+Subject: [PATCH] drm/msm: always enable Adreno 840 CLX on Lenovo Baldur
+
+Use the native HFI commands and A840 current-limit tables by Akhil P Oommen.
+The Y700 Gen 5 needs CLX and IFF/PCLX to reach its existing GPU OPPs.
+Require both tables on every Baldur GMU start. Other GPUs keep the
+catalogue-driven CLX path, including optional limits tables.
+
+Like Y700-Next's 1078, defer Baldur GPU initialization until a userspace
+DRM open. Confirm the first frequency vote after sending both tables.
+On a CLX start timeout, reset and retry once with CLX. Propagate failures
+rather than booting the GMU without CLX and restoring the frequency bug.
+
+Link: https://github.com/torvalds/linux/commit/967e62fbeecc21351db866dfc77fdecc4404a7cc
+Link: https://github.com/torvalds/linux/commit/08d5049d9e844f114c53bba6a091ef957f4e9be2
+Link: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches
+---
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -3,6 +3,7 @@
+ 
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
++#include <linux/delay.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/interconnect.h>
+ #include <linux/of_platform.h>
+@@ -178,8 +179,8 @@
+ 		 A8XX_GMU_PWR_CLK_STATUS_GX_HM_CLK_OFF));
+ }
+ 
+-void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+-		       bool suspended)
++static int a6xx_gmu_vote_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
++			     bool suspended, bool force)
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+ 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+@@ -191,8 +192,8 @@
+ 
+ 	gpu_freq = dev_pm_opp_get_freq(opp);
+ 
+-	if (gpu_freq == gmu->freq)
+-		return;
++	if (!force && gpu_freq == gmu->freq)
++		return 0;
+ 
+ 	for (perf_index = 0; perf_index < gmu->nr_gpu_freqs - 1; perf_index++)
+ 		if (gpu_freq == gmu->gpu_freqs[perf_index])
+@@ -229,6 +230,13 @@
+ 		}
+ 	}
+ 
++	/* Cache an active Baldur frequency vote only after GMU acknowledgement. */
++	if (!suspended && gmu->baldur_clx_attempted) {
++		ret = a6xx_hfi_set_freq(gmu, perf_index, bw_index);
++		if (ret)
++			return ret;
++	}
++
+ 	gmu->current_perf_index = perf_index;
+ 	gmu->freq = gmu->gpu_freqs[perf_index];
+ 
+@@ -241,14 +249,15 @@
+ 	 * the right rate.
+ 	 */
+ 	if (suspended)
+-		return;
++		return 0;
+ 
+ 	if (!gmu->legacy) {
+-		a6xx_hfi_set_freq(gmu, perf_index, bw_index);
++		if (!gmu->baldur_clx_attempted)
++			ret = a6xx_hfi_set_freq(gmu, perf_index, bw_index);
+ 		/* With Bandwidth voting, we now vote for all resources, so skip OPP set */
+ 		if (!bw_index)
+ 			dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
+-		return;
++		return ret;
+ 	}
+ 
+ 	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, 0);
+@@ -271,6 +280,12 @@
+ 		dev_err(gmu->dev, "GMU set GPU frequency error: %d\n", ret);
+ 
+ 	dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
++	return ret;
++}
++
++void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp, bool suspended)
++{
++	a6xx_gmu_vote_freq(gpu, opp, suspended, false);
+ }
+ 
+ unsigned long a6xx_gmu_get_freq(struct msm_gpu *gpu)
+@@ -1103,10 +1118,11 @@
+ 	 A6XX_GMU_AO_HOST_INTERRUPT_STATUS_HOST_AHB_BUS_ERROR | \
+ 	 A6XX_GMU_AO_HOST_INTERRUPT_STATUS_FENCE_ERR)
+ 
+-static void a6xx_gmu_irq_disable(struct a6xx_gmu *gmu)
++static void a6xx_gmu_irq_disable(struct a6xx_gmu *gmu, bool hfi_irq_enabled)
+ {
+ 	disable_irq(gmu->gmu_irq);
+-	disable_irq(gmu->hfi_irq);
++	if (hfi_irq_enabled)
++		disable_irq(gmu->hfi_irq);
+ 
+ 	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_MASK, ~0);
+ 	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_MASK, ~0);
+@@ -1152,7 +1168,7 @@
+ }
+ 
+ /* Force the GMU off in case it isn't responsive */
+-static void a6xx_gmu_force_off(struct a6xx_gmu *gmu)
++static void a6xx_gmu_force_off(struct a6xx_gmu *gmu, bool hfi_irq_enabled)
+ {
+ 	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+@@ -1171,7 +1187,7 @@
+ 	a6xx_hfi_stop(gmu);
+ 
+ 	/* Stop the interrupts */
+-	a6xx_gmu_irq_disable(gmu);
++	a6xx_gmu_irq_disable(gmu, hfi_irq_enabled);
+ 
+ 	/* Force off SPTP in case the GMU is managing it */
+ 	a6xx_sptprac_disable(gmu);
+@@ -1199,18 +1215,20 @@
+ 	a6xx_rpmh_stop(gmu);
+ }
+ 
+-static void a6xx_gmu_set_initial_freq(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
++static int a6xx_gmu_set_initial_freq(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
+ {
+ 	struct dev_pm_opp *gpu_opp;
+ 	unsigned long gpu_freq = gmu->gpu_freqs[gmu->current_perf_index];
++	int ret;
+ 
+ 	gpu_opp = dev_pm_opp_find_freq_exact(&gpu->pdev->dev, gpu_freq, true);
+ 	if (IS_ERR(gpu_opp))
+-		return;
++		return PTR_ERR(gpu_opp);
+ 
+-	gmu->freq = 0; /* so a6xx_gmu_set_freq() doesn't exit early */
+-	a6xx_gmu_set_freq(gpu, gpu_opp, false);
++	ret = a6xx_gmu_vote_freq(gpu, gpu_opp, false, true);
+ 	dev_pm_opp_put(gpu_opp);
++
++	return ret;
+ }
+ 
+ static void a6xx_gmu_set_initial_bw(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
+@@ -1339,13 +1357,15 @@
+ 	return 0;
+ }
+ 
+-int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
++static int a6xx_gmu_resume_once(struct a6xx_gpu *a6xx_gpu, bool force_cold)
+ {
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+ 	struct msm_gpu *gpu = &adreno_gpu->base;
+ 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
++	bool hfi_irq_enabled = false;
+ 	int status, ret;
+ 
++	gmu->baldur_clx_attempted = false;
+ 	if (WARN(!gmu->initialized, "The GMU is not set up yet\n"))
+ 		return -EINVAL;
+ 
+@@ -1397,6 +1417,9 @@
+ 		status = GMU_COLD_BOOT;
+ 	}
+ 
++	if (force_cold)
++		status = GMU_COLD_BOOT;
++
+ 	ret = a6xx_gmu_fw_start(gmu, status);
+ 	if (ret)
+ 		goto disable_irq;
+@@ -1412,9 +1435,15 @@
+ 	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_CLR, ~0);
+ 	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_MASK, ~A6XX_HFI_IRQ_MASK);
+ 	enable_irq(gmu->hfi_irq);
++	hfi_irq_enabled = true;
+ 
+-	/* Set the GPU to the current freq */
+-	a6xx_gmu_set_initial_freq(gpu, gmu);
++	/* Confirm the first frequency vote after the CLX tables reach the GMU. */
++	ret = a6xx_gmu_set_initial_freq(gpu, gmu);
++	if (gmu->baldur_clx_attempted && ret)
++		goto disable_irq;
++
++	if (gmu->baldur_clx_attempted)
++		dev_info_once(gmu->dev, "Baldur CLX tables accepted and initial frequency vote acknowledged\n");
+ 
+ 	/* Clear the boot bus quota to allow GMU-driven BW scaling */
+ 	if (a6xx_gmu_scales_bw(gmu))
+@@ -1423,14 +1452,42 @@
+ 	return 0;
+ 
+ disable_irq:
+-	disable_irq(gmu->gmu_irq);
+-	a6xx_rpmh_stop(gmu);
++	if (gmu->baldur_clx_attempted) {
++		a6xx_gmu_force_off(gmu, hfi_irq_enabled);
++		dev_pm_opp_set_opp(&gpu->pdev->dev, NULL);
++	} else {
++		disable_irq(gmu->gmu_irq);
++		a6xx_rpmh_stop(gmu);
++	}
+ disable_clk:
+ 	clk_bulk_disable_unprepare(gmu->nr_clocks, gmu->clocks);
+ rpm_put:
+ 	a6xx_gmu_gxpd_put(gmu);
+ 
+-	pm_runtime_put(gmu->dev);
++	if (gmu->baldur_clx_attempted)
++		pm_runtime_put_sync_suspend(gmu->dev);
++	else
++		pm_runtime_put(gmu->dev);
++
++	return ret;
++}
++
++int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
++{
++	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
++	int ret;
++
++	ret = a6xx_gmu_resume_once(a6xx_gpu, false);
++	if (!ret || !gmu->baldur_clx_attempted)
++		return ret;
++
++	/* Retry a timeout with CLX still required on the cold boot. */
++	if (ret == -ETIMEDOUT) {
++		msleep(400);
++		ret = a6xx_gmu_resume_once(a6xx_gpu, true);
++	}
++	if (ret)
++		dev_err(gmu->dev, "Baldur CLX initialization failed: %d\n", ret);
+ 
+ 	return ret;
+ }
+@@ -1508,7 +1565,7 @@
+ 	a6xx_hfi_stop(gmu);
+ 
+ 	/* Stop the interrupts and mask the hardware */
+-	a6xx_gmu_irq_disable(gmu);
++	a6xx_gmu_irq_disable(gmu, true);
+ 
+ 	/* Halt the gmu cm3 core */
+ 	gmu_write(gmu, REG_A6XX_GMU_CM3_SYSRESET, 1);
+@@ -1519,7 +1576,7 @@
+ 	return;
+ 
+ force_off:
+-	a6xx_gmu_force_off(gmu);
++	a6xx_gmu_force_off(gmu, true);
+ }
+ 
+ 
+@@ -1536,7 +1593,7 @@
+ 	 * down gracefully
+ 	 */
+ 	if (gmu->hung)
+-		a6xx_gmu_force_off(gmu);
++		a6xx_gmu_force_off(gmu, true);
+ 	else
+ 		a6xx_gmu_shutdown(gmu);
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+@@ -116,6 +116,7 @@
+ 
+ 	bool initialized;
+ 	bool hung;
++	bool baldur_clx_attempted;
+ 	bool legacy; /* a618 or a630 */
+ 
+ 	/* For power domain callback */
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+@@ -939,6 +939,12 @@
+ 	struct a6xx_hfi_clx_table_v2_cmd cmd = { 0 };
+ 	int ret;
+ 
++	if (msm_baldur_clx_required()) {
++		gmu->baldur_clx_attempted = true;
++		if (!info->clx_tbl || !info->limits_tbl)
++			return -EINVAL;
++	}
++
+ 	if (!info->clx_tbl)
+ 		return 0;
+ 
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -268,11 +268,21 @@
+  * DRM operations:
+  */
+ 
++bool msm_baldur_clx_required(void)
++{
++	return of_machine_is_compatible("lenovo,baldur");
++}
++
+ static void load_gpu(struct drm_device *dev)
+ {
+ 	static DEFINE_MUTEX(init_lock);
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 
++	/* The first CLX frequency vote can time out during early fbdev init. */
++	if (msm_baldur_clx_required() &&
++	    (system_state < SYSTEM_RUNNING || (current->flags & PF_KTHREAD)))
++		return;
++
+ 	mutex_lock(&init_lock);
+ 
+ 	if (!priv->gpu)
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -533,6 +533,7 @@
+ 
+ /* Driver helpers */
+ 
++bool msm_baldur_clx_required(void);
+ extern const struct component_master_ops msm_drm_ops;
+ 
+ int msm_kms_pm_prepare(struct device *dev);

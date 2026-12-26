@@ -10,9 +10,9 @@ This optional overlay replaces the normal fair CPU scheduler and includes
 Infinity RT and DRM GPU scheduling changes. It enables a 1000 Hz kernel tick.
 The default build remains unchanged.
 
-The release suffix is `-freedom-infinity`; modules therefore install alongside
-the original kernel. Keep the original boot image and matching modules before
-deploying a candidate.
+Linux 7.4 builds as `7.4.0-freedom-infinity` instead of `7.4.0`. Keep the
+original boot image and matching modules. Use a separate output directory for
+each variant: the image builder expects exactly one kernel archive.
 
 ## Freedom Control
 
@@ -28,16 +28,27 @@ original kernel to restore the original EEVDF configuration.
 
 ## Sources
 
-The 19 patches are copied without changes from
+The original 19 patches came from
 [home:h-cheung:tb322fc/kernel-source, revision 10](https://api.opensuse.org/public/source/home:h-cheung:tb322fc/kernel-source?rev=10).
-Original authorship and patch headers are retained. The scheduler source used
-for comparison is [galpt/infinity-sched-new at 16d5df5](https://github.com/galpt/infinity-sched-new/tree/16d5df5cb0cef0e624914fba7f884a022da8b92c).
-Patches are applied in filename order by the existing overlay build mechanism.
+For comparison, see [galpt/infinity-sched-new at 16d5df5](https://github.com/galpt/infinity-sched-new/tree/16d5df5cb0cef0e624914fba7f884a022da8b92c).
 
-The local follow-up patch `infinity-20-review-fixes.patch` fixes cgroup yield
-queue ownership, debugfs removal locking, affinity-mask bounds/zero shifts,
-and the recent-CPU shortcut on asymmetric-capacity systems. The original
-19 imported patches remain unchanged.
+Linux 7.4 already provides the cgroup share modes and single CPU run queue
+(01–08), idle timestamp guard (11), LLC utilization and dyntick idle
+accounting (18–19). The remaining nine patches keep their original numbering
+and apply in the order in [7.4/series](7.4/series). Linux 7.2.6 uses the
+original twenty patches in the patches directory.
+
+- 09, 10 and 16 provide the interactive defaults and Piece-Of-Cake selector.
+  The selector keeps the 7.4 capacity checks and SMT sibling preference.
+- 12 and 15 allocate the task's quantum after computing its hierarchical
+  weight. The high-resolution tick uses the remaining quantum, not an EEVDF
+  deadline. The divisor includes the full 64-bit weight sum on ARM64.
+- 13 and 17 implement the RT changes and RR quantum recharge.
+- 14 adds the DRM queue policy and detaches the statistics reader before the
+  scheduler frees its queues.
+- Freedom's 20 fixes cgroup yield queue ownership, debugfs removal locking,
+  affinity-mask bounds and zero shifts, and the recent-CPU shortcut on
+  asymmetric-capacity systems.
 
 ## Checks
 
@@ -48,5 +59,6 @@ stability require separate hardware testing.
 
 `KERNEL_TREE=/path/to/patched/linux python3 tests/test_infinity_review.py`
 executes the affected production functions with minimal host shims under
-ASan/UBSan, including concurrent debugfs teardown and replacement. Run this
+ASan/UBSan, including quantum accounting, high-resolution tick timing and
+concurrent debugfs teardown and replacement. Run this
 from `packages/kernel` in the build environment; it does not boot a device.

@@ -19,13 +19,11 @@ they are.
 
 ## Changes in this copy
 
-All marked `tb323fu` in the source:
-
-- `linux/of_gpio.h` is gone: the reset/IRQ lines are taken with `devm_gpiod_get_optional()` (the DT names
-  `reset-gpio`/`irq-gpio` still match), `aw882xx_gpio_request()` is empty.
-- ASoC API of 7.x: `snd_soc_kcontrol_component` → `snd_kcontrol_chip()`, `snd_soc_unregister_component` →
-  `snd_soc_unregister_component_by_driver()`, on 7.3 `snd_soc_register_component_d` (the old name is a
-  `_Generic` macro now).
+- The driver uses GPIO descriptors for reset and IRQ. Both `reset-gpio` and `reset-gpios` work.
+  Reset keeps the physical low-to-high pulse; a missing optional line is distinct from a probe error.
+- ASoC controls use `snd_kcontrol_chip()` and removal uses `snd_soc_unregister_component_by_driver()`.
+  A wrapper calls `snd_soc_register_component()` so the operations table works whether that API is a
+  function or a macro.
 - I²C `probe` without the `id` argument; `struct class` has no `owner`; class attribute callbacks take `const`.
 - `MODULE_IMPORT_NS(VFS_internal...)` dropped (the namespace no longer exists).
 - `MODULE_DEVICE_TABLE(of, …)` added, so the module autoloads from the device tree.
@@ -40,15 +38,14 @@ Against a kernel build of this project's series (the sound core must be enabled;
 make -C /path/to/linux-tb323fu O=/path/to/out ARCH=arm64 LLVM=1 M=$PWD CONFIG_SND_SOC_AW882XX=m modules
 ```
 
-The module goes into the modules tree of the same kernel build, in `extra/`:
+The kernel package installs the module in `extra/aw882xx/` for the matching kernel release:
 
 ```sh
-install -D -m 0644 snd-soc-aw882xx.ko "$ROOT/lib/modules/<release>/extra/snd-soc-aw882xx.ko"
+install -D -m 0644 snd-soc-aw882xx.ko "$ROOT/lib/modules/<release>/extra/aw882xx/snd-soc-aw882xx.ko"
 depmod -b "$ROOT" <release>
 ```
 
-(`make … M=$PWD modules_install INSTALL_MOD_PATH=$ROOT` does the same.) Release module tarballs already
-contain it.
+Use `INSTALL_MOD_DIR=extra/aw882xx` with `modules_install` for the same layout.
 
 ## Firmware it needs at run time — not here
 
