@@ -1,0 +1,16 @@
+From: "lich.wang" <lich.wang@gmail.com>
+Date: Fri, 23 Oct 2026 06:07:21 +0000
+Subject: [PATCH] ASoC: dt-bindings: qcom,sm8250: add the Lenovo TB710FU sound
+ card
+---
+diff --git a/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml b/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
+--- a/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
+@@ -38,6 +38,7 @@
+       - enum:
+           - ayaneo,pocket-s2-sndcard
+           - konkr,pocket-fit-sndcard
++          - lenovo,tb710fu-sndcard
+           - fairphone,fp4-sndcard
+           - fairphone,fp5-sndcard
+           - motorola,dubai-sndcard
