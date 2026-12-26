@@ -1,11 +1,12 @@
 import json
 from pathlib import Path
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "system_files/usr/bin/armada-battery-window"
 API = runpy.run_path(str(SCRIPT))
@@ -99,6 +100,62 @@ class BatteryWindowTests(unittest.TestCase):
                 write("sys/firmware/devicetree/base/compatible", "lenovo,elden\0")
                 with self.assertRaisesRegex(ValueError, "TB323FU"):
                     sample()
+
+                def elden():
+                    return API["sample"]("desk", root / "sys", root / "proc", elden=True)
+
+                write("sys/class/power_supply/qcom-battmgr-usb/online", "1")
+                write("sys/class/power_supply/battery/capacity", "79")
+                legacy = elden()
+                self.assertIsNone(legacy["gauges"]["fg2_soc"])
+                self.assertIn("fg2_soc", legacy["missing"])
+                for key in API["ELDEN_FIELDS"]:
+                    write("sys/class/power_supply/battery/" + key, "79")
+                write("sys/class/power_supply/battery/fg1_current", "-345")
+                write("sys/class/power_supply/battery/fg2_soc", "78")
+                write("sys/class/power_supply/battery/charge_full", "7579000")
+                row = elden()
+                self.assertEqual(row["missing"], [])
+                self.assertEqual(row["gauges"]["fg1_current"], -345)
+                self.assertEqual(row["usb_online"], 1)
+                write("sys/class/power_supply/battery/charge_full", "7600000")
+                write("sys/class/power_supply/battery/fg2_soc", "invalid")
+                changes = API["summarize"]([row, row, elden()])["gauge_changes"]
+                self.assertEqual([r["charge_full"] for r in changes], [7579000, 7600000])
+                self.assertEqual(changes[0]["fg2_soc"], 78)
+                self.assertEqual(changes[1]["missing"], ["fg2_soc"])
+
+    def test_elden_watch_filters_events_and_stops_timer_on_reconnect(self):
+        events = Mock()
+        prefix = b"SUBSYSTEM=power_supply\0POWER_SUPPLY_NAME="
+        usb = prefix + b"qcom-battmgr-usb\0POWER_SUPPLY_ONLINE="
+        unplug = usb + b"0\0"
+        kernel = (0, 1)
+        events.recvfrom.side_effect = [
+            (unplug, (42, 1)), (prefix + b"other\0", kernel),
+            (usb + b"1\0", kernel), (unplug, kernel), socket.timeout(),
+            (prefix + b"battery\0POWER_SUPPLY_CHARGE_FULL=7580000\0", kernel),
+            (usb + b"1\0", kernel), KeyboardInterrupt(),
+        ]
+        rows = [point(i, usb_online=v, usb_changed=False, gauges={"capacity": 79,
+                "charge_full": 7579000}) for i, v in enumerate([1, 0, 0, 0, 1])]
+        output = []
+        with self.assertRaises(KeyboardInterrupt):
+            API["watch_elden"](events, output.append, iter(rows).__next__, lambda: 0)
+        self.assertEqual(output, rows)
+        self.assertEqual([c.args[0] for c in events.settimeout.call_args_list],
+                         [None, None, None, None, 10, 10, 10, None])
+
+    def test_elden_watch_expires_even_with_unrelated_events(self):
+        events = Mock()
+        events.recvfrom.side_effect = [(b"SUBSYSTEM=other", (0, 1)), KeyboardInterrupt()]
+        output = []
+        clock = iter([0, 0, 0, 10, 10, 901])
+        row = {"usb_online": 0, "usb_changed": False}
+        with self.assertRaises(KeyboardInterrupt):
+            API["watch_elden"](events, output.append, lambda: row, clock.__next__)
+        self.assertEqual(len(output), 2)
+        self.assertEqual(events.settimeout.call_args.args, (None,))
 
 
 if __name__ == "__main__":
