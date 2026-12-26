@@ -101,12 +101,24 @@ class SteamCachyOSMigrationTests(unittest.TestCase):
         self.migrate()
         self.assertEqual(self.config.read_bytes(), before)
 
-    def test_missing_config_does_not_prevent_later_cleanup(self):
+    def test_first_boot_without_config_does_not_scan_new_bindings_later(self):
         self.migrate()
         self.assertFalse(self.config.exists())
         self.seed({"10": mapping(SYSTEM_ID)})
+        original = self.config.read_bytes()
         self.migrate()
-        self.assertEqual(self.read_steam()["CompatToolMapping"], {})
+        self.assertEqual(self.config.read_bytes(), original)
+
+    def test_reboot_after_uninstall_keeps_a_later_store_binding(self):
+        payload = self.install_custom("from-store", SYSTEM_ID)
+        self.seed({"10": mapping(SYSTEM_ID), "11": mapping(OLD_ID)})
+        self.migrate()
+        self.assertEqual(self.read_steam()["CompatToolMapping"], {"10": mapping(SYSTEM_ID)})
+        (payload / "compatibilitytool.vdf").unlink()
+        self.seed({"10": mapping(SYSTEM_ID), "12": mapping(SYSTEM_ID)})
+        original = self.config.read_bytes()
+        self.migrate()
+        self.assertEqual(self.config.read_bytes(), original)
 
     def test_nonregular_steam_files_do_not_block_or_erase_bindings(self):
         self.seed({"10": mapping(SYSTEM_ID)})
@@ -157,6 +169,39 @@ migrate()
         self.config.write_text(text, encoding="utf-8")
         self.migrate()
         self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_duplicate_appids_or_tool_names_leave_config_intact(self):
+        for duplicate in ("appid", "name"):
+            with self.subTest(duplicate=duplicate):
+                (self.home / ".armada-cachyos-migration-v1").unlink(missing_ok=True)
+                self.seed({"10": mapping(SYSTEM_ID)})
+                original = self.config.read_text(encoding="utf-8")
+                if duplicate == "appid":
+                    original = original.replace('"10"', vdf.dumps({"10": mapping("armada-proton")}) + '"10"')
+                else:
+                    original = original.replace('"config" ""', '"Name" "armada-proton"\n"config" ""')
+                self.config.write_text(original, encoding="utf-8")
+                self.migrate()
+                self.assertEqual(self.config.read_text(encoding="utf-8"), original)
+
+    def test_sigterm_during_dump_removes_temporary_config(self):
+        self.seed({"10": mapping(SYSTEM_ID)})
+        original = self.config.read_bytes()
+        run = subprocess.run([sys.executable, "-c", '''
+import os, pathlib, runpy, signal, sys, vdf
+main = runpy.run_path(sys.argv[1])["main"]
+home = pathlib.Path(sys.argv[2])
+main.__globals__.update(HOME_DIR=home, SYSTEM_TOOL_PATH=home / "system-tools",
+                        STEAM_CONFIGS=(pathlib.Path(sys.argv[3]),))
+def interrupt(_data, stream, **_kwargs):
+    stream.write("partial temporary config")
+    os.kill(os.getpid(), signal.SIGTERM)
+vdf.dump = interrupt
+main(["--migrate-bundled-proton"])
+''', str(FIXUPS), str(self.home), str(self.config)], timeout=4)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(list(self.config.parent.glob(".config.vdf.armada-*")), [])
 
     def test_malformed_config_is_left_intact(self):
         text = f'"InstallConfigStore"\n{{\n"pin" "{OLD_ID}"\n'

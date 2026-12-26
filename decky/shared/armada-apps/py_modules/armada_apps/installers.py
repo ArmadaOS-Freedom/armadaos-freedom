@@ -700,6 +700,8 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
     if app_id == "proton-cachyos-11.0-arm64" and not checksum:
         raise RuntimeError("CachyOS Proton requires a release checksum")
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], checksum)
+    if checksum and not checksum_url:
+        raise RuntimeError("Release is missing the required checksum")
     asset_name = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])
     home_fd, staging_name, staging_fd = userfs.make_staging(kind)
     dest_fd = None

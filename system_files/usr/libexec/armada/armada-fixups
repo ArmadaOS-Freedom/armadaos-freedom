@@ -3,6 +3,7 @@ import argparse
 import os
 import pathlib
 import re
+import signal
 import stat
 import tempfile
 from itertools import zip_longest
@@ -25,6 +26,7 @@ STEAM_OOBE_IMAGE = pathlib.Path("/etc/steamos-oobe-image")
 VDF_TOKEN = re.compile(r'"(?:[^"\\]++|\\.)*+"|//[^\r\n]*|\S', re.DOTALL)
 MANIFEST_LIMIT = 256 << 10
 CONFIG_LIMIT = 16 << 20
+CACHYOS_MIGRATION_STAMP = ".armada-cachyos-migration-v1"
 
 
 def fix_desktop_ownership():
@@ -46,9 +48,12 @@ def fix_desktop_ownership():
 
 
 def vdf_child(block, name):
-    if isinstance(block, dict):
-        return next((value for key, value in block.items() if key.casefold() == name), None)
-    return None
+    if not isinstance(block, dict):
+        return None
+    matches = [value for key, value in block.items() if key.casefold() == name]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous Steam VDF key: {name}")
+    return matches[0] if matches else None
 
 
 def vdf_tokens(text):
@@ -98,6 +103,12 @@ def installed_compat_tools():
 
 
 def migrate_bundled_proton():
+    # Mark the attempt before reading Steam state. Retrying after the user has
+    # had a chance to use the Store could erase a new, intentional selection.
+    try:
+        (HOME_DIR / CACHYOS_MIGRATION_STAMP).touch(exist_ok=False)
+    except FileExistsError:
+        return
     seen = set()
     installed = None
     for config in STEAM_CONFIGS:
@@ -110,23 +121,23 @@ def migrate_bundled_proton():
         except (OSError, SyntaxError, ValueError):
             continue
 
-        mappings = data
-        for key in STEAM_SETTINGS:
+        try:
+            mappings = data
+            for key in STEAM_SETTINGS:
+                mappings = vdf_child(mappings, key)
             if not isinstance(mappings, vdf.VDFDict):
-                break
-            # Duplicate blocks make Steam's effective mapping ambiguous.
-            children = [value for name, value in mappings.items() if name.casefold() == key]
-            if len(children) != 1:
-                mappings = None
-                break
-            mappings = children[0]
-        if not isinstance(mappings, vdf.VDFDict):
+                continue
+            appids = [appid for appid, _ in mappings.items() if appid.isascii() and appid.isdecimal()]
+            if len(appids) != len({appid.lstrip("0") for appid in appids}):
+                continue
+            selected = {appid: vdf_child(mappings[appid], "name") for appid in appids}
+        except ValueError:
             continue
 
         retained = vdf.VDFDict()
         for appid, entry in mappings.items():
-            tool = vdf_child(entry, "name")
-            if appid.isascii() and appid.isdecimal() and isinstance(tool, str) and BUNDLED_CACHYOS_ID.fullmatch(tool):
+            tool = selected.get(appid)
+            if isinstance(tool, str) and BUNDLED_CACHYOS_ID.fullmatch(tool):
                 if installed is None:
                     try:
                         installed = installed_compat_tools()
@@ -143,14 +154,12 @@ def migrate_bundled_proton():
             mappings[appid] = entry
 
         # This mode runs as the Steam user, never as root through a writable home.
-        fd, tmp = tempfile.mkstemp(prefix=".config.vdf.armada-", dir=path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as stream:
+        with tempfile.TemporaryDirectory(prefix=".config.vdf.armada-", dir=path.parent) as staging:
+            tmp = pathlib.Path(staging) / path.name
+            with tmp.open("x", encoding="utf-8", errors="surrogateescape") as stream:
                 os.fchmod(stream.fileno(), mode)
                 vdf.dump(data, stream, pretty=True, escaped=False)
             os.replace(tmp, path)
-        finally:
-            pathlib.Path(tmp).unlink(missing_ok=True)
         print("Cleared stale CachyOS Proton selections from Steam; using its default for those games")
 
 
@@ -215,7 +224,14 @@ def main(argv=None):
         return
 
     if args.migrate_bundled_proton:
-        migrate_bundled_proton()
+        def stop_migration(signum, _frame):
+            raise SystemExit(128 + signum)
+
+        previous = signal.signal(signal.SIGTERM, stop_migration)
+        try:
+            migrate_bundled_proton()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
         return
 
     fix_desktop_ownership()
