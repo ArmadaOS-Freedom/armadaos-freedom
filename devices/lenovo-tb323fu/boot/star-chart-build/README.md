@@ -2,7 +2,7 @@
 
 适用于 TB323FU / SM8850P（Baldur）。配套 [kShimC 源码](../kshim-success-source/README.md) 由四代与五代共用，固定来源见 [SOURCES.md](../../docs/SOURCES.md)。本目录的打包布局与 DTB 检查针对五代；四代使用[独立引导说明](../../../lenovo-tb322fc/boot/README.md)。
 
-当前统一 Linux 7.2.6 的五代引导使用外置 initramfs。完整流程是准备本机原厂 Android 输入、构建 runtime、生成匹配内核的 initramfs，再打包 boot；所需原厂输入和依赖须自行准备。
+五代统一内核的引导使用外置 initramfs。完整流程是准备本机原厂 Android 输入、构建 runtime、生成匹配内核的 initramfs，再打包 boot；所需原厂输入和依赖须自行准备。
 
 ## 免解锁设备的签名处理
 
@@ -84,7 +84,7 @@ Android 验收需包含本次故障涉及的实际操作。ADB 在线、进入�
 
 外置模式会在三份派生 DTB（internal、TF、diagnostic）的 `/chosen` 写入 `kshim,initrd-entry = <7>`，并删除其中的 `linux,initrd-start` / `linux,initrd-end`；输入 DTB 本身不被修改。脚本要求传入的 internal/TF DTB 已含 `/chosen` 与 `bootargs`，根 `compatible` 同时含 `lenovo,baldur`、`qcom,kaanapali`，且 `bootargs` 含 `baldur.end=hold`、`cpuidle_psci_domain.allow_cluster_off=0` 与 `msm.dpu_use_virtual_planes=0`。后者用于 TB323FU/Gen5 的固定 SSPP 映射，并不关闭全部 multirect；公共内核与 Gen4 的默认行为不变。校验还比对源/派生 DTS：除上述 initrd 属性外不得有任何差异，`armada,boot-stage` 仍为 internal/TF 的 `os`、diagnostic 的 `maintenance`。
 
-`--initrd` 文件同时参与输入哈希、blob 字节精确比对、布局不重叠、UnpackTool 回读和重打包逐字节一致性检查；报告记录条目索引与 shim 索引。九条目外置 initrd 路径适用于 TB323FU 的内部根文件系统，配合统一 Linux 7.2.6 内核、五代专用的 `msm.dpu_use_virtual_planes=0` 固定平面配置，以及原生 DRM／Adreno 840 的 165 Hz 显示。TF 启动、触屏与游戏体验、休眠及长期显示稳定性仍待进一步验证，公共安装／OTA 流程尚未接通。打包在 Linux Docker 中执行。
+`--initrd` 文件同时参与输入哈希、blob 字节精确比对、布局不重叠、UnpackTool 回读和重打包逐字节一致性检查；报告记录条目索引与 shim 索引。九条目外置 initrd 路径适用于 TB323FU 的内部根文件系统，配合统一内核、五代专用的 `msm.dpu_use_virtual_planes=0` 固定平面配置，以及原生 DRM／Adreno 840 的 165 Hz 显示。TF 启动、触屏与游戏体验、休眠及长期显示稳定性仍待进一步验证，公共安装／OTA 流程尚未接通。打包在 Linux Docker 中执行。
 
 ## 默认启动条目（可选）
 

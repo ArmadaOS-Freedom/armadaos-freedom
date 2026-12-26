@@ -1,0 +1,37 @@
+Subject: [PATCH] cpuidle: psci: opt in to Baldur runtime system idle
+
+Keep the system-domain protection unless explicitly enabled on Baldur.
+Require the cluster gate to be closed at probe so the runtime experiment
+can request the AOSS holds before opening the cluster gate.
+
+Set the flag before registering the domain. The read-only parameter avoids
+changing genpd flags while other CPUs use the domain. The PREEMPT_RT
+restriction and system suspend path still use the existing flags.
+
+Link: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
+---
+diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/drivers/cpuidle/cpuidle-psci-domain.c
+--- a/drivers/cpuidle/cpuidle-psci-domain.c
++++ b/drivers/cpuidle/cpuidle-psci-domain.c
+@@ -37,6 +37,11 @@
+ MODULE_PARM_DESC(allow_cluster_off,
+ 		 "Use the idle states of cluster domains (parents of CPU domains) in runtime idle (default: Y)");
+ 
++static bool allow_system_off;
++module_param(allow_system_off, bool, 0444);
++MODULE_PARM_DESC(allow_system_off,
++		 "Baldur: allow runtime system idle when clusters start disabled (default: N)");
++
+ static bool psci_pd_is_cluster(struct generic_pm_domain *pd)
+ {
+ 	struct gpd_link *link;
+@@ -93,7 +98,8 @@
+ 		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP | GENPD_FLAG_POWER_UNKNOWN;
+ 		pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
+ 		if (of_machine_is_compatible("lenovo,baldur") &&
+-		    of_node_name_eq(np, "power-domain-system"))
++		    of_node_name_eq(np, "power-domain-system") &&
++		    (!allow_system_off || READ_ONCE(allow_cluster_off)))
+ 			pd->flags |= GENPD_FLAG_RPM_ALWAYS_ON;
+ 	} else {
+ 		pd->flags |= GENPD_FLAG_ALWAYS_ON;
