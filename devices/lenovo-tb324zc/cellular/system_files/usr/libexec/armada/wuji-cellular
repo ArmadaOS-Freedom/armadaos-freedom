@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -I
+"""Start the internal TB324ZC modem using a per-boot RMTFS shadow."""
+import fcntl
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+
+RMTFS = Path("/run/armada-wuji-rmtfs")
+DT = Path("/sys/firmware/devicetree/base")
+MODEM_DT = DT / "soc@0/remoteproc@4080000"
+PARTITIONS = (
+    ("modemst1", "modem_fs1", 4 * 1024**2),
+    ("modemst2", "modem_fs2", 4 * 1024**2),
+    ("fsg", "modem_fsg", 4 * 1024**2),
+    ("fsc", "modem_fsc", 128 * 1024),
+)
+
+
+def run(*args, timeout=7):
+    return subprocess.run(args, check=True, text=True, capture_output=True,
+                          timeout=timeout, env={**os.environ, "LC_ALL": "C"}).stdout
+
+
+def require_wuji():
+    compatibles = (DT / "compatible").read_bytes().split(b"\0")
+    if b"lenovo,wuji" not in compatibles or not MODEM_DT.is_dir():
+        raise ValueError("A TB324ZC cellular device tree is required")
+
+
+def prepare_rmtfs():
+    if run("findmnt", "-n", "-o", "FSTYPE", "-T", str(RMTFS)).strip() != "tmpfs":
+        raise ValueError("The modem filesystem shadow requires tmpfs")
+    os.umask(0o077)
+    for label, name, size in PARTITIONS:
+        device = (Path("/dev/disk/by-partlabel") / label).resolve(strict=True)
+        with os.fdopen(os.open(device, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+            if not stat.S_ISBLK(os.fstat(source.fileno()).st_mode):
+                raise ValueError(f"{label} is not a block partition")
+            if run("lsblk", "-dn", "-o", "PARTLABEL", str(device)).strip() != label:
+                raise ValueError(f"The GPT label does not match {label}")
+            actual_size, = struct.unpack("=Q", fcntl.ioctl(source, 0x80081272, bytes(8)))
+            if actual_size != size:
+                raise ValueError(f"Unexpected size for {label}")
+            data = source.read(size)
+            if len(data) != size:
+                raise ValueError(f"Incomplete read from {label}")
+        temporary = RMTFS / (name + ".tmp")
+        if temporary.exists():
+            temporary.unlink()
+        with temporary.open("xb") as shadow:
+            shadow.write(data)
+        temporary.replace(RMTFS / name)
+    print("Prepared read-only modem filesystem shadow in /run", flush=True)
+
+
+def await_result(probe, seconds, explanation):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            result = probe()
+            if result:
+                return result
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+        time.sleep(1)
+    raise TimeoutError(explanation)
+
+
+def service_nodes(service):
+    raw = run("qrtr-lookup", str(service), timeout=4)
+    nodes = set()
+    for line in raw.splitlines():
+        fields = line.split()
+        values = fields[:5]
+        if len(values) == 5 and all(value.isdecimal() for value in values):
+            if int(values[0]) == service:
+                nodes.add(int(values[3]))
+    return nodes
+
+
+def modem_state_path():
+    for entry in Path("/sys/class/remoteproc").glob("remoteproc*"):
+        if (entry / "name").read_text().strip() == "modem":
+            if (entry / "device/of_node").resolve() == MODEM_DT:
+                return entry / "state"
+    return None
+
+
+def start_modem():
+    subprocess.run(("modprobe", "qcom_q6v5_pas"), check=True, timeout=12)
+    state = await_result(modem_state_path, 12, "The internal modem remoteproc did not bind")
+    await_result(lambda: service_nodes(14) and service_nodes(4096), 15,
+                 "RMTFS and firmware services did not register on QRTR")
+    if state.read_text().strip() == "offline":
+        state.write_text("start\n")
+    if state.read_text().strip() != "running":
+        raise ValueError("The internal modem remoteproc is not running")
+    print("Internal modem remoteproc is running", flush=True)
+
+    def detect_modem():
+        nodes = service_nodes(2) & service_nodes(3) & service_nodes(11)
+        if len(nodes) == 1:
+            return f"qrtr://{nodes.pop()}"
+        return None
+
+    modem = await_result(detect_modem, 67, "No unique modem QRTR DMS/NAS/UIM endpoint")
+    try:
+        await_result(lambda: re.search(
+            r"(?im)registration state:\s*'(registered|registered-roaming)'",
+            run("qmicli", "-d", modem, "--nas-get-serving-system")), 38,
+            "Modem is not registered yet")
+        print("Modem registered before IPA initialization", flush=True)
+    except TimeoutError:
+        # PIN-locked, offline, and absent SIMs still need to appear in ModemManager.
+        print("Modem detected without active registration; exposing it to ModemManager", flush=True)
+    subprocess.run(("modprobe", "ipa"), check=True, timeout=15)
+    await_result(lambda: Path("/sys/bus/platform/devices/3f40000.ipa/driver").is_symlink(),
+                 15, "The internal IPA device did not bind")
+    print("Internal modem and IPA are ready for ModemManager", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        require_wuji()
+        action, = sys.argv[1:]
+        {"prepare-rmtfs": prepare_rmtfs, "start": start_modem}[action]()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        sys.exit(f"Wuji cellular startup: {exc}")

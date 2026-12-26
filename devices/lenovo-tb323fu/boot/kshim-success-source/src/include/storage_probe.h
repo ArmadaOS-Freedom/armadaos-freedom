@@ -56,8 +56,13 @@ struct storage_probe_snapshot {
     struct storage_probe_entry entries[STORAGE_PROBE_MAX_ENTRIES];
 };
 
-/* Fully clears out on entry, including on a rejected board. Only TB322FC and TB323FU are
- * allowed. UFS records are followed by SMMU CR0/IDs and SID 0x60 matching
+static inline bool storage_probe_board_supported(enum device_board board)
+{
+    return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
+           board == DEVICE_BOARD_TB710FU || board == DEVICE_BOARD_TB324ZC;
+}
+
+/* Fully clears out on entry, including on a rejected board. UFS records are followed by SMMU CR0/IDs and SID 0x60 matching
  * SMR/S2CR/CB records. Nonmatching streams are inspected but not exported.
  * Reused context banks are captured once. Collection stops at the first
  * failed read, unsupported layout, invalid index or record limit. Partial

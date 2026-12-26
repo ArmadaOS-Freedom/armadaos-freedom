@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "kaanapali-lenovo-wuji-storage.dts"
+#include "wuji-dvt2.dtsi"
+#include "wuji-dvt2-touch.dtsi"
+#include "wuji-dvt2-audio-power.dtsi"
+#include "wuji-dvt2-wifi.dtsi"
+#include "wuji-dvt2-keys.dtsi"
+#include "wuji-dvt2-usb.dtsi"
+
+&{/chosen} {
+	/delete-node/ framebuffer;
+};
+
+&adreno_smmu {
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+
+	zap-shader {
+		firmware-name = "qcom/kaanapali/Lenovo/wuji/gen80200_zap.mbn";
+	};
+};
+
+&usb {
+	qcom,select-utmi-as-pipe-clk;
+};

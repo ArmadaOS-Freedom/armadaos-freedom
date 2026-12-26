@@ -1,0 +1,27 @@
+--- a/src/core/devices/nm-device.c
++++ b/src/core/devices/nm-device.c
+@@ -14670,12 +14670,22 @@
+     }
+ 
+     if (priv->state >= NM_DEVICE_STATE_IP_CONFIG) {
++        GHashTable    *ip4_diffs = nm_g_hash_table_lookup(diffs, NM_SETTING_IP4_CONFIG_SETTING_NAME);
++        GHashTable    *ip6_diffs = nm_g_hash_table_lookup(diffs, NM_SETTING_IP6_CONFIG_SETTING_NAME);
++        const gboolean is_modem = nm_device_get_device_type(self) == NM_DEVICE_TYPE_MODEM;
++
+         /* Allow reapply of MTU */
+         priv->mtu_source = NM_DEVICE_MTU_SOURCE_NONE;
+ 
+-        if (nm_g_hash_table_lookup(diffs, NM_SETTING_IP4_CONFIG_SETTING_NAME))
++        /* Keep the modem's bearer IP config for metric-only changes. Rebuilding
++         * L3 below applies the new metric without starting modem IP config again. */
++        if (ip4_diffs
++            && !(is_modem && g_hash_table_size(ip4_diffs) == 1
++                 && g_hash_table_contains(ip4_diffs, NM_SETTING_IP_CONFIG_ROUTE_METRIC)))
+             priv->ip_data_4.do_reapply = TRUE;
+-        if (nm_g_hash_table_lookup(diffs, NM_SETTING_IP6_CONFIG_SETTING_NAME))
++        if (ip6_diffs
++            && !(is_modem && g_hash_table_size(ip6_diffs) == 1
++                 && g_hash_table_contains(ip6_diffs, NM_SETTING_IP_CONFIG_ROUTE_METRIC)))
+             priv->ip_data_6.do_reapply = TRUE;
+ 
+         if (nm_g_hash_table_contains_any(

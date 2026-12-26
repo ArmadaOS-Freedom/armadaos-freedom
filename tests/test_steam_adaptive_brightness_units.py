@@ -24,12 +24,13 @@ class SteamBrightnessUnitTests(unittest.TestCase):
             result = subprocess.run(args, capture_output=True)
         self.assertEqual(result.returncode == 0, expected)
 
-    def test_adaptive_supports_only_elden_and_baldur(self):
-        for value in (b'lenovo,elden\0qcom,sm8750\0', b'lenovo,baldur\0qcom,kaanapali\0'):
+    def test_adaptive_supports_listed_boards(self):
+        for value in (b'lenovo,elden\0qcom,sm8750\0', b'lenovo,baldur\0qcom,kaanapali\0',
+                      b'lenovo,wuji\0qcom,kaanapali\0'):
             self.check_compatible(value, True)
         self.check_compatible(b'lenovo,tb710fu\0qcom,sm8650\0', False)
 
-    def test_old_iio_bridge_is_disabled_on_both_new_service_boards(self):
+    def test_old_iio_bridge_is_disabled_on_game_mode_boards(self):
         sections = {}
         section = None
         for line in BRIDGE.read_text().splitlines():
@@ -40,6 +41,7 @@ class SteamBrightnessUnitTests(unittest.TestCase):
         self.assertEqual(sections.get('[Unit]'), [
             'ConditionFirmware=!device-tree-compatible(lenovo,elden)',
             'ConditionFirmware=!device-tree-compatible(lenovo,baldur)',
+            'ConditionFirmware=!device-tree-compatible(lenovo,wuji)',
         ])
 
 

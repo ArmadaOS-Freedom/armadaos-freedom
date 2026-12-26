@@ -32,7 +32,7 @@ from updates import (
 )
 from updates.recovery_layout import RecoveryLayoutError
 
-MODEL_NAMES = ("TB322FC", "TB323FU", "TB710FU")
+MODEL_NAMES = ("TB322FC", "TB323FU", "TB710FU", "TB324ZC")
 FIELD_NAMES = (
     "compatible",
     "soc_compatible",
@@ -70,12 +70,22 @@ EXPECTED_CAPABILITIES = {
         False,
         True,
     ),
+    "TB324ZC": (
+        (b"lenovo,wuji",),
+        (b"qcom,sm8850", b"qcom,kaanapali"),
+        4,
+        False,
+        False,
+        False,
+        True,
+    ),
 }
 EXPECTED_PROFILES = {
     (b"lenovo,elden", (b"qcom,sm8750",), 1),
     (b"lenovo,baldur", (b"qcom,sm8850", b"qcom,kaanapali"), 2),
     (b"lenovo,tb323fu", (b"qcom,sm8850", b"qcom,kaanapali"), 2),
     (b"lenovo,tb710fu", (b"qcom,sm8650",), 3),
+    (b"lenovo,wuji", (b"qcom,sm8850", b"qcom,kaanapali"), 4),
 }
 
 
@@ -92,7 +102,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             capability.gbl_envelope = True
 
-    def test_registered_models_are_exactly_the_three_boards(self):
+    def test_registered_models_match_the_supported_board_ids(self):
         self.assertEqual(len(models.MODELS), len(MODEL_NAMES))
         self.assertEqual(set(models.MODELS), set(MODEL_NAMES))
 
@@ -125,14 +135,21 @@ class ModelCapabilityTableTests(unittest.TestCase):
                 if capability.board_id is not None:
                     self.assertIs(type(capability.board_id), int)
 
-    def test_every_compatible_alias_is_globally_unique(self):
+    def test_board_aliases_are_unique_and_only_kaanapali_soc_tokens_are_shared(self):
         owners = {}
+        soc_owners = {}
         for name, capability in models.MODELS.items():
-            for token in capability.compatible + capability.soc_compatible:
+            for token in capability.compatible:
                 with self.subTest(token=token):
                     self.assertNotIn(token, owners)
                     owners[token] = name
-        self.assertEqual(len(owners), 8)
+            for token in capability.soc_compatible:
+                soc_owners.setdefault(token, set()).add(name)
+        shared = {token: names for token, names in soc_owners.items() if len(names) > 1}
+        self.assertEqual(shared, {
+            b"qcom,sm8850": {"TB323FU", "TB324ZC"},
+            b"qcom,kaanapali": {"TB323FU", "TB324ZC"},
+        })
 
     def test_derived_sets_are_exact_and_follow_the_flags(self):
         self.assertIsInstance(models.AUTHORIZED_MODELS, frozenset)
@@ -151,10 +168,10 @@ class ModelCapabilityTableTests(unittest.TestCase):
             frozenset(("TB322FC", "TB323FU")))
         self.assertEqual(
             models.DISK_BOOT_MODELS,
-            frozenset(("TB322FC", "TB323FU", "TB710FU")))
+            frozenset(MODEL_NAMES))
         self.assertEqual(
             dict(models.DISK_BOOT_BOARDS),
-            {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3})
+            {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3, "TB324ZC": 4})
         self.assertEqual(models.GBL_MODELS, frozenset(("TB323FU",)))
         for name, capability in models.MODELS.items():
             with self.subTest(model=name):

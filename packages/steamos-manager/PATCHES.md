@@ -48,4 +48,4 @@ upstream and dropped out.
   notes: Elden, Baldur and TB710FU use the separate firmware switch introduced in #277. Steam reads the active limit and toggles protection without changing the firmware thresholds.
 - `patches/0016-power-Set-Elden-battery-charge-end-threshold.patch`
   source: armada
-  notes: Elden opts into the Steam stop threshold with a five percentage point gap before charging resumes. Disabling the protection switch preserves the firmware thresholds.
+  notes: Elden and Wuji opt into the Steam stop threshold with a five percentage point gap before charging resumes. Disabling the protection switch preserves the firmware thresholds.

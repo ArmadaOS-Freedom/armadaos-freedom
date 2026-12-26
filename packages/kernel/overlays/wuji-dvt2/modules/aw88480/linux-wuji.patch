@@ -1,0 +1,396 @@
+--- a/aw882xx.c
++++ b/aw882xx.c
+@@ -19,7 +19,9 @@
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
++#include <linux/gpio/consumer.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+@@ -43,7 +45,7 @@
+ #include "aw882xx_spin.h"
+
+ #define AW882XX_DRIVER_VERSION "v2.0.13"
+-#define AW882XX_I2C_NAME "aw882xx_smartpa"
++#define AW882XX_I2C_NAME "aw88480"
+
+ #define AW_READ_CHIPID_RETRIES		5	/* 5 times */
+ #define AW_READ_CHIPID_RETRY_DELAY	5	/* 5 ms */
+@@ -69,8 +71,13 @@
+  *
+  ******************************************************/
+ #ifdef AW_KERNEL_VER_OVER_4_19_1
++static struct snd_soc_component *aw_kcontrol_component(struct snd_kcontrol *control)
++{
++	return snd_kcontrol_chip(control);
++}
++
+ static struct aw_componet_codec_ops aw_componet_codec_ops = {
+-	.kcontrol_codec = snd_soc_kcontrol_component,
++	.kcontrol_codec = aw_kcontrol_component,
+ 	.codec_get_drvdata = snd_soc_component_get_drvdata,
+ 	.add_codec_controls = snd_soc_add_component_controls,
+ #ifdef AW_KERNEL_VER_OVER_6_18_12
+@@ -1246,7 +1253,7 @@
+ 	struct aw_container *aw_cfg = NULL;
+
+ 	aw882xx->fw_status = AW_DEV_FW_FAILED;
+-	ret = request_firmware(&cont, ACF_BIN_NAME, aw882xx->dev);
++	ret = request_firmware(&cont, aw882xx->acf_name, aw882xx->dev);
+ 	if ((ret) || (!cont)) {
+ 		aw_dev_info(aw882xx->dev, "load [%s] failed!", ACF_BIN_NAME);
+ 		if (aw882xx->fw_retry_cnt == AW_READ_CHIPID_RETRIES) {
+@@ -2008,15 +2015,15 @@
+ 	int ret;
+ 	int irq_flags;
+
+-	if (gpio_is_valid(aw882xx->irq_gpio)) {
++	if (aw882xx->irq > 0) {
+ 		irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
+ 		ret = devm_request_threaded_irq(aw882xx->dev,
+-					gpio_to_irq(aw882xx->irq_gpio),
++					aw882xx->irq,
+ 					NULL, aw882xx_irq, irq_flags,
+ 					"aw882xx", aw882xx);
+ 		if (ret != 0) {
+ 			aw_dev_err(aw882xx->dev, "Failed to request IRQ %d: %d",
+-					gpio_to_irq(aw882xx->irq_gpio), ret);
++					aw882xx->irq, ret);
+ 			return ret;
+ 		}
+ 	} else {
+@@ -2213,27 +2220,28 @@
+  * device tree
+  *
+  *****************************************************/
+-static int aw882xx_parse_gpio_dt(struct aw882xx *aw882xx,
+-	struct device_node *np)
+-{
+-	if (!np) {
+-		aw882xx->reset_gpio = -1;
+-		aw882xx->irq_gpio = -1;
+-		return -EINVAL;
+-	}
+-
+-	aw882xx->reset_gpio = of_get_named_gpio(np, "reset-gpio", 0);
+-	if (aw882xx->reset_gpio < 0)
+-		aw_dev_info(aw882xx->dev, "no reset gpio provided, will not HW reset device");
+-	else
+-		aw_dev_info(aw882xx->dev, "reset gpio provided ok");
+-
+-	aw882xx->irq_gpio = of_get_named_gpio(np, "irq-gpio", 0);
+-	if (aw882xx->irq_gpio < 0)
+-		aw_dev_info(aw882xx->dev, "no irq gpio provided.");
+-	else
+-		aw_dev_info(aw882xx->dev, "irq gpio provided ok.");
+-
++static int aw882xx_get_board_resources(struct aw882xx *aw882xx)
++{
++	struct device *dev = aw882xx->dev;
++	struct gpio_desc *irq;
++	int ret;
++
++	ret = devm_regulator_get_enable(dev, "pa-dvdd");
++	if (ret)
++		return dev_err_probe(dev, ret, "Cannot enable speaker DVDD\n");
++	ret = devm_regulator_get_enable(dev, "pa-vddio");
++	if (ret)
++		return dev_err_probe(dev, ret, "Cannot enable speaker VDDIO\n");
++
++	aw882xx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(aw882xx->reset))
++		return dev_err_probe(dev, PTR_ERR(aw882xx->reset), "Cannot request amplifier reset\n");
++	irq = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
++	if (IS_ERR(irq))
++		return dev_err_probe(dev, PTR_ERR(irq), "Cannot request amplifier interrupt\n");
++	aw882xx->irq = irq ? gpiod_to_irq(irq) : 0;
++	if (aw882xx->irq < 0)
++		return dev_err_probe(dev, aw882xx->irq, "Cannot map amplifier interrupt\n");
+
+ 	return 0;
+ }
+@@ -2275,57 +2283,6 @@
+ 	return aw882xx;
+ }
+
+-static int aw882xx_check_rst(struct aw882xx *new_dev)
+-{
+-	struct list_head *pos = NULL;
+-	struct aw882xx *aw882xx = NULL;
+-	int cnt = 0;
+-
+-	if (g_aw882xx_dev_cnt == 0) {
+-		new_dev->aw_pa->rst_list_flag = 0;
+-		return 1;
+-	}
+-
+-	list_for_each(pos, &g_aw882xx_list) {
+-		aw882xx = list_entry(pos, struct aw882xx, list);
+-		if (aw882xx->reset_gpio == new_dev->reset_gpio) {
+-			new_dev->aw_pa->rst_list_flag = aw882xx->aw_pa->rst_list_flag;
+-			return 0;
+-		}
+-		if (cnt < aw882xx->aw_pa->rst_list_flag)
+-			cnt = aw882xx->aw_pa->rst_list_flag;
+-	}
+-	new_dev->aw_pa->rst_list_flag = cnt + 1;
+-	return 1;
+-}
+-
+-static int aw882xx_gpio_request(struct aw882xx *aw882xx)
+-{
+-	int ret = 0;
+-
+-	if (gpio_is_valid(aw882xx->reset_gpio)) {
+-		if (aw882xx_check_rst(aw882xx)) {
+-			ret = devm_gpio_request_one(aw882xx->dev, aw882xx->reset_gpio,
+-				GPIOF_OUT_INIT_LOW, "aw882xx_rst");
+-			if (ret) {
+-				aw_dev_err(aw882xx->dev, "rst request failed");
+-				return ret;
+-			}
+-		}
+-	}
+-
+-	if (gpio_is_valid(aw882xx->irq_gpio)) {
+-		ret = devm_gpio_request_one(aw882xx->dev, aw882xx->irq_gpio,
+-			GPIOF_IN, "aw882xx_int");
+-		if (ret) {
+-			aw_dev_err(aw882xx->dev, "int request failed");
+-			return ret;
+-		}
+-	}
+-
+-	return 0;
+-}
+-
+ static void aw882xx_parse_rename_flag_dt(struct aw882xx *aw882xx)
+ {
+ 	int ret;
+@@ -2369,10 +2326,11 @@
+ 	uint32_t mute_sync = 0;
+ 	int32_t lock_valid = 0;
+
+-	/*gpio dts parser*/
+-	ret = aw882xx_parse_gpio_dt(aw882xx, np);
++	if (!np)
++		return -EINVAL;
++	ret = of_property_read_string(np, "firmware-name", &aw882xx->acf_name);
+ 	if (ret)
+-		return ret;
++		return dev_err_probe(dev, ret, "Missing board amplifier profile\n");
+
+ 	ret = of_property_read_u32(np, "dc-flag", &dc_enable);
+ 	if (ret) {
+@@ -2431,14 +2389,10 @@
+ {
+ 	aw_dev_info(aw882xx->dev, "enter");
+
+-	if (gpio_is_valid(aw882xx->reset_gpio)) {
+-		gpio_set_value_cansleep(aw882xx->reset_gpio, 0);
+-		mdelay(1);
+-		gpio_set_value_cansleep(aw882xx->reset_gpio, 1);
+-		mdelay(3);
+-	} else {
+-		aw_dev_info(aw882xx->dev, "has no reset gpio");
+-	}
++	gpiod_set_value_cansleep(aw882xx->reset, 0);
++	fsleep(1000);
++	gpiod_set_value_cansleep(aw882xx->reset, 1);
++	fsleep(3000);
+ 	return 0;
+ }
+
+@@ -2983,6 +2937,9 @@
+ 	struct aw882xx *aw882xx = NULL;
+ 	struct device_node *np = i2c->dev.of_node;
+
++	if (!of_machine_is_compatible("lenovo,wuji"))
++		return -ENODEV;
++
+ 	aw_pr_info("enter addr=0x%x", i2c->addr);
+
+ 	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_I2C)) {
+@@ -3005,8 +2962,8 @@
+ 		return ret;
+ 	}
+
+-	/*get gpio resource*/
+-	ret = aw882xx_gpio_request(aw882xx);
++	/* Wuji has independent amplifier resets and shares the two supplies. */
++	ret = aw882xx_get_board_resources(aw882xx);
+ 	if (ret)
+ 		return ret;
+
+@@ -3021,6 +2978,8 @@
+ 	}
+
+ 	/*aw pa init*/
++	if (aw882xx->aw_pa->chip_id != 0x2418)
++		return dev_err_probe(&i2c->dev, -ENODEV, "Expected the Wuji AW88480 amplifier\n");
+ 	ret = aw882xx_init(aw882xx->aw_pa);
+ 	if (ret)
+ 		return ret;
+@@ -3056,8 +3015,9 @@
+ 	aw882xx->i2c_packet.reg_addr = 0xff;
+ 	aw882xx->i2c_packet.reg_data = NULL;
+
+-	/*add device to total list*/
++	/* Each amplifier has its own reset line on this board. */
+ 	mutex_lock(&g_aw882xx_lock);
++	aw882xx->aw_pa->rst_list_flag = g_aw882xx_dev_cnt;
+ 	g_aw882xx_dev_cnt++;
+ 	list_add(&aw882xx->list, &g_aw882xx_list);
+ 	mutex_unlock(&g_aw882xx_lock);
+@@ -3083,9 +3043,9 @@
+ 	aw_dev_info(aw882xx->dev, "enter");
+
+ 	/*rm irq*/
+-	if (gpio_to_irq(aw882xx->irq_gpio))
++	if (aw882xx->irq > 0)
+ 		devm_free_irq(&i2c->dev,
+-			gpio_to_irq(aw882xx->irq_gpio),
++			aw882xx->irq,
+ 			aw882xx);
+
+ 	/*rm attr node*/
+@@ -3102,8 +3062,8 @@
+ #endif
+
+
+-	/*remove device to total list*/
+ 	mutex_lock(&g_aw882xx_lock);
++	list_del(&aw882xx->list);
+ 	g_aw882xx_dev_cnt--;
+ 	if (g_aw882xx_dev_cnt == 0) {
+ 		if (g_awinic_cfg) {
+@@ -3183,9 +3143,11 @@
+ MODULE_DEVICE_TABLE(i2c, aw882xx_i2c_id);
+
+ static const struct of_device_id aw882xx_dt_match[] = {
+-	{ .compatible = "awinic,aw882xx_smartpa" },
++	{ .compatible = "awinic,aw88480" },
+ 	{ },
+ };
++
++MODULE_DEVICE_TABLE(of, aw882xx_dt_match);
+
+ static struct i2c_driver aw882xx_i2c_driver = {
+ 	.driver = {
+--- a/aw882xx.h
++++ b/aw882xx.h
+@@ -205,8 +205,9 @@
+ 	unsigned char sync_load;	/* sync load fw */
+ 	unsigned char lock_valid;
+
+-	int reset_gpio;
+-	int irq_gpio;
++	struct gpio_desc *reset;
++	int irq;
++	const char *acf_name;
+ 	unsigned char fw_status;
+ 	unsigned char fw_retry_cnt;
+ 	unsigned char rw_reg_addr;	/* rw attr node store read addr */
+--- a/aw882xx_bin_parse.c
++++ b/aw882xx_bin_parse.c
+@@ -14,7 +14,7 @@
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+ #include <linux/i2c.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+@@ -347,12 +347,25 @@
+ 	int ret = 0;
+ 	unsigned int bin_data_type;
+
++	if (bin->p_addr < bin->info.data ||
++	    bin->p_addr > bin->info.data + bin->info.len ||
++	    bin->info.data + bin->info.len - bin->p_addr < 60 ||
++	    bin->all_bin_parse_num >= ARRAY_SIZE(bin->header_info) ||
++	    GET_32_DATA(bin->p_addr[19], bin->p_addr[18],
++			bin->p_addr[17], bin->p_addr[16]) >
++		bin->info.data + bin->info.len - bin->p_addr - 60)
++		return -EINVAL;
+ 	DBG("enter\n");
+ 	bin_data_type = GET_32_DATA(*(bin->p_addr + 11),
+ 				    *(bin->p_addr + 10),
+ 				    *(bin->p_addr + 9), *(bin->p_addr + 8));
+ 	DBG("aw_bin_parse bin_data_type 0x%x\n", bin_data_type);
+ 	switch (bin_data_type) {
++	case DATA_TYPE_WUJI_ACF_METADATA:
++		/* This stock AW88480 profile includes a non-register child. */
++		if (!bin->multi_bin_parse_num)
++			return -EINVAL;
++		fallthrough;
+ 	case DATA_TYPE_REGISTER:
+ 	case DATA_TYPE_DSP_REG:
+ 	case DATA_TYPE_SOC_APP:
+@@ -382,7 +395,7 @@
+ 		break;
+ 	default:
+ 		DBG_ERR("aw_bin_parse Unrecognized this bin data type:0x%x\n", bin_data_type);
+-		//return -EINVAL;
++		return -EINVAL;
+ 	}
+ 	return 0;
+ }
+--- a/aw882xx_bin_parse.h
++++ b/aw882xx_bin_parse.h
+@@ -35,6 +35,7 @@
+ 	DATA_TYPE_DSP_CFG_MAP = DATA_TYPE_DSP_REG,
+ 	DATA_TYPE_DSP_CFG = 0x00000011,
+ 	DATA_TYPE_DSP_UI_CFG = DATA_TYPE_DSP_CFG,
++	DATA_TYPE_WUJI_ACF_METADATA = 0x00000012,
+ 	DATA_TYPE_SOC_REG = 0x00000020,
+ 	DATA_TYPE_SOC_APP = 0x00000021,
+ 	DATA_TYPE_DSP_FW = DATA_TYPE_SOC_APP,
+--- a/aw882xx_device.c
++++ b/aw882xx_device.c
+@@ -18,7 +18,7 @@
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+--- a/aw882xx_init.c
++++ b/aw882xx_init.c
+@@ -20,7 +20,7 @@
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+--- a/aw882xx_monitor.c
++++ b/aw882xx_monitor.c
+@@ -17,7 +17,7 @@
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+--- a/aw882xx_spin.c
++++ b/aw882xx_spin.c
+@@ -15,7 +15,6 @@
+ #include <linux/i2c.h>
+ #include <sound/core.h>
+ #include <sound/soc.h>
+-#include <linux/of_gpio.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
+ #include <linux/of.h>

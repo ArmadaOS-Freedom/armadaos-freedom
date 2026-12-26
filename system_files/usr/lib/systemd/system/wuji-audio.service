@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Initialize Lenovo Y700 Wuji internal speakers
+ConditionFirmware=device-tree-compatible(lenovo,wuji)
+ConditionPathExists=/usr/lib/firmware/qcom/kaanapali/lenovo/wuji/adsp.mdt
+After=local-fs.target systemd-udev-trigger.service
+Before=display-manager.service systemd-user-sessions.service user@1000.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=armada-wuji-audio
+TimeoutStartSec=35
+ExecStart=/usr/bin/python3 -IB /usr/libexec/armada/wuji-audio.py
+
+[Install]
+WantedBy=graphical.target

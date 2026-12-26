@@ -232,10 +232,44 @@ TB710FU_PROFILE = {
     },
 }
 
+TB324ZC_PROFILE = {'displayName': 'Lenovo Legion Y700 Wuji',
+ 'compatible': {'soc': 'SM8850', 'device': 'wuji'},
+ 'dtb': 'qcom/kaanapali-lenovo-wuji-storage.dtb',
+ 'required': ['lenovo,wuji', 'qcom,kaanapali'],
+ 'forbidden': ['lenovo,elden',
+               'lenovo,baldur',
+               'lenovo,tb323fu',
+               'lenovo,tb710fu',
+               'qcom,sm8750',
+               'qcom,sm8650'],
+ 'extraArgs': ['ufshcd_core.use_mcq_mode=0',
+               'clk_ignore_unused',
+               'pd_ignore_unused',
+               'regulator_ignore_unused',
+               'systemd.unit=multi-user.target'],
+ 'runtimeConfig': 'configs/tb324zc_disk_defconfig',
+ 'runtimeCmakeArgs': [],
+ 'bootPartitionBytes': 100663296,
+ 'diagnosticMode': 'rd-break',
+ 'bootRequirements': {'earlyFirmware': [],
+                      'earlyDrivers': ['btrfs',
+                                       'ufshcd-core',
+                                       'ufs-qcom',
+                                       'phy-qcom-qmp-ufs',
+                                       'phy-nxp-ptn3222',
+                                       'dwc3',
+                                       'dwc3-qcom',
+                                       'libcomposite',
+                                       'usb_f_ncm',
+                                       'u_ether',
+                                       'configfs'],
+                      'firmwareSha256': {}}}
+
 REAL_PROFILES = {
     "TB322FC": TB322FC_PROFILE,
     "TB323FU": TB323FU_PROFILE,
     "TB710FU": TB710FU_PROFILE,
+    "TB324ZC": TB324ZC_PROFILE,
 }
 
 TEST_THIRD_PROFILE = {
@@ -432,7 +466,7 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
 
     def test_document_keeps_json_lists_and_model_order(self):
         document = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(list(document["profiles"]), ["TB322FC", "TB323FU", "TB710FU"])
+        self.assertEqual(list(document["profiles"]), ["TB322FC", "TB323FU", "TB710FU", "TB324ZC"])
         for name, profile in document["profiles"].items():
             with self.subTest(profile=name):
                 for field in ("required", "forbidden", "extraArgs", "runtimeCmakeArgs"):
@@ -444,10 +478,11 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
         configuration = HELPER.load_configuration(CONFIG_PATH)
         self.assertEqual(configuration["schemaVersion"], SCHEMA_VERSION)
         self.assertEqual(configuration["runtimeSource"], RUNTIME_SOURCE)
-        self.assertEqual(list(configuration["profiles"]), ["TB322FC", "TB323FU", "TB710FU"])
+        self.assertEqual(list(configuration["profiles"]), ["TB322FC", "TB323FU", "TB710FU", "TB324ZC"])
         self.assertEqual(configuration["profiles"]["TB322FC"], TB322FC_PROFILE)
         self.assertEqual(configuration["profiles"]["TB323FU"], TB323FU_PROFILE)
         self.assertEqual(configuration["profiles"]["TB710FU"], TB710FU_PROFILE)
+        self.assertEqual(configuration["profiles"]["TB324ZC"], TB324ZC_PROFILE)
 
     def test_load_configuration_preserves_list_order(self):
         configuration = HELPER.load_configuration(CONFIG_PATH)
@@ -520,7 +555,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_default_selects_every_model_in_configuration_order(self):
         self.assertEqual(
-            HELPER.select_models(self.configuration), ("TB322FC", "TB323FU", "TB710FU")
+            HELPER.select_models(self.configuration), ("TB322FC", "TB323FU", "TB710FU", "TB324ZC")
         )
 
     def test_single_model_selection(self):
@@ -620,7 +655,7 @@ class CliTests(TempConfigMixin, unittest.TestCase):
     def test_models_lists_every_selected_id(self):
         code, stdout, _stderr = _run_cli(["--config", self._config(), "--format", "models"])
         self.assertEqual(code, 0)
-        self.assertEqual(stdout.splitlines(), ["TB322FC", "TB323FU", "TB710FU"])
+        self.assertEqual(stdout.splitlines(), ["TB322FC", "TB323FU", "TB710FU", "TB324ZC"])
 
     def test_models_lists_a_synthetic_third_profile(self):
         config = self._synthetic_third_config()
@@ -674,6 +709,7 @@ class CliTests(TempConfigMixin, unittest.TestCase):
                 "TB322FC\tconfigs/tb322fc_android_defconfig",
                 "TB323FU\tconfigs/tb323fu_unified_defconfig",
                 "TB710FU\tconfigs/tb710fu_android_defconfig",
+                "TB324ZC\tconfigs/tb324zc_disk_defconfig",
             ],
         )
 
@@ -778,6 +814,7 @@ class CliTests(TempConfigMixin, unittest.TestCase):
                 "Lenovo Legion Y700 Gen 4 (TB322FC)",
                 "Lenovo Legion Y700 Gen 5 (TB323FU)",
                 "Lenovo Xiaoxin Pad Pro GT (TB710FU)",
+                "Lenovo Legion Y700 Wuji (TB324ZC)",
             ],
         )
 

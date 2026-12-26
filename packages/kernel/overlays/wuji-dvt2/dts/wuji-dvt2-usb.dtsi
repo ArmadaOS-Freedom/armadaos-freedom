@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <dt-bindings/gpio/gpio.h>
+
+&{/pmic-glink} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* UCSI enumerates these connectors in declaration order. */
+	connector@0 {
+		compatible = "usb-c-connector";
+		reg = <0>;
+		power-role = "dual";
+		data-role = "dual";
+
+		port {
+			wuji_long_usb: endpoint {
+				remote-endpoint = <&wuji_long_hs>;
+			};
+		};
+	};
+
+	connector@1 {
+		compatible = "usb-c-connector";
+		reg = <1>;
+		power-role = "dual";
+		data-role = "dual";
+
+		port {
+			wuji_side_usb: endpoint {
+				remote-endpoint = <&wuji_side_hs>;
+			};
+		};
+	};
+};
+
+&tlmm {
+	wuji_usb_select: usb-select-state {
+		pins = "gpio30";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&usb {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	/* Logical state 0 selects the side connector and has data priority. */
+	port-select-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&wuji_usb_select>;
+
+	ports {
+		port@0 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			/delete-node/ endpoint;
+
+			wuji_long_hs: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&wuji_long_usb>;
+				usb-role-switch;
+				mux-state = <1>;
+			};
+
+			wuji_side_hs: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&wuji_side_usb>;
+				usb-role-switch;
+				mux-state = <0>;
+			};
+		};
+	};
+};

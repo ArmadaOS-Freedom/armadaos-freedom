@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable connectivity checks on Lenovo TB324ZC
+Before=NetworkManager.service
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/bin/grep -Fqxz lenovo,wuji /sys/firmware/devicetree/base/compatible
+ExecStart=/usr/bin/install -D -m 0644 /usr/lib/armada/wuji-connectivity.conf /run/NetworkManager/conf.d/35-armada-wuji-connectivity.conf
+
+[Install]
+WantedBy=NetworkManager.service

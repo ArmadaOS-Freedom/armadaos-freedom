@@ -67,6 +67,15 @@ MODELS = MappingProxyType({
         gbl_envelope=False,
         disk_boot=True,
     ),
+    "TB324ZC": ModelCapabilities(
+        compatible=(b"lenovo,wuji",),
+        soc_compatible=(b"qcom,sm8850", b"qcom,kaanapali"),
+        board_id=4,
+        offline_upgrade=False,
+        mirrored_boot=False,
+        gbl_envelope=False,
+        disk_boot=True,
+    ),
 })
 
 # Every shipped contract model: install is allowed, nothing else is implied.

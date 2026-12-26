@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
+
+/ {
+	pmic-glink {
+		compatible = "qcom,kaanapali-pmic-glink";
+	};
+
+	sound {
+		compatible = "qcom,kaanapali-sndcard", "qcom,sm8450-sndcard";
+		model = "LENOVO-TB324ZC";
+		qcom,mi2s-s32le;
+		pinctrl-0 = <&wuji_pri_mi2s>;
+		pinctrl-names = "default";
+
+		speaker-dai-link {
+			link-name = "Speaker Playback";
+
+			codec {
+				sound-dai = <&wuji_amp_left>, <&wuji_amp_right>;
+			};
+
+			cpu {
+				sound-dai = <&q6apmbedai PRIMARY_MI2S_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+		};
+	};
+};
+
+&adspslpi_mem {
+	reg = <0x0 0xa1400000 0x0 0x4600000>;
+};
+
+&remoteproc_adsp {
+	status = "okay";
+	firmware-name = "qcom/kaanapali/lenovo/wuji/adsp.mdt",
+			"qcom/kaanapali/lenovo/wuji/adsp_dtb.mdt";
+};
+
+&remoteproc_soccp {
+	status = "okay";
+	firmware-name = "qcom/kaanapali/lenovo/wuji/soccp.mbn",
+			"qcom/kaanapali/lenovo/wuji/soccp_dtb.mbn";
+};
+
+&apps_rsc {
+	regulators-0 {
+		amp_dvdd: ldo12 {
+			regulator-name = "wuji-speaker-dvdd";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+	};
+
+	regulators-3 {
+		amp_vddio: ldo1 {
+			regulator-name = "wuji-speaker-vddio";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
+	};
+};
+
+&i2c4 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	wuji_amp_left: amplifier@34 {
+		compatible = "awinic,aw88480";
+		reg = <0x34>;
+		reset-gpios = <&tlmm 114 GPIO_ACTIVE_HIGH>;
+		pa-dvdd-supply = <&amp_dvdd>;
+		pa-vddio-supply = <&amp_vddio>;
+		sound-channel = <0>;
+		aw-cali-mode = "none";
+		aw-re-min = <4000>;
+		aw-re-max = <30000>;
+		rename-flag = <1>;
+		sync-load = <1>;
+		firmware-name = "qcom/kaanapali/lenovo/wuji/aw882xx_acf.bin";
+		#sound-dai-cells = <0>;
+	};
+
+	wuji_amp_right: amplifier@37 {
+		compatible = "awinic,aw88480";
+		reg = <0x37>;
+		reset-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		pa-dvdd-supply = <&amp_dvdd>;
+		pa-vddio-supply = <&amp_vddio>;
+		sound-channel = <1>;
+		aw-cali-mode = "none";
+		aw-re-min = <4000>;
+		aw-re-max = <30000>;
+		rename-flag = <1>;
+		sync-load = <1>;
+		firmware-name = "qcom/kaanapali/lenovo/wuji/aw882xx_acf.bin";
+		#sound-dai-cells = <0>;
+	};
+};
+
+&tlmm {
+	wuji_pri_mi2s: pri-mi2s-active-state {
+		clk-pins {
+			pins = "gpio122";
+			function = "i2s0_sck";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio125";
+			function = "i2s0_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data0-pins {
+			pins = "gpio123";
+			function = "i2s0_data0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data1-pins {
+			pins = "gpio124";
+			function = "i2s0_data1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+};

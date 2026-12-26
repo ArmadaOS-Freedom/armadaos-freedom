@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 SYSTEM = REPO / 'system_files'
@@ -639,6 +641,32 @@ class RealToolsTest(HelperTest):
 def unit_values(path, key):
     return [line.split('=', 1)[1] for line in path.read_text().splitlines()
             if line.startswith(key + '=')]
+
+
+class WujiExtentTest(unittest.TestCase):
+    def test_metadata_preserves_logical_order(self):
+        helper = runpy.run_path(str(HELPER))
+        layout = [(1, VENDOR_SECTOR + i) for i in (4, 0, 3, 1, 5, 2)]
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'super'
+            lp_super(image, {'vendor_b': layout})
+            self.assertEqual(helper['lp_partition_extents'](image, 'vendor_b', 1),
+                             [(start * SECTOR, size * SECTOR) for size, start in layout])
+
+    def test_vendor_mapping_read_only_and_removed_on_failure(self):
+        import stat
+        from types import SimpleNamespace
+        helper = runpy.run_path(str(HELPER))
+        block = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 19))
+        with patch('os.stat', return_value=block), patch('subprocess.run') as run:
+            with self.assertRaisesRegex(ValueError, 'extraction failed'):
+                with helper['linear_vendor_view']('/dev/sdb3', [(8192, 1024), (4096, 512)]):
+                    raise ValueError('extraction failed')
+            create, remove = (call.args[0] for call in run.call_args_list)
+            self.assertEqual(create[:2], ['dmsetup', 'create'])
+            self.assertIn('--readonly', create)
+            self.assertEqual(create[-1], '0 2 linear 8:19 16\n2 1 linear 8:19 8')
+            self.assertEqual(remove, ['dmsetup', 'remove', '--retry', create[2]])
 
 
 class IntegrationTest(unittest.TestCase):

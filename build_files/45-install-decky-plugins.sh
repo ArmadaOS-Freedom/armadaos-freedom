@@ -11,7 +11,7 @@ install_plugin() {
     cp -a "${src}/py_modules" "${dest}/"
     # The shared common runtime, only for the plugins explicitly scoped to it.
     case "${name}" in
-        armada-store|armada-emulation)
+        armada-store|armada-emulation|armada-mobile)
             cp -a /ctx/decky/shared/armada-apps/py_modules/armada_apps "${dest}/py_modules/"
             ;;
     esac
@@ -27,6 +27,7 @@ install_plugin() {
 install_plugin armada-control /packages/decky-dist /ctx/decky/freedom-control/decky/armada-control
 install_plugin armada-store /packages/decky-store-dist
 install_plugin armada-emulation /packages/decky-emulation-dist
+install_plugin armada-mobile /packages/decky-mobile-dist
 chmod 0755 /usr/lib/decky-loader/armada-decky-sync
 
 decky_tmp_dir="$(mktemp -d)"
