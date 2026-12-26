@@ -1882,8 +1882,12 @@ static struct aw882xx *aw882xx_malloc_init(struct i2c_client *i2c)
 	if (aw882xx == NULL)
 		return NULL;
 
-	aw882xx->aw_pa = devm_kzalloc(&i2c->dev, sizeof(struct aw_device), GFP_KERNEL);
+	/* A misc file can outlive the I2C binding and its managed resources. */
+	aw882xx->aw_pa = kzalloc(sizeof(*aw882xx->aw_pa), GFP_KERNEL);
 	if (aw882xx->aw_pa == NULL)
+		return NULL;
+	refcount_set(&aw882xx->aw_pa->refs, 1);
+	if (devm_add_action_or_reset(&i2c->dev, aw882xx_dev_put, aw882xx->aw_pa))
 		return NULL;
 
 	aw882xx->dev = &i2c->dev;

@@ -58,6 +58,7 @@ static int aw_reg_write_spin(struct aw_device *aw_dev,
 	struct list_head *pos = NULL;
 	struct list_head *dev_list = NULL;
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_dev_err(aw_dev->dev, "get dev list failed");

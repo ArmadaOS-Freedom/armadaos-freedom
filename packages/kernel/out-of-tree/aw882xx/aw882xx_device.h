@@ -13,6 +13,8 @@
 
 #ifndef __AW882XX_DEVICE_FILE_H__
 #define __AW882XX_DEVICE_FILE_H__
+#include <linux/mutex.h>
+#include <linux/refcount.h>
 #include "aw882xx_data_type.h"
 #include "aw882xx_calib.h"
 #include "aw882xx_monitor.h"
@@ -410,6 +412,7 @@ struct aw_device {
 	struct aw_auth_desc auth_desc;
 	struct aw_device_ops ops;
 	struct list_head list_node;
+	refcount_t refs;
 };
 
 
@@ -447,7 +450,10 @@ int aw882xx_dev_set_copp_module_en(bool enable);
 
 int aw882xx_device_probe(struct aw_device *aw_dev);
 int aw882xx_device_remove(struct aw_device *aw_dev);
+/* Hold from list lookup through the last use of any selected amplifier. */
+extern struct mutex aw882xx_dev_lock;
 int aw882xx_dev_get_list_head(struct list_head **head);
+void aw882xx_dev_put(void *data);
 
 int aw882xx_dev_set_volume(struct aw_device *aw_dev, unsigned int set_vol);
 int aw882xx_dev_get_volume(struct aw_device *aw_dev, unsigned int *get_vol);

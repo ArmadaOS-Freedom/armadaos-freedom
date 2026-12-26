@@ -271,6 +271,7 @@ python3 "${REPO_ROOT}/tests/test_q6apm_lifecycle.py" "${SRC_DIR}" \
 python3 "${REPO_ROOT}/tests/test_soccp_handshake.py" "${SRC_DIR}"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_msm_telemetry_pm.py"
 python3 "${REPO_ROOT}/tests/test_aw882xx_probe.py"
+python3 "${REPO_ROOT}/tests/test_aw882xx_list.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_clx.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_sm8850_lutdma.py"
 python3 "${REPO_ROOT}/tests/test_infinity_package.py"
