@@ -427,21 +427,13 @@ static bool aw_cali_target_busy(struct list_head *devices, struct aw_device *tar
 	return false;
 }
 
-static int aw_cali_set_manual(struct aw_device *aw_dev, struct file *file, bool enable)
+/* Noise has distinct left/right opcodes, even on a shared legacy endpoint. */
+static int aw_cali_peer_noise(struct aw_device *aw_dev, bool enable)
 {
-	struct aw_cali_desc *desc = &aw_dev->cali_desc;
+	uint32_t id = (aw_dev->channel & 1) ? AW_MSG_ID_NOISE_L : AW_MSG_ID_NOISE_R;
+	int32_t value = enable;
 
-	lockdep_assert_held(&aw882xx_dev_lock);
-	if ((desc->status & ~CALI_OPS_MANUAL) ||
-	    (desc->manual_owner && desc->manual_owner != file))
-		return -EBUSY;
-	desc->manual_owner = enable ? file : NULL;
-	if (enable)
-		WRITE_ONCE(desc->status, CALI_OPS_MANUAL);
-	aw_cali_svc_run_mute(aw_dev, enable ? CALI_RESULT_NORMAL : desc->cali_result);
-	if (!enable)
-		WRITE_ONCE(desc->status, 0);
-	return 0;
+	return aw882xx_dsp_write_dsp_msg(aw_dev, id, (char *)&value, sizeof(value));
 }
 
 /* Keep each operation pending until the corresponding write succeeds. */
@@ -452,7 +444,7 @@ static int aw_cali_restore(struct aw_device *aw_dev)
 	int ret, err = 0;
 
 	lockdep_assert_held(&aw882xx_dev_lock);
-	if (!pending || pending == CALI_OPS_MANUAL)
+	if (!pending || desc->manual_owner)
 		return 0;
 
 	if (pending & CALI_OPS_DISABLE) {
@@ -476,6 +468,13 @@ static int aw_cali_restore(struct aw_device *aw_dev)
 		else
 			pending &= ~CALI_OPS_NOISE;
 	}
+	if (pending & CALI_OPS_PEER_NOISE) {
+		ret = aw_cali_peer_noise(aw_dev, false);
+		if (ret < 0)
+			err = ret;
+		else
+			pending &= ~CALI_OPS_PEER_NOISE;
+	}
 	if (pending == CALI_OPS_IV) {
 		ret = aw882xx_dev_iv_forbidden_output(aw_dev, true);
 		if (ret < 0)
@@ -483,8 +482,6 @@ static int aw_cali_restore(struct aw_device *aw_dev)
 		else
 			pending &= ~CALI_OPS_IV;
 	}
-	if (!pending)
-		aw_cali_svc_run_mute(aw_dev, desc->cali_result);
 	WRITE_ONCE(desc->status, pending);
 	return err;
 }
@@ -497,6 +494,78 @@ static int aw_cali_restore_or_retry(struct aw_device *aw_dev)
 		dev_err_ratelimited(aw_dev->dev, "calibration cleanup pending: %d\n", ret);
 		queue_delayed_work(system_freezable_wq, &aw_dev->cali_desc.restore_work,
 				   msecs_to_jiffies(1000));
+	}
+	return ret;
+}
+
+/* Playback owns subsequent mute decisions. Calibration already unmuted at
+ * entry. Apply an error mute synchronously, never from a delayed retry.
+ */
+static void aw_cali_end_session(struct aw_device *aw_dev)
+{
+	struct aw_cali_desc *desc = &aw_dev->cali_desc;
+
+	lockdep_assert_held(&aw882xx_dev_lock);
+	if ((desc->status & (CALI_OPS_MANUAL | CALI_OPS_MEASURE)) &&
+	    desc->cali_result == CALI_RESULT_ERROR)
+		aw_cali_svc_run_mute(aw_dev, CALI_RESULT_ERROR);
+	desc->manual_owner = NULL;
+	WRITE_ONCE(desc->status, desc->status & ~(CALI_OPS_MANUAL | CALI_OPS_MEASURE));
+}
+
+static int aw_cali_set_manual(struct aw_device *aw_dev, struct file *file, bool enable)
+{
+	struct aw_cali_desc *desc = &aw_dev->cali_desc;
+
+	lockdep_assert_held(&aw882xx_dev_lock);
+	if (desc->status && desc->manual_owner != file)
+		return -EBUSY;
+	if (!enable) {
+		aw_cali_end_session(aw_dev);
+		return aw_cali_restore_or_retry(aw_dev);
+	}
+	if (!(desc->status & CALI_OPS_MANUAL)) {
+		desc->manual_owner = file;
+		WRITE_ONCE(desc->status, desc->status | CALI_OPS_MANUAL);
+		aw_cali_svc_run_mute(aw_dev, CALI_RESULT_NORMAL);
+	}
+	return 0;
+}
+
+/* Firmware can accept an enable even when the transport reports a failure.
+ * Retain responsibility until a disable succeeds or recovery takes over.
+ */
+static int aw_cali_manual_write(struct aw_device *aw_dev, struct file *file,
+				unsigned int op, int32_t value)
+{
+	struct aw_cali_desc *desc = &aw_dev->cali_desc;
+	int ret;
+
+	lockdep_assert_held(&aw882xx_dev_lock);
+	if (value) {
+		desc->manual_owner = file;
+		WRITE_ONCE(desc->status, desc->status | op);
+	}
+	switch (op) {
+	case CALI_OPS_DISABLE:
+		ret = aw882xx_dsp_cali_en(aw_dev, value);
+		break;
+	case CALI_OPS_HMUTE:
+		ret = aw882xx_dsp_hmute_en(aw_dev, value);
+		break;
+	case CALI_OPS_NOISE:
+		ret = aw882xx_dsp_noise_en(aw_dev, value);
+		break;
+	case CALI_OPS_PEER_NOISE:
+		ret = aw_cali_peer_noise(aw_dev, value);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (!value && !ret) {
+		WRITE_ONCE(desc->status, desc->status & ~op);
+		if (!desc->status)
+			desc->manual_owner = NULL;
 	}
 	return ret;
 }
@@ -514,11 +583,40 @@ static void aw_cali_restore_work(struct work_struct *work)
 
 void aw882xx_cali_detach(struct aw_device *aw_dev)
 {
+	struct list_head *devices;
+	struct aw_device *peer;
+	unsigned int pending, shared;
+
 	lockdep_assert_held(&aw882xx_dev_lock);
-	if (aw_dev->cali_desc.status == CALI_OPS_MANUAL)
-		aw_cali_set_manual(aw_dev, aw_dev->cali_desc.manual_owner, false);
-	else if (aw_cali_restore(aw_dev) < 0)
-		aw_dev_err(aw_dev->dev, "cannot restore calibration settings before removal");
+	aw_cali_end_session(aw_dev);
+	if (!aw_cali_restore(aw_dev))
+		return;
+
+	pending = aw_dev->cali_desc.status;
+	aw_dev_err(aw_dev->dev, "calibration cleanup at unbind: %#x", pending);
+	/* The old protocol addresses one DSP endpoint per pair. The survivor
+	 * can finish DSP writes, but cannot restore the departing chip's IV.
+	 */
+	if (aw_dev->channel >= AW_DEV_CH_TERT_L ||
+	    aw882xx_dev_get_list_head(&devices))
+		return;
+	shared = pending & (CALI_OPS_DISABLE | CALI_OPS_HMUTE);
+	if (pending & CALI_OPS_NOISE)
+		shared |= CALI_OPS_PEER_NOISE;
+	if (pending & CALI_OPS_PEER_NOISE)
+		shared |= CALI_OPS_NOISE;
+	if (!shared)
+		return;
+	list_for_each_entry(peer, devices, list_node) {
+		struct aw_cali_desc *desc = &peer->cali_desc;
+
+		if (peer->channel != (aw_dev->channel ^ 1))
+			continue;
+		WRITE_ONCE(desc->status, desc->status | shared);
+		queue_delayed_work(system_freezable_wq, &desc->restore_work,
+				   msecs_to_jiffies(1000));
+		break;
+	}
 }
 
 static int aw_cali_start(struct aw_device *aw_dev, int data_type, unsigned int flag)
@@ -528,14 +626,14 @@ static int aw_cali_start(struct aw_device *aw_dev, int data_type, unsigned int f
 	unsigned int pending = re ? flag & CALI_OPS_HMUTE : flag & CALI_OPS_NOISE;
 	int ret;
 
-	WRITE_ONCE(desc->status, CALI_OPS_IV);
+	WRITE_ONCE(desc->status, CALI_OPS_MEASURE | CALI_OPS_IV);
 	aw_cali_svc_run_mute(aw_dev, CALI_RESULT_NORMAL);
 	ret = aw882xx_dev_iv_forbidden_output(aw_dev, false);
 	if (ret < 0)
 		return ret;
 
 	/* A failed enable can still have reached the DSP. */
-	WRITE_ONCE(desc->status, pending | CALI_OPS_DISABLE | CALI_OPS_IV);
+	WRITE_ONCE(desc->status, pending | CALI_OPS_DISABLE | CALI_OPS_MEASURE | CALI_OPS_IV);
 	if (pending & CALI_OPS_HMUTE) {
 		ret = aw882xx_dsp_hmute_en(aw_dev, true);
 		if (ret < 0)
@@ -595,6 +693,7 @@ restore:
 	list_for_each_entry(dev, devices, list_node) {
 		if (single && dev != aw_dev)
 			continue;
+		aw_cali_end_session(dev);
 		err = aw_cali_restore_or_retry(dev);
 		if (err < 0)
 			ret = err;
@@ -1630,8 +1729,29 @@ static int aw_cali_misc_dispatch(struct file *file, struct aw_device *aw_dev,
 		return -EBUSY;
 	if (msg->type == AW_IOCTL_MSG_RD_DSP)
 		return aw882xx_dsp_read_dsp_msg(aw_dev, msg->opcode_id, data, len);
-	if (msg->type == AW_IOCTL_MSG_WR_DSP)
-		return aw882xx_dsp_write_dsp_msg(aw_dev, msg->opcode_id, data, len);
+	if (msg->type == AW_IOCTL_MSG_WR_DSP) {
+		unsigned int op;
+
+		switch (msg->opcode_id) {
+		case AW_MSG_ID_ENABLE_CALI:
+			op = CALI_OPS_DISABLE;
+			break;
+		case AW_MSG_ID_ENABLE_HMUTE:
+			op = CALI_OPS_HMUTE;
+			break;
+		case AW_MSG_ID_NOISE_L:
+			op = aw_dev->channel & 1 ? CALI_OPS_PEER_NOISE : CALI_OPS_NOISE;
+			break;
+		case AW_MSG_ID_NOISE_R:
+			op = aw_dev->channel & 1 ? CALI_OPS_NOISE : CALI_OPS_PEER_NOISE;
+			break;
+		default:
+			return aw882xx_dsp_write_dsp_msg(aw_dev, msg->opcode_id, data, len);
+		}
+		if (len != sizeof(*values))
+			return -EINVAL;
+		return aw_cali_manual_write(aw_dev, file, op, *values);
+	}
 
 	switch (cmd) {
 	case AW_IOCTL_ENABLE_CALI:
@@ -1639,7 +1759,7 @@ static int aw_cali_misc_dispatch(struct file *file, struct aw_device *aw_dev,
 	case AW_IOCTL_SET_CALI_CFG:
 		return aw882xx_dsp_write_cali_cfg(aw_dev, data, len);
 	case AW_IOCTL_SET_NOISE:
-		return aw882xx_dsp_noise_en(aw_dev, *values);
+		return aw_cali_manual_write(aw_dev, file, CALI_OPS_NOISE, *values);
 	case AW_IOCTL_SET_VMAX:
 		return aw882xx_dsp_write_vmax(aw_dev, data, len);
 	case AW_IOCTL_SET_PARAM:
@@ -1647,9 +1767,9 @@ static int aw_cali_misc_dispatch(struct file *file, struct aw_device *aw_dev,
 	case AW_IOCTL_SET_CALI_RE:
 		return aw_cali_store_cali_re(aw_dev, *values);
 	case AW_IOCTL_SET_DSP_HMUTE:
-		return aw882xx_dsp_hmute_en(aw_dev, *values);
+		return aw_cali_manual_write(aw_dev, file, CALI_OPS_HMUTE, *values);
 	case AW_IOCTL_SET_CALI_CFG_FLAG:
-		return aw882xx_dsp_cali_en(aw_dev, *values);
+		return aw_cali_manual_write(aw_dev, file, CALI_OPS_DISABLE, *values);
 	case AW_IOCTL_GET_CALI_CFG:
 		return aw882xx_dsp_read_cali_cfg(aw_dev, data, len);
 	case AW_IOCTL_GET_CALI_DATA:

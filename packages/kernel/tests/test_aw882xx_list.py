@@ -25,12 +25,13 @@ STUBS = r"""
 #include <sys/types.h>
 #define AW_DEV_CH_MAX 2
 #define AW_DEV_CH_TERT_L 4
+/* DSP_FLAGS */
 #define AW_REG_NONE 255
 #define AW_REG_MIXER_SPIN_MODE 1
 #define AW_AUDIO_MIX_ENABLE 1
 #define AW_AUDIO_MIX_DSIABLE 0
 #define usleep_range(...) ((void)0)
-static unsigned int g_spin_mode = AW_REG_MIXER_SPIN_MODE;
+static unsigned int g_spin_mode = AW_REG_MIXER_SPIN_MODE, g_spin_value;
 struct aw_psm_desc { int reg, mask, enable, disable; };
 struct aw_mpd_desc { int reg, mask, enable, disable; };
 struct aw_dsmzth_desc { int reg, mask, enable, disable; };
@@ -77,7 +78,24 @@ struct file { void *private_data; };
 struct class;
 struct class_attribute;
 struct list_head { struct list_head *next, *prev; };
+struct aw_monitor_cfg { int monitor_count; };
+struct aw_monitor_desc {
+    struct aw_monitor_cfg monitor_cfg;
+    struct { int sum_val, pre_val; } temp_trace, vol_trace;
+    int samp_count, first_entry;
+};
+struct aw_table { int ipeak, gain, vmax; };
+#define AW_NOT_FIRST_ENTRY 0
+#define AW_FIRST_ENTRY 1
+static unsigned int monitor_reads, monitor_writes;
+#define aw_monitor_get_temp_and_vol(dev) (monitor_reads++, 0)
+#define aw_monitor_get_data(dev) 0
+#define aw_monitor_get_cfg(dev, table) (*(table) = (struct aw_table){1, 2, 3})
+#define aw_monitor_set_ipeak(dev, val) (monitor_writes += (val))
+#define aw_monitor_set_gain(dev, val) (monitor_writes += (val))
+#define aw_monitor_set_vmax(dev, val) (monitor_writes += (val))
 struct aw_device {
+    struct aw_monitor_desc monitor_desc;
     struct list_head list_node;
     int channel, re_min, re_max, refs;
     bool auth_registered;
@@ -93,7 +111,7 @@ struct aw_device {
     struct aw_dsmzth_desc dsmzth_desc;
     int fail_iv_on, fail_iv_off, iv_state, spin_desc;
     unsigned int enables, disables;
-    bool fail_spin, fail_mixer;
+    bool fail_spin, fail_mixer, fail_disable, peer_noise;
     bool measuring, muted, noise, hmute;
     unsigned int fail_cleanup;
 
@@ -140,7 +158,7 @@ static struct list_head *first_node(struct list_head *head) {
          n != (head) && ((dev) = container_of(n, struct aw_device, field)); n = n->next)
 static void list_del_init(struct list_head *node) {
     struct aw_device *dev = container_of(node, struct aw_device, list_node);
-    assert(!dev->measuring);
+    assert(!dev->measuring || (dev->fail_cleanup & CALI_OPS_DISABLE));
     node->prev->next = node->next;
     node->next->prev = node->prev;
     node->next = node->prev = node;
@@ -194,7 +212,7 @@ static int aw882xx_dsp_set_mixer_en(struct aw_device *dev, int enable) {
     assert(!list_empty(&dev->list_node));
     if (enable) dev->enables++;
     else dev->disables++;
-    return enable && dev->fail_mixer ? -EIO : 0;
+    return (enable ? dev->fail_mixer : dev->fail_disable) ? -EIO : 0;
 }
 static int aw_dev_set_channal_mode(struct aw_device *dev, int desc, uint32_t spin) {
     assert(!list_empty(&dev->list_node));
@@ -227,11 +245,18 @@ static int sample(struct aw_device *dev) {
 #define aw882xx_dsp_read_r0(...) 0
 #define aw882xx_dsp_read_st(...) 0
 #define aw882xx_dsp_write_params(d, buf, len) check_payload(d, buf, len)
-#define aw882xx_dsp_write_dsp_msg(d, id, buf, len) check_payload(d, buf, len)
 static int check_payload(struct aw_device *dev, const void *buf, size_t len) {
     lockdep_assert_held(&aw882xx_dev_lock);
     assert(!list_empty(&dev->list_node) && len == 4 && !memcmp(buf, "test", 4));
     return 0;
+}
+static int aw882xx_dsp_write_dsp_msg(struct aw_device *dev, uint32_t id, void *buf, size_t len) {
+    if (id == AW_MSG_ID_NOISE_L || id == AW_MSG_ID_NOISE_R) {
+        assert(id == (dev->channel & 1 ? AW_MSG_ID_NOISE_L : AW_MSG_ID_NOISE_R));
+        assert(len == sizeof(int32_t));
+        return write_flag(dev, &dev->peer_noise, *(int32_t *)buf, CALI_OPS_PEER_NOISE);
+    }
+    return check_payload(dev, buf, len);
 }
 static int aw882xx_dsp_read_dsp_msg(struct aw_device *d, int id, void *buf, size_t len) {
     lockdep_assert_held(&aw882xx_dev_lock);
@@ -416,6 +441,108 @@ static void test_manual_state(void) {
     detach(right);
 }
 
+static void manual_flags(struct file *file) {
+    int8_t on = 1;
+    int32_t value = MSG_CALI_RE_ENABLE_DATA;
+    aw_ioctl_msg_t msg = {.type = AW_IOCTL_MSG_IOCTL,
+        .opcode_id = AW_IOCTL_SET_DSP_HMUTE, .data_buf = (char *)&value};
+    assert(!aw_cali_misc_unlocked_ioctl(file, AW_IOCTL_ENABLE_CALI, (unsigned long)&on));
+    assert(!aw_cali_misc_unlocked_ioctl(file, AW_IOCTL_SET_CALI_CFG_FLAG, (unsigned long)&value));
+    assert(!aw_cali_misc_unlocked_ioctl(file, AW_IOCTL_MSG, (unsigned long)&msg));
+    assert(!aw_cali_misc_unlocked_ioctl(file, AW_IOCTL_SET_NOISE, (unsigned long)&value));
+}
+
+static void test_raw_cleanup(void) {
+    struct aw_device *amp = attach(0);
+    struct file file = {0};
+    int32_t value = MSG_CALI_RE_ENABLE_DATA;
+    aw_ioctl_msg_t msg = {.type = AW_IOCTL_MSG_WR_DSP, .opcode_id = AW_MSG_ID_ENABLE_CALI,
+        .data_buf = (char *)&value, .data_len = 1};
+    assert(!aw_cali_misc_open(NULL, &file));
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg) == -EINVAL);
+    msg.data_len = sizeof(value);
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    msg.opcode_id = AW_MSG_ID_ENABLE_HMUTE;
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    msg.opcode_id = AW_MSG_ID_NOISE_R;
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    assert(amp->measuring && amp->hmute && amp->peer_noise);
+    assert(!aw_cali_misc_release(NULL, &file));
+    assert(!amp->measuring && !amp->hmute && !amp->peer_noise && !amp->cali_desc.status);
+    detach(amp);
+}
+
+static void test_manual_cleanup(void) {
+    struct aw_device *left = attach(0);
+    struct file file = {0};
+    int8_t off = 0;
+    struct work_struct *work = &left->cali_desc.restore_work.work;
+    assert(!aw_cali_misc_open(NULL, &file));
+    manual_flags(&file);
+    assert(left->measuring && left->hmute && left->noise);
+    monitor_reads = 0;
+    assert(!aw_monitor_work(left) && !monitor_reads);
+    assert(!aw_cali_misc_release(NULL, &file));
+    assert(!left->measuring && !left->hmute && !left->noise && !left->cali_desc.status);
+
+    assert(!aw_cali_misc_open(NULL, &file));
+    manual_flags(&file);
+    left->fail_cleanup = CALI_OPS_DISABLE;
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_ENABLE_CALI, (unsigned long)&off) == -EIO);
+    assert(work->pending && left->measuring && left->hmute && !left->noise);
+    assert(!left->cali_desc.manual_owner);
+    assert(!aw_cali_misc_release(NULL, &file));
+    left->fail_cleanup = work->pending = 0;
+    aw_cali_restore_work(work);
+    assert(!left->measuring && !left->hmute && !left->cali_desc.status);
+    assert(!aw_cali_misc_open(NULL, &file));
+    manual_flags(&file);
+    detach(left);
+    assert(!left->measuring && !left->hmute && !left->noise);
+    assert(!aw_cali_misc_release(NULL, &file));
+}
+
+static void test_handoff(void) {
+    struct aw_device *left = attach(0), *right = attach(1);
+    struct work_struct *work = &right->cali_desc.restore_work.work;
+    struct file file = {0};
+    left->fail_cleanup = right->fail_cleanup = CALI_OPS_DISABLE;
+    {
+        guard(mutex)(&aw882xx_dev_lock);
+        assert(aw_cali_measure(left, true, CALI_DATA_RE, CALI_OPS_HMUTE) == -EIO);
+    }
+    /* Both legacy channels address the same pair of DSP flags. */
+    right->measuring = right->hmute = true;
+    detach(left);
+    assert(work->pending && right->cali_desc.status == (CALI_OPS_DISABLE | CALI_OPS_HMUTE));
+    assert(!aw_cali_misc_open(NULL, &file) && file.private_data == right);
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_ENABLE_CALI, (unsigned long)&(int8_t){1}) == -EBUSY);
+    right->fail_cleanup = work->pending = 0;
+    aw_cali_restore_work(work);
+    assert(!right->cali_desc.status && !right->measuring && !right->hmute);
+    assert(!aw_cali_misc_release(NULL, &file));
+    detach(right);
+}
+
+static void test_retry_after_stop(void) {
+    struct aw_device *amp = attach(0);
+    struct work_struct *work = &amp->cali_desc.restore_work.work;
+    amp->cali_desc.cali_result = CALI_RESULT_NORMAL;
+    amp->fail_iv_on = 1;
+    {
+        guard(mutex)(&aw882xx_dev_lock);
+        assert(aw_cali_measure(amp, true, CALI_DATA_RE, CALI_OPS_HMUTE) == -EIO);
+    }
+    assert(work->pending && amp->cali_desc.status == CALI_OPS_IV);
+    monitor_reads = monitor_writes = 0;
+    assert(!aw_monitor_work(amp) && monitor_reads == 1 && monitor_writes == 6);
+    amp->muted = true; /* Playback stopped after the failed cleanup. */
+    amp->fail_iv_on = work->pending = 0;
+    aw_cali_restore_work(work);
+    assert(!amp->cali_desc.status && amp->muted);
+    detach(amp);
+}
+
 static void test_shared_endpoint(void) {
     struct aw_device *left = attach(0), *right = attach(1);
     struct work_struct *work = &left->cali_desc.restore_work.work;
@@ -482,6 +609,11 @@ static void test_spin_targets(void) {
     assert(right->disables == 3);
     assert(!aw882xx_device_remove(left));
     assert(aw_reg_write_spin(left, 0, true) == -ENODEV && right->enables == 3);
+    right->fail_disable = true;
+    assert(aw_reg_write_spin(right, 1, true) == -EIO);
+    assert(g_spin_value == 1);
+    right->fail_spin = true;
+    assert(aw_reg_write_spin(right, 2, true) == -EIO && g_spin_value == 1);
     aw882xx_dev_put(left);
     detach(right);
 }
@@ -553,6 +685,10 @@ int main(void) {
     test_sparse_channel();
     test_manual_state();
     test_shared_endpoint();
+    test_handoff();
+    test_manual_cleanup();
+    test_raw_cleanup();
+    test_retry_after_stop();
     test_iv_retry();
     test_spin_targets();
     test_transfers();
@@ -574,12 +710,15 @@ def main():
     device = (src / "aw882xx_device.c").read_text(encoding="utf-8")
     calib = (src / "aw882xx_calib.c").read_text(encoding="utf-8")
     spin = (src / "aw882xx_spin.c").read_text(encoding="utf-8")
+    monitor = (src / "aw882xx_monitor.c").read_text(encoding="utf-8")
     header = (src / "aw882xx_calib.h").read_text(encoding="utf-8")
     commands = calib[calib.index("static const char *cali_str"):calib.index("static char *ch_name")]
+    dsp = (src / "aw882xx_dsp.h").read_text(encoding="utf-8")
+    flags = "\n".join(line for line in dsp.splitlines() if line.startswith("#define AW_MSG_ID_"))
     stubs = STUBS.replace("/* CALIBRATION_HEADER */",
                           header.replace("#include <linux/workqueue.h>", ""))
     code = "\n".join((
-        stubs.replace("/* COMMAND_NAMES */", commands),
+        stubs.replace("/* COMMAND_NAMES */", commands).replace("/* DSP_FLAGS */", flags),
         extract_function(device, "void aw882xx_dev_put("),
         extract_function(device, "int aw882xx_dev_get_list_head("),
         extract_function(device, "int aw882xx_dev_wait_calibration("),
@@ -587,9 +726,13 @@ def main():
           for name in ("psm", "mpd", "dsmzth")),
         extract_function(device, "int aw882xx_dev_iv_forbidden_output("),
         extract_function(spin, "static int aw_reg_write_spin("),
+        extract_function(monitor, "static int aw_monitor_work("),
         extract_function(calib, "static bool aw_cali_target_busy("),
         *(extract_function(calib, f"static int aw_cali_{name}(") for name in (
-            "set_manual", "restore", "restore_or_retry", "start", "measure",
+            "peer_noise", "restore", "restore_or_retry")),
+        extract_function(calib, "static void aw_cali_end_session("),
+        *(extract_function(calib, f"static int aw_cali_{name}(") for name in (
+            "set_manual", "manual_write", "start", "measure",
             "svc_cali_cmd", "svc_get_dev_re_range", "svc_get_devs_re_range",
             "svc_get_devs_cali_re", "svc_get_devs_cali_f0", "svc_get_devs_cali_f0_q",
             "svc_get_devs_r0", "svc_get_devs_f0", "svc_get_devs_te", "svc_get_devs_st",

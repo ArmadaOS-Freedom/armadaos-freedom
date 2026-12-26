@@ -413,7 +413,8 @@ static int aw_monitor_work(struct aw_device *aw_dev)
 	struct aw_monitor_cfg *monitor_cfg = &monitor->monitor_cfg;
 	struct aw_table set_table;
 
-	if (READ_ONCE(aw_dev->cali_desc.status)) {
+	/* A local IV retry must not suspend thermal and voltage protection. */
+	if (READ_ONCE(aw_dev->cali_desc.status) & ~CALI_OPS_IV) {
 		aw_dev_info(aw_dev->dev, "done nothing during calibration");
 		return 0;
 	}

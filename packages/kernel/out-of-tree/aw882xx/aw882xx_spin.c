@@ -81,6 +81,9 @@ static int aw_reg_write_spin(struct aw_device *aw_dev,
 		if (ret < 0)
 			break;
 	}
+	/* RX now has the new angle even if disabling a mixer fails. */
+	if (!ret)
+		WRITE_ONCE(g_spin_value, spin_val);
 
 disable:
 	list_for_each_entry(dev, devices, list_node) {
@@ -127,7 +130,7 @@ int aw882xx_spin_value_get(struct aw_device *aw_dev,
 
 	if (((g_spin_mode == AW_REG_SPIN_MODE) ||
 			(g_spin_mode == AW_REG_MIXER_SPIN_MODE)) || (!pstream))
-		*spin_val = g_spin_value;
+		*spin_val = READ_ONCE(g_spin_value);
 	else if (g_spin_mode == AW_ADSP_SPIN_MODE)
 		ret = aw882xx_dsp_read_spin(spin_val);
 
@@ -154,8 +157,8 @@ int aw882xx_spin_value_set(struct aw_device *aw_dev, uint32_t spin_val, bool pst
 		else
 			aw_dev_info(aw_dev->dev, "stream no start only record spin angle");
 	}
-	if (!ret)
-		g_spin_value = spin_val;
+	if (!ret && g_spin_mode == AW_ADSP_SPIN_MODE)
+		WRITE_ONCE(g_spin_value, spin_val);
 	mutex_unlock(&g_spin_lock);
 
 	return ret;
