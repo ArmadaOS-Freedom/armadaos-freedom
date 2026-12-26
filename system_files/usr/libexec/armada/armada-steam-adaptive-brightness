@@ -17,6 +17,54 @@ SENSOR_PATH = "/net/hadess/SensorProxy"
 BINDING = "armadaAdaptiveBrightnessChanged"
 SCRIPT = Path(__file__).resolve().parents[2] / "share/armada/steam-adaptive-brightness.js"
 RETRY_SECONDS = 3
+DISCOVERY_DELAYS_MS = (300, 700, 1500, 3000, 6000)
+
+
+def watch_sensor(proxy, refresh, Gio, GLib):
+    # On resume the SSC proxy can own the bus name before it discovers the
+    # light sensor, then become ready without emitting PropertiesChanged.
+    owner = None
+    pending = 0
+    attempts = 0
+
+    def probe():
+        nonlocal pending
+        pending = 0
+        if not owner or proxy.get_name_owner() != owner:
+            return GLib.SOURCE_REMOVE
+        try:
+            props, = proxy.call_sync(
+                "org.freedesktop.DBus.Properties.GetAll", GLib.Variant("(s)", (SENSOR,)),
+                Gio.DBusCallFlags.NO_AUTO_START, 1000, None,
+            ).unpack()
+            if props.get("HasAmbientLight"):
+                for key, signature in (("HasAmbientLight", "b"), ("LightLevelUnit", "s"),
+                                       ("LightLevel", "d")):
+                    if key in props:
+                        proxy.set_cached_property(key, GLib.Variant(signature, props[key]))
+        except GLib.Error as error:
+            LOG.debug("Waiting for light sensor discovery: %s", error.message)
+        changed()
+        return GLib.SOURCE_REMOVE
+
+    def changed(*_args):
+        nonlocal owner, pending, attempts
+        current = proxy.get_name_owner()
+        ready = bool(proxy.get_cached_property("HasAmbientLight"))
+        if current != owner or ready:
+            if pending:
+                GLib.source_remove(pending)
+                pending = 0
+            owner = current
+            attempts = 0
+        if owner and not ready and not pending and attempts < len(DISCOVERY_DELAYS_MS):
+            pending = GLib.timeout_add(DISCOVERY_DELAYS_MS[attempts], probe)
+            attempts += 1
+        refresh()
+
+    proxy.connect("notify::g-name-owner", changed)
+    proxy.connect("g-properties-changed", changed)
+    changed()
 
 
 class AdaptiveBrightness:
@@ -206,8 +254,7 @@ def main():
                 GLib.timeout_add_seconds(RETRY_SECONDS, self.connect)
 
     session = Session()
-    proxy.connect("notify::g-name-owner", session.refresh)
-    proxy.connect("g-properties-changed", session.refresh)
+    watch_sensor(proxy, session.refresh, Gio, GLib)
     loop = GLib.MainLoop()
 
     def stop(*_args):

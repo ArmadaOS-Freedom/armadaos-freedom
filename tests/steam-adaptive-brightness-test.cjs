@@ -118,6 +118,20 @@ async function test() {
 
   context.ArmadaAdaptiveBrightness.setAvailable(false);
   assert.equal(settings.is_adaptive_brightness_available, false);
+  assert.equal(settings.display_adaptive_brightness_enabled, true);
+  context.ArmadaAdaptiveBrightness.setAvailable(true);
+  assert.equal(settings.is_adaptive_brightness_available, true);
+  assert.deepEqual(states.slice(-2), ['off', 'on']);
+
+  // A user who turned the setting off must not claim light on resume.
+  settings.display_adaptive_brightness_enabled = false;
+  await setImmediate();
+  const beforeResume = states.length;
+  context.ArmadaAdaptiveBrightness.setAvailable(false);
+  context.ArmadaAdaptiveBrightness.setAvailable(true);
+  assert.equal(settings.is_adaptive_brightness_available, true);
+  assert.equal(settings.display_adaptive_brightness_enabled, false);
+  assert.equal(states.length, beforeResume);
   context.ArmadaAdaptiveBrightness.dispose();
   assert.equal(context.ArmadaAdaptiveBrightness, undefined);
   assert.equal(settings.is_adaptive_brightness_available, false);
