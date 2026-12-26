@@ -7,7 +7,7 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 | 型号 | TB322FC |
 | SoC | Qualcomm SM8750 |
 | 设备树标识 | `lenovo,elden`、`qcom,sm8750` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6 |
+| 默认构建内核 | ArmadaOS Freedom 统一 Linux 7.4 |
 | Armada Control 配置 | `lenovo-tb322fc`，无风扇平板 |
 
 ## 功能状态
@@ -25,7 +25,7 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 | Armada Control | 使用四代独立配置，隐藏风扇相关入口 |
 | 相机总线与空闲释放 | `7.2.6-y700-camera2` 实机通过总线同步、双摄 RAW 和 10/20 分钟 RTC 待机唤醒。默认集成版已完成编译与配置检查，后续电源修订待实机验证。 |
 
-实机结果对应各项所列版本和场景。长期稳定性及其它显示切换场景仍在验证中。
+上表记录此前内核版本的实机结果，不代表 Linux 7.4 已完成真机验证。长期稳定性及其它显示切换场景仍在验证中。
 
 ## Game Mode 固定横屏
 
@@ -76,13 +76,13 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 
 ## 内核与启动
 
-四代与[五代](../lenovo-tb323fu/README.md)共用 [`packages/kernel`](../../packages/kernel/) 中的 Linux 7.2.6 基础内核及 Freedom 补丁集。统一构建产生内核、完整模块树和两代各自的设备树；驱动中的板级行为按机型匹配。
+四代与[五代](../lenovo-tb323fu/README.md)共用 [`packages/kernel`](../../packages/kernel/) 中的 Linux 7.4 基础内核及 Freedom 补丁集。统一构建产生内核、完整模块树和两代各自的设备树；驱动中的板级行为按机型匹配。
 
 四代使用 `lenovo,elden` / SM8750，五代使用 `lenovo,baldur` / SM8850。两代仍需各自的设备树和启动载荷，**boot 镜像不能互刷**。统一内核并不意味着两代已经共用安装包或完成 OTA 验证。
 
 四代的 `0153`、`0154`、`0155` 内核补丁提供按 `lenovo,elden` 匹配的显示关停与启动处理；五代显示支持使用独立的 Baldur 匹配。固定方向配置不等于所有会话恢复问题已经解决。
 
-引导构建见[四代引导说明](boot/README.md)，其中分别介绍原厂 Android 基座打包和机身 Linux／诊断环境打包。四代使用 `tb322fc_android_defconfig` 启动器配置，不能直接套用五代的 DTB 和离线打包布局。
+当前安装布局从 [`ARMADA_BOOT`](../../docs/edl-package.zh-CN.md#包签名与升级能力) 读取 Linux 内核、initramfs 和四代 DTB，更新 Linux 时不重打 Android boot。手动打包原厂 Android 基座或旧式内嵌 Linux 载荷见[四代引导说明](boot/README.md)。四代使用 `tb322fc_android_defconfig` 启动器配置，不能直接套用五代的 DTB 和离线打包布局。
 
 系统更新目标为 Freedom 的 `ghcr.io/armadaos-freedom/armadaos-freedom`，支持 `stable`、`beta`、`testing` 渠道。四代的引导同步由 [`armada-kshim-sync`](../../system_files/usr/libexec/armada/armada-kshim-sync) 及其配套工具处理；渠道配置与完整 OTA 验证是两项工作，当前验证范围见上方已知问题。
 

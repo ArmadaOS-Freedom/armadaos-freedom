@@ -5,14 +5,13 @@ dc7d14dc64c8d4f86220b30cd126b17d805c8474 and align it with the two
 throughput interconnects actually consumed by the legacy driver. Describe
 the separate CAMCC-owned AHB and HF paths for the shared TITAN_TOP domain.
 Other CAMCC compatibles retain their existing binding contract.
-
+---
 diff --git a/Documentation/devicetree/bindings/clock/qcom,sm8450-camcc.yaml b/Documentation/devicetree/bindings/clock/qcom,sm8450-camcc.yaml
-index 8492a7e..84136e6 100644
 --- a/Documentation/devicetree/bindings/clock/qcom,sm8450-camcc.yaml
 +++ b/Documentation/devicetree/bindings/clock/qcom,sm8450-camcc.yaml
-@@ -81,6 +81,26 @@ allOf:
+@@ -104,6 +104,26 @@
        required:
-         - required-opps
+         - interconnects
  
 +  - if:
 +      properties:
@@ -39,7 +38,6 @@ index 8492a7e..84136e6 100644
  examples:
 diff --git a/Documentation/devicetree/bindings/media/qcom,sm8750-camss.yaml b/Documentation/devicetree/bindings/media/qcom,sm8750-camss.yaml
 new file mode 100644
-index 0000000..af853d1
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/media/qcom,sm8750-camss.yaml
 @@ -0,0 +1,427 @@

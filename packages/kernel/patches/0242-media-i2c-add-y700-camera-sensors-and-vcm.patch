@@ -6,10 +6,9 @@ bf96c3d4048973298ede78487177c6f1b4f6bc0f). Preserve the four-generation
 supply and reset contracts, GRBG rear / RGGB front raw formats,
 and the original sensor programming tables. The supported modes are
 4080x3072 rear and 3264x2448 front; no complete hardware ISP is implied.
-
+---
 diff --git a/Documentation/devicetree/bindings/media/i2c/galaxycore,gc08a8.yaml b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc08a8.yaml
 new file mode 100644
-index 0000000..3ddcc16
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc08a8.yaml
 @@ -0,0 +1,117 @@
@@ -132,7 +131,6 @@ index 0000000..3ddcc16
 +...
 diff --git a/Documentation/devicetree/bindings/media/i2c/giantec,gt9764.yaml b/Documentation/devicetree/bindings/media/i2c/giantec,gt9764.yaml
 new file mode 100644
-index 0000000..7c5cc66
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/media/i2c/giantec,gt9764.yaml
 @@ -0,0 +1,71 @@
@@ -209,7 +207,6 @@ index 0000000..7c5cc66
 +    };
 diff --git a/Documentation/devicetree/bindings/media/i2c/samsung,s5kjns.yaml b/Documentation/devicetree/bindings/media/i2c/samsung,s5kjns.yaml
 new file mode 100644
-index 0000000..e80f425
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/media/i2c/samsung,s5kjns.yaml
 @@ -0,0 +1,120 @@
@@ -334,10 +331,9 @@ index 0000000..e80f425
 +
 +...
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
-index 5d173e0..d1e1eb9 100644
 --- a/drivers/media/i2c/Kconfig
 +++ b/drivers/media/i2c/Kconfig
-@@ -90,6 +90,18 @@ config VIDEO_GC05A2
+@@ -90,6 +90,18 @@
  	  To compile this driver as a module, choose M here: the
  	  module will be called gc05a2.
  
@@ -356,7 +352,7 @@ index 5d173e0..d1e1eb9 100644
  config VIDEO_GC08A3
  	tristate "GalaxyCore gc08a3 sensor support"
  	select V4L2_CCI_I2C
-@@ -793,6 +805,18 @@ config VIDEO_S5K6A3
+@@ -858,6 +870,18 @@
  	  This is a V4L2 sensor driver for Samsung S5K6A3 raw
  	  camera sensor.
  
@@ -375,7 +371,7 @@ index 5d173e0..d1e1eb9 100644
  config VIDEO_S5KJN1
  	tristate "Samsung S5KJN1 sensor support"
  	select V4L2_CCI_I2C
-@@ -918,6 +942,16 @@ config VIDEO_DW9768
+@@ -994,6 +1018,16 @@
  	  capability. This is designed for linear control of
  	  voice coil motors, controlled via I2C serial interface.
  
@@ -393,10 +389,9 @@ index 5d173e0..d1e1eb9 100644
  	tristate "DW9807 lens voice coil support"
  	help
 diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
-index e45359e..069fe9e 100644
 --- a/drivers/media/i2c/Makefile
 +++ b/drivers/media/i2c/Makefile
-@@ -41,7 +41,9 @@ obj-$(CONFIG_VIDEO_GC0308) += gc0308.o
+@@ -41,7 +41,9 @@
  obj-$(CONFIG_VIDEO_GC0310) += gc0310.o
  obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
  obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
@@ -406,20 +401,19 @@ index e45359e..069fe9e 100644
  obj-$(CONFIG_VIDEO_HI556) += hi556.o
  obj-$(CONFIG_VIDEO_HI846) += hi846.o
  obj-$(CONFIG_VIDEO_HI847) += hi847.o
-@@ -131,6 +133,7 @@ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
- obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
+@@ -138,6 +140,7 @@
  obj-$(CONFIG_VIDEO_S5K6A3) += s5k6a3.o
  obj-$(CONFIG_VIDEO_S5KJN1) += s5kjn1.o
+ obj-$(CONFIG_VIDEO_S5KJN5) += s5kjn5.o
 +obj-$(CONFIG_VIDEO_S5KJNS) += s5kjns.o
  obj-$(CONFIG_VIDEO_SAA6588) += saa6588.o
  obj-$(CONFIG_VIDEO_SAA6752HS) += saa6752hs.o
  obj-$(CONFIG_VIDEO_SAA7110) += saa7110.o
 diff --git a/drivers/media/i2c/gc08a8.c b/drivers/media/i2c/gc08a8.c
 new file mode 100644
-index 0000000..86c8142
 --- /dev/null
 +++ b/drivers/media/i2c/gc08a8.c
-@@ -0,0 +1,898 @@
+@@ -0,0 +1,900 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* GalaxyCore GC08A8, 19.2 MHz input, four-lane RAW10. */
 +
@@ -1031,6 +1025,7 @@ index 0000000..86c8142
 +}
 +
 +static int gc08a8_set_fmt(struct v4l2_subdev *sd,
++			  const struct v4l2_subdev_client_info *ci,
 +			  struct v4l2_subdev_state *state,
 +			  struct v4l2_subdev_format *format)
 +{
@@ -1060,7 +1055,7 @@ index 0000000..86c8142
 +{
 +	struct v4l2_subdev_format format = { .which = V4L2_SUBDEV_FORMAT_TRY };
 +
-+	return gc08a8_set_fmt(sd, state, &format);
++	return gc08a8_set_fmt(sd, NULL, state, &format);
 +}
 +
 +static int gc08a8_enum_code(struct v4l2_subdev *sd,
@@ -1087,6 +1082,7 @@ index 0000000..86c8142
 +}
 +
 +static int gc08a8_get_selection(struct v4l2_subdev *sd,
++				const struct v4l2_subdev_client_info *ci,
 +				struct v4l2_subdev_state *state,
 +				struct v4l2_subdev_selection *sel)
 +{
@@ -1320,7 +1316,6 @@ index 0000000..86c8142
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/i2c/gt9764.c b/drivers/media/i2c/gt9764.c
 new file mode 100644
-index 0000000..fec5a10
 --- /dev/null
 +++ b/drivers/media/i2c/gt9764.c
 @@ -0,0 +1,254 @@
@@ -1580,10 +1575,9 @@ index 0000000..fec5a10
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/i2c/s5kjns.c b/drivers/media/i2c/s5kjns.c
 new file mode 100644
-index 0000000..3b1c7e8
 --- /dev/null
 +++ b/drivers/media/i2c/s5kjns.c
-@@ -0,0 +1,825 @@
+@@ -0,0 +1,827 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Samsung S5KJNS, 19.2 MHz input, four-lane RAW10. */
 +
@@ -2110,6 +2104,7 @@ index 0000000..3b1c7e8
 +}
 +
 +static int s5kjns_set_fmt(struct v4l2_subdev *sd,
++			  const struct v4l2_subdev_client_info *ci,
 +			  struct v4l2_subdev_state *state,
 +			  struct v4l2_subdev_format *format)
 +{
@@ -2139,7 +2134,7 @@ index 0000000..3b1c7e8
 +{
 +	struct v4l2_subdev_format format = { .which = V4L2_SUBDEV_FORMAT_TRY };
 +
-+	return s5kjns_set_fmt(sd, state, &format);
++	return s5kjns_set_fmt(sd, NULL, state, &format);
 +}
 +
 +static int s5kjns_enum_code(struct v4l2_subdev *sd,
@@ -2166,6 +2161,7 @@ index 0000000..3b1c7e8
 +}
 +
 +static int s5kjns_get_selection(struct v4l2_subdev *sd,
++				const struct v4l2_subdev_client_info *ci,
 +				struct v4l2_subdev_state *state,
 +				struct v4l2_subdev_selection *sel)
 +{

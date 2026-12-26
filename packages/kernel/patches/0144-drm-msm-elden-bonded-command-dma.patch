@@ -17,7 +17,7 @@ Files:
   drivers/gpu/drm/msm/msm_gem.h
 
 sourceprovenance: pin@6f97250ead155fc3b980856323e99a4623dae73d
-
+---
 diff --git a/drivers/gpu/drm/msm/dsi/dsi.h b/drivers/gpu/drm/msm/dsi/dsi.h
 --- a/drivers/gpu/drm/msm/dsi/dsi.h
 +++ b/drivers/gpu/drm/msm/dsi/dsi.h
@@ -81,7 +81,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	dsi_write(msm_host, REG_DSI_INTR_CTRL, intr);
  	spin_unlock_irqrestore(&msm_host->intr_lock, flags);
  }
-@@ -1347,6 +1356,7 @@
+@@ -1349,6 +1358,7 @@
  
  	msm_gem_object_set_name(msm_host->tx_gem_obj, "tx_gem");
  
@@ -89,7 +89,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	msm_host->tx_size = msm_host->tx_gem_obj->size;
  
  	return 0;
-@@ -1385,6 +1395,7 @@
+@@ -1387,6 +1397,7 @@
  		drm_gpuvm_put(msm_host->vm);
  		msm_host->tx_gem_obj = NULL;
  		msm_host->vm = NULL;
@@ -97,7 +97,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	}
  
  	if (msm_host->tx_buf)
-@@ -1534,10 +1545,15 @@
+@@ -1536,10 +1547,15 @@
  	uint64_t dma_base;
  	bool triggered;
  
@@ -117,7 +117,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	}
  
  	reinit_completion(&msm_host->dma_comp);
-@@ -1614,10 +1630,20 @@
+@@ -1616,10 +1632,20 @@
  				const struct mipi_dsi_msg *msg)
  {
  	int len, ret;
@@ -138,7 +138,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	if (len < 0) {
  		pr_err("%s: failed to add cmd type = 0x%x\n",
  			__func__,  msg->type);
-@@ -1660,6 +1686,17 @@
+@@ -1662,6 +1688,17 @@
  		container_of(work, struct msm_dsi_host, err_work);
  	u32 status = msm_host->err_work_state;
  
@@ -156,7 +156,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	pr_err_ratelimited("%s: status=%x\n", __func__, status);
  	if (status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW)
  		dsi_sw_reset(msm_host);
-@@ -1772,15 +1809,28 @@
+@@ -1774,15 +1811,28 @@
  static irqreturn_t dsi_host_irq(int irq, void *ptr)
  {
  	struct msm_dsi_host *msm_host = ptr;
@@ -188,7 +188,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  	spin_unlock_irqrestore(&msm_host->intr_lock, flags);
  
  	DBG("isr=0x%x, id=%d", isr, msm_host->id);
-@@ -1791,8 +1841,12 @@
+@@ -1793,8 +1843,12 @@
  	if (isr & DSI_IRQ_VIDEO_DONE)
  		complete(&msm_host->video_comp);
  
@@ -202,7 +202,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  
  	return IRQ_HANDLED;
  }
-@@ -2305,11 +2359,44 @@
+@@ -2307,11 +2361,44 @@
  	}
  }
  
@@ -247,7 +247,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  
  	/* TODO: make sure dsi_cmd_mdp is idle.
  	 * Since DSI6G v1.2.0, we can set DSI_TRIG_CTRL.BLOCK_DMA_WITHIN_FRAME
-@@ -2593,6 +2680,15 @@
+@@ -2595,6 +2682,15 @@
  	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
  
  	disable_irq(msm_host->irq);
@@ -263,7 +263,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  }
  
  int msm_dsi_host_enable(struct mipi_dsi_host *host)
-@@ -2716,6 +2812,8 @@
+@@ -2718,6 +2814,8 @@
  		msm_host->link_byte_rate = msm_host->byte_clk_rate;
  		msm_host->link_pixel_rate = msm_host->pixel_clk_rate;
  		msm_host->link_intf_div_2 = msm_host->byte_intf_clk_div_2;
@@ -272,7 +272,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_ho
  		WRITE_ONCE(msm_host->link_configured, true);
  	}
  
-@@ -2735,6 +2833,390 @@
+@@ -2737,6 +2835,390 @@
  	return ret;
  }
  
@@ -674,7 +674,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
  
  #include "msm_kms.h"
  #include "dsi.h"
-@@ -30,9 +31,38 @@
+@@ -30,10 +31,39 @@
  
  static struct msm_dsi_manager msm_dsim_glb;
  
@@ -689,7 +689,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
  #define IS_BONDED_DSI()		(msm_dsim_glb.is_bonded_dsi)
  #define IS_SYNC_NEEDED()	(msm_dsim_glb.is_sync_needed)
  #define IS_MASTER_DSI_LINK(id)	(msm_dsim_glb.master_dsi_link_id == id)
-+
+ 
 +/*
 + * The Elden bonded command path applies only to lenovo,elden with bonded
 + * sync dual-DSI; it is not an all-SM8750 path.  The master-link
@@ -710,9 +710,10 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +
 +	return READ_ONCE(dsi_bonded_cmd_failed);
 +}
- 
++
  static inline struct msm_dsi *dsi_mgr_get_dsi(int id)
  {
+ 	return msm_dsim_glb.dsi[id];
 @@ -198,6 +228,7 @@
  struct dsi_bridge {
  	struct drm_bridge base;
@@ -721,7 +722,7 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
  };
  
  #define to_dsi_bridge(x) container_of(x, struct dsi_bridge, base)
-@@ -290,9 +321,37 @@
+@@ -291,12 +322,40 @@
  	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
  		return;
  
@@ -742,12 +743,12 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
  	ret = dsi_mgr_bridge_power_on(bridge);
  	if (ret) {
  		dev_err(&msm_dsi->pdev->dev, "Power on failed: %d\n", ret);
-+		return;
-+	}
-+
+ 		return;
+ 	}
+ 
 +	if (msm_dsi_manager_uses_bonded_cmd()) {
 +		/*
-+		 * Defer video enable to bridge .enable, which runs after panel
++		 * Defer video enable to bridge .atomic_enable, which runs after panel
 +		 * preparation.  Clear the previous failed latch and mark the pair
 +		 * powered together, under the pair mutex, only after a successful
 +		 * fresh power-on.
@@ -756,16 +757,18 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +		WRITE_ONCE(dsi_bonded_cmd_failed, false);
 +		to_dsi_bridge(bridge)->powered = true;
 +		mutex_unlock(&dsi_bonded_cmd_lock);
- 		return;
- 	}
- 
-@@ -329,6 +388,91 @@
- 		if (IS_BONDED_DSI() && s_dsi)
- 			msm_dsi_host_test_pattern_en(s_dsi->host);
- 	}
-+}
++		return;
++	}
 +
-+static void dsi_mgr_bridge_enable(struct drm_bridge *bridge)
+ 	ret = msm_dsi_host_enable(host);
+ 	if (ret) {
+ 		pr_err("%s: enable host %d failed, %d\n", __func__, id, ret);
+@@ -332,6 +391,93 @@
+ 	}
+ }
+ 
++static void dsi_mgr_bridge_enable(struct drm_bridge *bridge,
++				  struct drm_atomic_commit *commit)
 +{
 +	int id = dsi_mgr_bridge_get_id(bridge);
 +	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
@@ -824,7 +827,8 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +	mutex_unlock(&dsi_bonded_cmd_lock);
 +}
 +
-+static void dsi_mgr_bridge_disable(struct drm_bridge *bridge)
++static void dsi_mgr_bridge_disable(struct drm_bridge *bridge,
++				  struct drm_atomic_commit *commit)
 +{
 +	int id = dsi_mgr_bridge_get_id(bridge);
 +	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
@@ -848,14 +852,15 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +		msm_dsi_host_disable(other_dsi->host);
 +
 +	mutex_unlock(&dsi_bonded_cmd_lock);
- }
- 
- static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge)
-@@ -349,6 +493,46 @@
- 	 */
++}
++
+ static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge,
+ 					struct drm_atomic_commit *commit)
+ {
+@@ -352,6 +498,46 @@
  	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
  		goto disable_phy;
-+
+ 
 +	if (msm_dsi_manager_uses_bonded_cmd()) {
 +		/*
 +		 * Only a previously powered master owns the IRQ-off / PLL-save /
@@ -895,19 +900,20 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +		mutex_unlock(&dsi_bonded_cmd_lock);
 +		goto disable_phy;
 +	}
- 
++
  	ret = msm_dsi_host_disable(host);
  	if (ret)
-@@ -447,6 +631,8 @@
- static const struct drm_bridge_funcs dsi_mgr_bridge_funcs = {
+ 		pr_err("%s: host %d disable failed, %d\n", __func__, id, ret);
+@@ -452,6 +638,8 @@
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
  	.attach = dsi_mgr_bridge_attach,
- 	.pre_enable = dsi_mgr_bridge_pre_enable,
-+	.enable = dsi_mgr_bridge_enable,
-+	.disable = dsi_mgr_bridge_disable,
- 	.post_disable = dsi_mgr_bridge_post_disable,
+ 	.atomic_pre_enable = dsi_mgr_bridge_pre_enable,
++	.atomic_enable = dsi_mgr_bridge_enable,
++	.atomic_disable = dsi_mgr_bridge_disable,
+ 	.atomic_post_disable = dsi_mgr_bridge_post_disable,
  	.mode_set = dsi_mgr_bridge_mode_set,
  	.mode_valid = dsi_mgr_bridge_mode_valid,
-@@ -488,6 +674,102 @@
+@@ -493,6 +681,102 @@
  	return 0;
  }
  
@@ -1010,11 +1016,10 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
  int msm_dsi_manager_cmd_xfer(int id, const struct mipi_dsi_msg *msg)
  {
  	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
-@@ -499,6 +781,39 @@
- 
+@@ -505,6 +789,39 @@
  	if (!msg->tx_buf || !msg->tx_len)
  		return 0;
-+
+ 
 +	if (msm_dsi_manager_uses_bonded_cmd()) {
 +		struct msm_dsi *master_dsi = dsi_mgr_get_dsi(DSI_0);
 +		struct msm_dsi *slave_dsi = dsi_mgr_get_dsi(DSI_1);
@@ -1047,10 +1052,11 @@ diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi
 +		mutex_unlock(&dsi_bonded_cmd_lock);
 +		return ret;
 +	}
- 
++
  	/* In bonded master case, panel requires the same commands sent to
  	 * both DSI links. Host issues the command trigger to both links
-@@ -540,6 +855,16 @@
+ 	 * when DSI_1 calls the cmd transfer function, no matter it happens
+@@ -545,6 +862,16 @@
  	struct msm_dsi *msm_dsi0 = dsi_mgr_get_dsi(DSI_0);
  	struct mipi_dsi_host *host = msm_dsi->host;
  
@@ -1127,12 +1133,10 @@ diff --git a/drivers/gpu/drm/msm/registers/display/dsi.xml b/drivers/gpu/drm/msm
 diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
 --- a/drivers/gpu/drm/msm/msm_gem.c
 +++ b/drivers/gpu/drm/msm/msm_gem.c
-@@ -230,6 +230,33 @@
- 	struct device *dev = msm_obj->base.dev->dev;
- 
+@@ -235,6 +235,33 @@
  	dma_unmap_sgtable(dev, msm_obj->sgt, DMA_BIDIRECTIONAL, 0);
-+}
-+
+ }
+ 
 +void msm_gem_sync_for_cpu(struct drm_gem_object *obj)
 +{
 +	struct msm_gem_object *msm_obj = to_msm_bo(obj);
@@ -1158,13 +1162,15 @@ diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
 +	 */
 +	dma_sync_sgtable_for_device(obj->dev->dev, msm_obj->sgt,
 +				    DMA_BIDIRECTIONAL);
- }
- 
++}
++
  static void update_lru_active(struct drm_gem_object *obj)
+ {
+ 	struct msm_drm_private *priv = obj->dev->dev_private;
 diff --git a/drivers/gpu/drm/msm/msm_gem.h b/drivers/gpu/drm/msm/msm_gem.h
 --- a/drivers/gpu/drm/msm/msm_gem.h
 +++ b/drivers/gpu/drm/msm/msm_gem.h
-@@ -289,6 +289,8 @@
+@@ -292,6 +292,8 @@
  void *msm_gem_get_vaddr_active(struct drm_gem_object *obj);
  void msm_gem_put_vaddr_locked(struct drm_gem_object *obj);
  void msm_gem_put_vaddr(struct drm_gem_object *obj);

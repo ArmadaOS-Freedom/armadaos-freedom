@@ -6,11 +6,11 @@
 0004-drm-msm-a6xx-Enable-IFPC-on-Adreno-740.patch
 0010-msm-resource-cleanup.patch
 0048-drm-msm-dsi-reparent-byte-pixel-src-to-xo-on-disable.patch
-0048a-drm-msm-dsi-round-byte-clock-rate-after-reparenting-to-PLL.patch
 0048b-drm-msm-dsi-fix-pll-init-in-bonded-mode.patch
 0049-drm-msm-dpu-panel-opt-in-8bpc-dither.patch
 0066-drm-msm-dpu-enable-inline-rotation.patch
 0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch
+0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch
 0069-dt-bindings-display-msm-dpu-lutdma-reg.patch
 0070-arm64-dts-qcom-dpu-lutdma-reg.patch
 0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch
@@ -21,7 +21,6 @@
 0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
 0051-gpu-panel-add-Pocket-ACE-panel-driver.patch
 0052-gpu-panel-add-Pocket-DMG-panel-driver.patch
-0053-gpu-panel-st7703-add-Pocket-DS-lower-panel.patch
 0055_Synaptics-TD4328-LCD-panel.patch
 0057_DDIC-CH13726A-panel.patch
 0059-drm-panel-add-brightness-levels-helper.patch
@@ -37,8 +36,7 @@
 
 # ============== Panel power + backlight ==============
 0058_AYN-Odin2-Mini--backlight.patch
-0060-backlight-Add-SY7758-LED-driver.patch
-0060-dt-bindings-silergy-sy7758.patch
+0060-backlight-sy7758-make-the-enable-GPIO-optional.patch
 0054-regulator-add-sgm3804-i2c-regulator-for-panel-power-.patch
 0056-backlight-aw99706-enable-hwen-before-chip-id-read.patch
 0057-backlight-aw99706-konkr-cfg7.patch
@@ -94,8 +92,6 @@
 0064-ASoC-wcd-mbhc-clear-stale-jack-report-on-mechanical-removal.patch
 0036_ASoC--qcom--sc8280xp-Add-support-for-Primary-I2S.patch
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
-0618-drm-msm-dp-dont-fail-audio-prepare-when-display-off.patch
-0619-drm-msm-map-submitqueue-priority-onto-high-low.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
 0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch
@@ -142,7 +138,6 @@
 0521-arm64-dts-qcom-sm8750-add-a-pcie-suspend-opp.patch
 0527-arm64-dts-qcom-sm8650-add-a-pcie-suspend-opp.patch
 0120-20250728_konradybcio_gpu_cc_power_requirements_reality_check.patch
-0121-pmdomain-qcom-rpmhpd-presync-floor-gmu-rails.patch
 0122-interconnect__qcom__sm8550__Enable_QoS_configuration.patch
 0200-ASoC-wcd938x-add-DMIC-DAPM-inputs.patch
 
@@ -207,18 +202,14 @@
 0302-input-touchscreen-add-sitronix-st7123.patch
 0303-hid-add-ayaneo-pocket-micro2-force-feedback.patch
 0304-ASoC-wcd938x-treat-failed-zdet-ramp-as-floating.patch
-0305-backlight-qcom-wled-always-disable-ovp-irq-at-probe.patch
 
 # ============== SM8750 (AYN Odin 3, KONKR Pocket FIT Elite) ==============
 0026-dt-bindings-arm-qcom-ids-Add-SoC-ID-for-CQ8725S.patch
 0027-soc-qcom-socinfo-Add-CQ8725S-SoC-ID.patch
-0034-arm64-dts-qcom-sm8750-Add-UART15.patch
-0033-arm64-dts-qcom-sm8750-gpu-clock-controllers.patch
-0038-arm64-dts-qcom-sm8750-add-GPU-nodes.patch
-0038a-arm64-dts-qcom-sm8750-map-A8xx-RSCC-registers.patch
 0035-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch
 0037-arm64-dts-qcom-sm8750-add-CPU-thermal-cooling.patch
-0049-drm-msm-a8xx-add-adreno-830-catalog.patch
+0038b-arm64-dts-qcom-sm8750-keep-the-A830-chip-id-0x44050000.patch
+0049c-drm-msm-a8xx-accept-the-A830-chip-id-0x44050000.patch
 0039-wifi-ath12k-add-initial-hardware-definition-for-WCN7.patch
 0040-wifi-ath12k-send-QDSS-config-when-CNSS_QDSS_CFG_MISS.patch
 0041-wifi-ath12k-disable-CNSS_QDSS_CFG_MISS_V01-for-the-W.patch
@@ -319,12 +310,9 @@
 0198-clk-qcom-gpucc-kaanapali-mark-cx-gdsc-votable.patch
 0199-clk-qcom-common-complete-runtime-suspend-on-probe.patch
 0200-clk-qcom-gxclkctl-remove-ifpc-rail-votes.patch
-0201-drm-msm-dpu-clear-pending-peripheral-flush-state.patch
 0202-drm-msm-adreno-increase-gmu-firmware-init-timeout.patch
 0203-pmdomain-qcom-rpmhpd-skip-retention-by-default.patch
 0204-drm-msm-baldur-flush-shared-ctl-once.patch
-0205-drm-msm-defer-ring-and-vm-free-with-rcu.patch
-0206-drm-msm-adreno-release-autosuspend-on-cleanup.patch
 0207-thermal-step-wise-release-cleared-trip-vote.patch
 0207a-thermal-disable-passive-trip-votes.patch
 0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch
@@ -374,7 +362,6 @@
 0712-drm-panel-add-novatek-nt36532.patch
 0713-drm-msm-dsi-bonded-trigger-on-dsi0.patch
 0714-drm-msm-dsi-bootloader-controller-phy-state.patch
-0715-drm-msm-dpu-dsc-width-round-up.patch
 0716-drm-msm-a6xx-a750-without-ifpc.patch
 0720-input-touchscreen-add-nt36532-spi.patch
 0721-input-nt36532-scan-for-the-pen-by-default.patch

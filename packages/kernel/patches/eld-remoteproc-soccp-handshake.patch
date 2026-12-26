@@ -7,9 +7,10 @@ and the final PCIe D3 gate intact. Older device trees skip the interface.
 
 Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/remoteproc/qcom_q6v5_pas.c
 ---
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
 --- a/drivers/remoteproc/qcom_q6v5_pas.c
 +++ b/drivers/remoteproc/qcom_q6v5_pas.c
-@@ -12,7 +12,9 @@
+@@ -13,7 +13,9 @@
  #include <linux/firmware.h>
  #include <linux/interconnect.h>
  #include <linux/interrupt.h>
@@ -19,9 +20,9 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
  #include <linux/kernel.h>
  #include <linux/mfd/syscon.h>
  #include <linux/module.h>
-@@ -30,6 +32,9 @@
- #include <linux/soc/qcom/smem.h>
- #include <linux/soc/qcom/smem_state.h>
+@@ -36,6 +38,9 @@
+ #include <dt-bindings/power/qcom,rpmhpd.h>
+ #include <dt-bindings/thermal/qcom,pas.h>
  
 +#include <linux/suspend.h>
 +#include <trace/events/power.h>
@@ -29,7 +30,7 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
  #include "qcom_common.h"
  #include "qcom_pil_info.h"
  #include "qcom_q6v5.h"
-@@ -127,6 +132,12 @@
+@@ -155,6 +160,12 @@
  	struct regmap *dstate;
  	u32 dstate_reg;
  	bool boot_voted;
@@ -42,7 +43,7 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
  };
  
  static void qcom_pas_segment_dump(struct rproc *rproc,
-@@ -417,12 +428,278 @@
+@@ -455,12 +466,278 @@
  	return ret;
  }
  
@@ -321,7 +322,7 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
  	if (!pas->boot_voted || !pas->dstate)
  		return 0;
  
-@@ -470,6 +747,12 @@
+@@ -508,6 +785,12 @@
  	int dtb_ret;
  	int ret;
  
@@ -334,7 +335,7 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
  	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
  	if (ret == -ETIMEDOUT)
  		dev_err(pas->dev, "timed out on wait\n");
-@@ -481,6 +764,9 @@
+@@ -519,6 +802,9 @@
  	if (ret)
  		dev_err(pas->dev, "failed to shutdown: %d\n", ret);
  
@@ -342,19 +343,19 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
 +		dev_warn(pas->dev, "SoCCP could not release handshake resources\n");
 +
  	if (pas->dtb_pas_id) {
- 		dtb_ret = qcom_scm_pas_shutdown(pas->dtb_pas_id);
+ 		dtb_ret = qcom_pas_shutdown(pas->dtb_pas_id);
  		if (dtb_ret)
-@@ -1006,6 +1292,7 @@
- 	if (ret)
- 		goto remove_ssr_sysmon;
+@@ -1116,6 +1402,7 @@
+ 	pas->bam_dmux = of_platform_device_create(node, NULL, &pdev->dev);
+ 	of_node_put(node);
  
 +	soccp_debug_init(pas);
  	return 0;
  
- remove_ssr_sysmon:
-@@ -1030,6 +1317,10 @@
- {
- 	struct qcom_pas *pas = platform_get_drvdata(pdev);
+ remove_setup_tmd:
+@@ -1147,6 +1434,10 @@
+ 	if (pas->bam_dmux)
+ 		of_platform_device_destroy(&pas->bam_dmux->dev, NULL);
  
 +	if (pas->soccp_spare) {
 +		device_remove_file(pas->dev, &dev_attr_soccp_handshake);
@@ -362,4 +363,4 @@ Link: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47fa
 +	}
  	rproc_del(pas->rproc);
  
- 	qcom_q6v5_deinit(&pas->q6v5);
+ 	if (pas->tmd_inst)

@@ -1,9 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Galih Tama <galpt@v.recipes>
 Date: Sun, 20 Sep 2026 23:10:43 +0000
-Subject: [PATCH] infinity fair: bounded-LIFO ordering with weighted quantum and expiry (cachy-7.2.6)
+Subject: [PATCH] infinity fair: bounded-LIFO ordering with weighted quantum and expiry
 
-Rebase the Infinity fair queue onto the Cachy 7.2.6 ground truth.
+Adapt the original Cachy 7.2.6 implementation to Linux 7.4's single
+run queue. Compute the quantum once per task after the hierarchy walk,
+not once per group using the previous weight. Use the remaining quantum
+for hrtick and retain it when the current task is picked again.
 
 Ordering is a bounded last-in-first-out discipline over a per-runqueue
 list with weighted quantum, expiry, preemption, yield handling, and
@@ -14,15 +17,14 @@ Weights use hierarchical load (h_load) throughout the accounting and
 quantum paths, with reweight handled through the reweight_eevdf path,
 so group shares are honored end to end.
 
-The base quantum is frozen with no sysctl, Kconfig, proc, or debugfs
-tuning knob beyond discipline-native debugfs stats. No vanilla slice
-remnants remain and the message carries no internal references.
+The base quantum is fixed at 1 ms. Debugfs reports statistics only.
 
 Signed-off-by: Galih Tama <galpt@v.recipes>
 ---
+diff --git a/include/linux/sched.h b/include/linux/sched.h
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
-@@ -601,6 +601,14 @@ struct sched_entity {
+@@ -599,6 +599,14 @@
  
  	u64				nr_migrations;
  
@@ -37,9 +39,10 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  #ifdef CONFIG_FAIR_GROUP_SCHED
  	int				depth;
  	struct sched_entity		*parent;
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
-@@ -4587,6 +4587,8 @@ static void __sched_fork(u64 clone_flags, struct task_struct *p)
+@@ -4671,6 +4671,8 @@
  	p->se.vlag			= 0;
  	p->se.rel_deadline		= 0;
  	INIT_LIST_HEAD(&p->se.group_node);
@@ -48,9 +51,10 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  
  	/* A delayed task cannot be in clone(). */
  	WARN_ON_ONCE(p->se.sched_delayed);
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
-@@ -50,6 +50,7 @@
+@@ -52,6 +52,7 @@
  #include <linux/ratelimit.h>
  #include <linux/task_work.h>
  #include <linux/rbtree_augmented.h>
@@ -58,7 +62,17 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  #include <linux/prefetch.h>
  
  #include <asm/switch_to.h>
-@@ -86,6 +87,12 @@ unsigned int sysctl_sched_base_slice			= 700000ULL;
+@@ -78,8 +79,7 @@
+ /*
+  * Default base time slice (request size r_i) for SCHED_NORMAL/SCHED_BATCH:
+  *
+- * Under EEVDF this is the request size used to compute the virtual
+- * deadline; see update_deadline().
++ * Infinity uses a separate, weighted quantum.
+  *
+  * (default: 0.70 msec * (1 + ilog(ncpus)), units: nanoseconds)
+  */
+@@ -91,6 +91,12 @@
  static unsigned int normalized_sysctl_sched_base_slice	= 700000ULL;
  #endif /* CONFIG_CACHY */
  
@@ -71,7 +85,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  #ifdef CONFIG_CACHY
  __read_mostly unsigned int sysctl_sched_migration_cost	= 400000UL;
  #else
-@@ -656,79 +663,6 @@ static inline unsigned long avg_vruntime_weight(struct cfs_rq *cfs_rq, unsigned
+@@ -663,79 +669,6 @@
  	return w;
  }
  
@@ -151,8 +165,23 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  static inline
  void update_zero_vruntime(struct cfs_rq *cfs_rq, s64 delta)
  {
-@@ -753,38 +687,8 @@ void update_zero_vruntime(struct cfs_rq *cfs_rq, s64 delta)
-  */
+@@ -746,166 +679,20 @@
+ 	cfs_rq->zero_vruntime += delta;
+ }
+ 
+-/*
+- * Specifically: avg_vruntime() + 0 must result in entity_eligible() := true
+- * For this to be so, the result of this function must have a left bias.
+- *
+- * Called in:
+- *  - place_entity()      -- before enqueue
+- *  - update_entity_lag() -- before dequeue
+- *  - update_deadline()   -- slice expiration
+- *
+- * This means it is one entry 'behind' but that puts it close enough to where
+- * the bound on entity_key() is at most two lag bounds.
+- */
++/* Retain the scheduler debug interface without EEVDF accounting. */
  u64 avg_vruntime(struct cfs_rq *cfs_rq)
  {
 -	struct sched_entity *curr = cfs_rq->curr;
@@ -187,12 +216,108 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -	update_zero_vruntime(cfs_rq, delta);
 -
 -	return cfs_rq->zero_vruntime;
+-}
+-
+-/*
+- *     \Sum (v_i - v0)*w_i
+- * V = ------------------- + v0
+- *          \Sum w_i
+- *
+- * Let W = \Sum w_i, and move v_j such that 'v_j == V', thus:
+- *
+- * V = 1/W * {(v_j - v0)*w_j + \Sum_i!=j (v_i - v0)*w_i} + v0
+- *
+- * v_j = 1/W * {(v_j - v0)*w_j + \Sum_i!=j (v_i - v0)*w_i} + v0
+- *
+- * v_j = 1/W * (v_j - v0)*w_j + 1/W * \Sum_i!=j (v_i - v0)*w_i + v0
+- *
+- * v_j - 1/W * (v_j - v0)*w_j = 1/W * \Sum_i!=j (v_i - v0)*w_i + v0
+- *
+- * v_j*W - (v_j - v0)*w_j = \Sum_i!=j (v_i - v0)*w_i + v0*W
+- *
+- * v_j*(W - w_j) + v0*w_j = \Sum_i!=j (v_i - v0)*w_i + v0*W
+- *
+- * v_j*(W - w_j) = \Sum_i!=j (v_i - v0)*w_i + v0*(W - w_j)
+- *
+- *       \Sum_i!=j (v_i - v0)*w_i
+- * v_j = ------------------------ + v0
+- *               W - w_j
+- *
+- * When v_j happens to be curr, then '\Sum_i!=j (v_i - v0)*w_i'
+- * is cfs_rq->sum_w_runtime, and 'W - w_j' is cfs_rq->sum_weight, since curr
+- * is not included in the sum.
+- */
+-static u64 ineligible_vruntime(struct cfs_rq *cfs_rq)
+-{
+-	struct sched_entity *curr = cfs_rq->curr;
+-	long weight = cfs_rq->sum_weight;
+-	s64 delta = 0;
+-
+-	if (curr && !curr->on_rq)
+-		curr = NULL;
+-
+-	if (weight) {
+-		s64 runtime = cfs_rq->sum_w_vruntime;
+-
+-		/*
+-		 * Do not add @curr to obtain the effective '- w_j' terms.
+-		 */
+-
+-		/* sign flips effective floor / ceiling */
+-		if (runtime < 0)
+-			runtime -= (weight - 1);
+-
+-		delta = div64_long(runtime, weight);
+-	}
+-
+-	return cfs_rq->zero_vruntime + delta + 1;
+-}
+-
+-static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq);
+-
+-/*
+- * lag_i = S - s_i = w_i * (V - v_i)
+- *
+- * However, since V is approximated by the weighted average of all entities it
+- * is possible -- by addition/removal/reweight to the tree -- to move V around
+- * and end up with a larger lag than we started with.
+- *
+- * Limit this to either double the slice length with a minimum of TICK_NSEC
+- * since that is the timing granularity.
+- *
+- * EEVDF gives the following limit for a steady state system:
+- *
+- *   -r_max < lag < max(r_max, q)
+- */
+-static s64 entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se, u64 avruntime)
+-{
+-	u64 max_slice = cfs_rq_max_slice(cfs_rq) + TICK_NSEC;
+-	s64 vlag, limit;
+-
+-	vlag = avruntime - se->vruntime;
+-	limit = calc_delta_fair(max_slice, se);
+-
+-	return clamp(vlag, -limit, limit);
 +	(void)cfs_rq;
 +	return 0;
  }
  
- static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq);
-@@ -832,18 +736,9 @@ static s64 entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se, u64 avrunt
+-/*
+- * Delayed dequeue aims to reduce the negative lag of a dequeued task. While
+- * updating the lag of an entity, check that negative lag didn't increase
+- * during the delayed dequeue period which would be unfair.
+- * Similarly, check that the entity didn't gain positive lag when DELAY_ZERO
+- * is set.
+- *
+- * Return true if the vlag has been modified. Specifically:
+- *
+- *   se->vlag != avg_vruntime() - se->vruntime
+- *
+- * This can be due to clamping in entity_lag() or clamping due to
+- * sched_delayed. Either way, when vlag is modified and the entity is
+- * retained, the tree needs to be adjusted.
+- */
++/* Infinity does not carry virtual lag across dequeues. */
  static __always_inline
  bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
  {
@@ -214,9 +339,60 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  /*
-@@ -1009,16 +904,29 @@ RB_DECLARE_CALLBACKS(static, min_vruntime_cb, struct sched_entity,
+@@ -975,68 +762,32 @@
+ 	return vruntime_eligible(cfs_rq, se->vruntime);
+ }
+ 
+-static inline u64 cfs_rq_min_slice(struct cfs_rq *cfs_rq)
+-{
+-	struct sched_entity *root = __pick_root_entity(cfs_rq);
+-	struct sched_entity *curr = cfs_rq->curr;
+-	u64 min_slice = ~0ULL;
+-
+-	if (curr && curr->on_rq)
+-		min_slice = curr->slice;
+-
+-	if (root)
+-		min_slice = min(min_slice, root->min_slice);
+-
+-	return min_slice;
+-}
+-
+-static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq)
+-{
+-	struct sched_entity *root = __pick_root_entity(cfs_rq);
+-	struct sched_entity *curr = cfs_rq->curr;
+-	u64 max_slice = 0ULL;
+-
+-	if (curr && curr->on_rq)
+-		max_slice = curr->slice;
+-
+-	if (root)
+-		max_slice = max(max_slice, root->max_slice);
+-
+-	return max_slice;
+-}
+-
+-static inline bool __entity_less(struct rb_node *a, const struct rb_node *b)
+-{
+-	return entity_before(__node_2_se(a), __node_2_se(b));
+-}
+-
+-/* min() for wrapping vruntimes */
+-static inline u64 __min_vruntime(u64 a, u64 b)
+-{
+-	return vruntime_cmp(a, "<", b) ? a : b;
+-}
+-
+-RB_DECLARE_CALLBACKS(static, min_vruntime_cb,
+-		     struct sched_entity, run_node,
+-		     RB_AUG(vruntime, min_vruntime, __min_vruntime),
+-		     RB_AUG(slice, min_slice, min),
+-		     RB_AUG(slice, max_slice, max));
+-
  /*
-  * Enqueue an entity into the rb-tree:
+- * Enqueue an entity into the rb-tree:
++ * Queue a task on its CPU root list.
   */
 -static void __enqueue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 +static void __enqueue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
@@ -228,14 +404,15 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -	sum_w_vruntime_add(cfs_rq, se);
 -	se->min_vruntime = se->vruntime;
 -	se->min_slice = se->slice;
--	rb_add_augmented_cached(&se->run_node, &cfs_rq->tasks_timeline,
--				__entity_less, &min_vruntime_cb);
+-	se->max_slice = se->slice;
 +	if ((flags & ENQUEUE_HEAD) || cfs_rq->curr == se) {
 +		list_add(&se->inf_node, &cfs_rq->inf_list);
 +		cfs_rq->inf_exempt_inserts++;
 +	} else {
 +		u32 seq = cfs_rq->inf_seq++;
-+
+ 
+-	rb_add_augmented_cached(&se->run_node, &cfs_rq->tasks_timeline,
+-				__entity_less, &min_vruntime_cb);
 +		if (seq == (u32)-1 || (seq & 7) == 7) {
 +			/* Keep in sync with put_prev_entity() hog rotation. */
 +			/* No shared helper by design: hot-path shape freeze. */
@@ -250,7 +427,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  static void __dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
-@@ -1026,9 +934,14 @@ static void __dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+@@ -1044,9 +795,14 @@
  	WARN_ON_ONCE(&rq_of(cfs_rq)->cfs != cfs_rq);
  	WARN_ON_ONCE(!entity_is_task(se));
  
@@ -268,10 +445,20 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  struct sched_entity *__pick_root_entity(struct cfs_rq *cfs_rq)
-@@ -1061,35 +974,25 @@ struct sched_entity *__pick_first_entity(struct cfs_rq *cfs_rq)
-  */
- static inline void set_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
- {
+@@ -1069,145 +825,23 @@
+ 	return __node_2_se(left);
+ }
+ 
+-/*
+- * Set the vruntime up to which an entity can run before looking
+- * for another entity to pick.
+- * In case of run to parity, we use the shortest slice of the enqueued
+- * entities to set the protected period.
+- * When run to parity is disabled, we give a minimum quantum to the running
+- * entity to ensure progress.
+- */
+-static inline void set_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
+-{
 -	u64 slice = normalized_sysctl_sched_base_slice;
 -	u64 vprot = se->deadline;
 -
@@ -279,40 +466,60 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -		slice = cfs_rq_min_slice(cfs_rq);
 -
 -	slice = min(slice, se->slice);
--	if (slice != se->slice)
+-
+-	/* If there are shorter slices than se's one */
+-	if (slice != se->slice) {
 -		vprot = min_vruntime(vprot, se->vruntime + calc_delta_fair(slice, se));
+-		if (sched_feat(PREEMPT_SHORT))
+-			vprot = min_vruntime(vprot, ineligible_vruntime(cfs_rq));
+-	}
 -
 -	se->vprot = vprot;
-+	(void)cfs_rq;
-+	(void)se;
- }
- 
- static inline void update_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
- {
--	u64 slice = cfs_rq_min_slice(cfs_rq);
+-}
 -
--	se->vprot = min_vruntime(se->vprot, se->vruntime + calc_delta_fair(slice, se));
-+	(void)cfs_rq;
-+	(void)se;
- }
- 
- static inline bool protect_slice(struct sched_entity *se)
- {
+-static inline void update_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
+-{
+-	u64 vruntime = min_vruntime(se->vruntime, avg_vruntime(cfs_rq));
+-	u64 slice = cfs_rq_min_slice(cfs_rq);
+-	u64 vprot = min_vruntime(se->vprot, vruntime + calc_delta_fair(slice, se));
+-
+-	if (sched_feat(PREEMPT_SHORT) && slice != se->slice)
+-		vprot = min_vruntime(vprot, ineligible_vruntime(cfs_rq));
+-
+-	se->vprot = vprot;
+-}
+-
+-static inline bool protect_slice(struct sched_entity *se)
+-{
 -	return vruntime_cmp(se->vruntime, "<", se->vprot);
-+	(void)se;
-+	return false;
- }
- 
- static inline void cancel_protect_slice(struct sched_entity *se)
- {
+-}
+-
+-static inline void cancel_protect_slice(struct sched_entity *se)
+-{
 -	if (protect_slice(se))
 -		se->vprot = se->vruntime;
-+	(void)se;
- }
- 
- /*
-@@ -1113,73 +1016,20 @@ static inline void cancel_protect_slice(struct sched_entity *se)
-  */
+-}
+-
+-/*
+- * Earliest Eligible Virtual Deadline First
+- *
+- * In order to provide latency guarantees for different request sizes
+- * EEVDF selects the best runnable task from two criteria:
+- *
+- *  1) the task must be eligible (must be owed service)
+- *
+- *  2) from those tasks that meet 1), we select the one
+- *     with the earliest virtual deadline.
+- *
+- * We can do this in O(log n) time due to an augmented RB-tree. The
+- * tree keeps the entries sorted on deadline, but also functions as a
+- * heap based on the vruntime by keeping:
+- *
+- *  se->min_vruntime = min(se->vruntime, se->{left,right}->min_vruntime)
+- *
+- * Which allows tree pruning through eligibility.
+- */
++/* Prefer the queued head, falling back to a still runnable donor. */
  static struct sched_entity *pick_eevdf(struct cfs_rq *cfs_rq, bool protect)
  {
 -	struct rb_node *node = cfs_rq->tasks_timeline.rb_root.rb_node;
@@ -349,11 +556,12 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -		best = se;
 -		goto found;
 -	}
--
+ 
 -	/* Heap search for the EEVD entity */
 -	while (node) {
 -		struct rb_node *left = node->rb_left;
--
++	(void)protect;
+ 
 -		/*
 -		 * Eligible entities in left subtree are always better
 -		 * choices, since they have earlier deadlines.
@@ -363,10 +571,9 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -			node = left;
 -			continue;
 -		}
- 
+-
 -		se = __node_2_se(node);
-+	(void)protect;
- 
+-
 -		/*
 -		 * The left subtree either is empty or has no eligible
 -		 * entity, so check the current node since it is the one
@@ -393,10 +600,16 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  struct sched_entity *__pick_last_entity(struct cfs_rq *cfs_rq)
-@@ -1215,27 +1065,9 @@ static void clear_buddies(struct cfs_rq *cfs_rq, struct sched_entity *se);
-  */
- static bool update_deadline(struct cfs_rq *cfs_rq, struct sched_entity *se)
- {
+@@ -1237,35 +871,6 @@
+ 
+ static void clear_buddies(struct cfs_rq *cfs_rq, struct sched_entity *se);
+ 
+-/*
+- * XXX: strictly: vd_i += N*r_i/w_i such that: vd_i > ve_i
+- * this is probably good enough.
+- */
+-static bool update_deadline(struct cfs_rq *cfs_rq, struct sched_entity *se)
+-{
 -	if (vruntime_cmp(se->vruntime, "<", se->deadline))
 -		return false;
 -
@@ -418,13 +631,12 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -	 * The task has consumed its request, reschedule.
 -	 */
 -	return true;
-+	(void)cfs_rq;
-+	(void)se;
-+	return false;
- }
- 
+-}
+-
  #include "pelt.h"
-@@ -1969,7 +1801,6 @@ static void update_curr(struct cfs_rq *cfs_rq)
+ 
+ static int select_idle_sibling(struct task_struct *p, int prev_cpu, int cpu, int sync);
+@@ -2192,7 +1797,6 @@
  	struct sched_entity *curr = cfs_rq->h_curr;
  	struct rq *rq = rq_of(cfs_rq);
  	s64 delta_exec;
@@ -432,7 +644,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  
  	if (unlikely(!curr))
  		return;
-@@ -1985,9 +1816,6 @@ static void update_curr(struct cfs_rq *cfs_rq)
+@@ -2208,9 +1812,6 @@
  
  	cfs_rq = &rq->cfs;
  
@@ -442,7 +654,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  	/*
  	 * If the fair_server is active, we need to account for the
  	 * fair_server time whether or not the task is running on
-@@ -2003,7 +1831,12 @@ static void update_curr(struct cfs_rq *cfs_rq)
+@@ -2226,7 +1827,12 @@
  	if (cfs_rq->h_nr_queued == 1)
  		return;
  
@@ -456,7 +668,114 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  		resched_curr_lazy(rq);
  		clear_buddies(cfs_rq, curr);
  	}
-@@ -4651,40 +4484,22 @@ static void reweight_eevdf(struct cfs_rq *cfs_rq, struct sched_entity *se,
+@@ -4776,147 +4382,26 @@
+ 		    se_weight(se) * -se->avg.load_sum);
+ }
+ 
+-static void
+-rescale_entity(struct sched_entity *se, unsigned long weight, bool rel_vprot)
+-{
+-	long old_weight = se->h_load.weight;
+-
+-	/*
+-	 * VRUNTIME
+-	 * --------
+-	 *
+-	 * COROLLARY #1: The virtual runtime of the entity needs to be
+-	 * adjusted if re-weight at !0-lag point.
+-	 *
+-	 * Proof: For contradiction assume this is not true, so we can
+-	 * re-weight without changing vruntime at !0-lag point.
+-	 *
+-	 *             Weight	VRuntime   Avg-VRuntime
+-	 *     before    w          v            V
+-	 *      after    w'         v'           V'
+-	 *
+-	 * Since lag needs to be preserved through re-weight:
+-	 *
+-	 *	lag = (V - v)*w = (V'- v')*w', where v = v'
+-	 *	==>	V' = (V - v)*w/w' + v		(1)
+-	 *
+-	 * Let W be the total weight of the entities before reweight,
+-	 * since V' is the new weighted average of entities:
+-	 *
+-	 *	V' = (WV + w'v - wv) / (W + w' - w)	(2)
+-	 *
+-	 * by using (1) & (2) we obtain:
+-	 *
+-	 *	(WV + w'v - wv) / (W + w' - w) = (V - v)*w/w' + v
+-	 *	==> (WV-Wv+Wv+w'v-wv)/(W+w'-w) = (V - v)*w/w' + v
+-	 *	==> (WV - Wv)/(W + w' - w) + v = (V - v)*w/w' + v
+-	 *	==>	(V - v)*W/(W + w' - w) = (V - v)*w/w' (3)
+-	 *
+-	 * Since we are doing at !0-lag point which means V != v, we
+-	 * can simplify (3):
+-	 *
+-	 *	==>	W / (W + w' - w) = w / w'
+-	 *	==>	Ww' = Ww + ww' - ww
+-	 *	==>	W * (w' - w) = w * (w' - w)
+-	 *	==>	W = w	(re-weight indicates w' != w)
+-	 *
+-	 * So the cfs_rq contains only one entity, hence vruntime of
+-	 * the entity @v should always equal to the cfs_rq's weighted
+-	 * average vruntime @V, which means we will always re-weight
+-	 * at 0-lag point, thus breach assumption. Proof completed.
+-	 *
+-	 *
+-	 * COROLLARY #2: Re-weight does NOT affect weighted average
+-	 * vruntime of all the entities.
+-	 *
+-	 * Proof: According to corollary #1, Eq. (1) should be:
+-	 *
+-	 *	(V - v)*w = (V' - v')*w'
+-	 *	==>    v' = V' - (V - v)*w/w'		(4)
+-	 *
+-	 * According to the weighted average formula, we have:
+-	 *
+-	 *	V' = (WV - wv + w'v') / (W - w + w')
+-	 *	   = (WV - wv + w'(V' - (V - v)w/w')) / (W - w + w')
+-	 *	   = (WV - wv + w'V' - Vw + wv) / (W - w + w')
+-	 *	   = (WV + w'V' - Vw) / (W - w + w')
+-	 *
+-	 *	==>  V'*(W - w + w') = WV + w'V' - Vw
+-	 *	==>	V' * (W - w) = (W - w) * V	(5)
+-	 *
+-	 * If the entity is the only one in the cfs_rq, then reweight
+-	 * always occurs at 0-lag point, so V won't change. Or else
+-	 * there are other entities, hence W != w, then Eq. (5) turns
+-	 * into V' = V. So V won't change in either case, proof done.
+-	 *
+-	 *
+-	 * So according to corollary #1 & #2, the effect of re-weight
+-	 * on vruntime should be:
+-	 *
+-	 *	v' = V' - (V - v) * w / w'		(4)
+-	 *	   = V  - (V - v) * w / w'
+-	 *	   = V  - vl * w / w'
+-	 *	   = V  - vl'
+-	 */
+-	se->vlag = div64_long(se->vlag * old_weight, weight);
+-
+-	/*
+-	 * DEADLINE
+-	 * --------
+-	 *
+-	 * When the weight changes, the virtual time slope changes and
+-	 * we should adjust the relative virtual deadline accordingly.
+-	 *
+-	 *	d' = v' + (d - v)*w/w'
+-	 *	   = V' - (V - v)*w/w' + (d - v)*w/w'
+-	 *	   = V  - (V - v)*w/w' + (d - v)*w/w'
+-	 *	   = V  + (d - V)*w/w'
+-	 */
+-	if (se->rel_deadline)
+-		se->deadline = div64_long(se->deadline * old_weight, weight);
+-
+-	if (rel_vprot)
+-		se->vprot = div64_long(se->vprot * old_weight, weight);
+-}
+-
+ static void reweight_eevdf(struct cfs_rq *cfs_rq, struct sched_entity *se,
  			   unsigned long weight, bool on_rq)
  {
  	bool curr = cfs_rq->curr == se;
@@ -499,7 +818,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  		cfs_rq->h_nr_queued++;
  	}
  }
-@@ -6114,141 +5929,9 @@ void __setparam_fair(struct task_struct *p, const struct sched_attr *attr)
+@@ -6346,149 +5831,9 @@
  static void
  place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  {
@@ -584,12 +903,20 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -		load = cfs_rq->sum_weight;
 -		if (curr && curr->on_rq)
 -			load += avg_vruntime_weight(cfs_rq, curr->h_load.weight);
--
--		weight = avg_vruntime_weight(cfs_rq, se->h_load.weight);
--		lag *= load + weight;
 -		if (WARN_ON_ONCE(!load))
 -			load = 1;
--		lag = div64_long(lag, load);
+-
+-		weight = avg_vruntime_weight(cfs_rq, se->h_load.weight);
+-
+-		/*
+-		 * Rewrite, because the product (W + w_i)*vl'_i might
+-		 * overflow s64:
+-		 *
+-		 *   vl_i = (W + w_i)*vl'_i / W
+-		 *        = (W*vl'_i + w_i*vl'_i) / W
+-		 *        = vl'_i + w_i*vl'_i/W
+-		 */
+-		lag += div64_long(lag * weight, load);
 -
 -		/*
 -		 * A heavy entity (relative to the tree) will pull the
@@ -644,45 +971,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  static void check_enqueue_throttle(struct cfs_rq *cfs_rq);
-@@ -6439,6 +6122,37 @@ set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
- 	}
- 
- 	se->prev_sum_exec_runtime = se->sum_exec_runtime;
-+
-+	/*
-+	 * Infinity admission quantum, proportional to hierarchical share:
-+	 * q = INFINITY_Q_BASE_NS * w / W, with w = se->h_load.weight and
-+	 * W = root inf_w_sum + w. Only the root (&rq->cfs) tracks
-+	 * contenders, so the normalizer is root-scoped; list position
-+	 * stays per-level. h_load only, O(1), u64 math.
-+	 */
-+	{
-+		struct cfs_rq *root_cfs = &rq_of(cfs_rq)->cfs;
-+		unsigned long w = se->h_load.weight;
-+		unsigned long W = root_cfs->inf_w_sum + w;
-+		u64 q;
-+
-+		if (!W)
-+			W = 1;
-+		q = div_u64(INFINITY_Q_BASE_NS * (u64)w, (u64)W);
-+		if (!q)
-+			q = 1;
-+		se->inf_slice_rem = q;
-+		root_cfs->inf_quantum_last = q;
-+		if (!root_cfs->inf_quantum_min && !root_cfs->inf_quantum_max) {
-+			root_cfs->inf_quantum_min = q;
-+			root_cfs->inf_quantum_max = q;
-+		} else {
-+			if (q < root_cfs->inf_quantum_min)
-+				root_cfs->inf_quantum_min = q;
-+			if (q > root_cfs->inf_quantum_max)
-+				root_cfs->inf_quantum_max = q;
-+		}
-+	}
- }
- 
- static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags);
-@@ -6450,6 +6164,8 @@ pick_next_entity(struct rq *rq, bool protect)
+@@ -6696,6 +6041,8 @@
  	struct sched_entity *se;
  
  	se = pick_eevdf(cfs_rq, protect);
@@ -691,7 +980,35 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  	if (se->sched_delayed) {
  		__dequeue_task(rq, task_of(se), DEQUEUE_SLEEP | DEQUEUE_DELAYED);
  		/*
-@@ -7855,7 +7571,7 @@ requeue_delayed_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+@@ -7966,7 +7313,6 @@
+ 	struct sched_entity *se = &p->se;
+ 	unsigned long scale = 1024;
+ 	unsigned long util = 0;
+-	u64 vdelta;
+ 	u64 delta;
+ 
+ 	WARN_ON_ONCE(task_rq(p) != rq);
+@@ -7974,16 +7320,13 @@
+ 	if (rq->cfs.h_nr_queued <= 1)
+ 		return;
+ 
+-	/*
+-	 * Compute time until virtual deadline
+-	 */
+-	vdelta = se->deadline - se->vruntime;
+-	if ((s64)vdelta < 0) {
++	/* Infinity accounts service in nanoseconds, not virtual deadlines. */
++	delta = se->inf_slice_rem;
++	if (!delta) {
+ 		if (task_current_donor(rq, p))
+ 			resched_curr(rq);
+ 		return;
+ 	}
+-	delta = (se->h_load.weight * vdelta) / NICE_0_LOAD;
+ 
+ 	/*
+ 	 * Correct for instantaneous load of other classes.
+@@ -8099,7 +7442,7 @@
  			__dequeue_entity(cfs_rq, se);
  		place_entity(cfs_rq, se, 0);
  		if (se != cfs_rq->curr)
@@ -700,7 +1017,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  		cfs_rq->h_nr_queued++;
  	}
  
-@@ -7957,7 +7673,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -8217,7 +7560,7 @@
  	if (!curr) {
  		reweight_eevdf(cfs_rq, se, weight, false);
  		place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
@@ -709,7 +1026,90 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  	}
  
  	if (!rq_h_nr_queued && rq->cfs.h_nr_queued)
-@@ -9908,11 +9624,10 @@ preempt_sync(struct rq *rq, int wake_flags,
+@@ -10147,94 +9490,15 @@
+ 	set_task_max_allowed_capacity(p);
+ }
+ 
+-enum preempt_wakeup_action {
+-	PREEMPT_WAKEUP_NONE,	/* No preemption. */
+-	PREEMPT_WAKEUP_SHORT,	/* Ignore slice protection. */
+-	PREEMPT_WAKEUP_PICK,	/* Let pick_eevdf() decide. */
+-	PREEMPT_WAKEUP_RESCHED,	/* Force reschedule. */
+-};
+-
+-static inline bool set_preempt_buddy(struct cfs_rq *cfs_rq, struct sched_entity *pse)
+-{
+-	/*
+-	 * Keep existing buddy if the deadline is sooner than pse.
+-	 * The older buddy may be cache cold and completely unrelated
+-	 * to the current wakeup but that is unpredictable where as
+-	 * obeying the deadline is more in line with EEVDF objectives.
+-	 */
+-	if (cfs_rq->next && entity_before(cfs_rq->next, pse))
+-		return false;
+-
+-	set_next_buddy(cfs_rq, pse);
+-	return true;
+-}
+-
+-static inline bool set_short_buddy(struct cfs_rq *cfs_rq, struct sched_entity *pse)
+-{
+-	if (cfs_rq->next) {
+-		if (cfs_rq->next->slice < pse->slice)
+-			return false;
+-
+-		if (cfs_rq->next->slice == pse->slice &&
+-		    entity_before(cfs_rq->next, pse))
+-			return false;
+-	}
+-
+-	set_next_buddy(cfs_rq, pse);
+-	return true;
+-}
+-
+-/*
+- * WF_SYNC|WF_TTWU indicates the waker expects to sleep but it is not
+- * strictly enforced because the hint is either misunderstood or
+- * multiple tasks must be woken up.
+- */
+-static inline enum preempt_wakeup_action
+-preempt_sync(struct rq *rq, int wake_flags,
+-	     struct sched_entity *pse, struct sched_entity *se)
+-{
+-	u64 threshold, delta;
+-
+-	/*
+-	 * WF_SYNC without WF_TTWU is not expected so warn if it happens even
+-	 * though it is likely harmless.
+-	 */
+-	WARN_ON_ONCE(!(wake_flags & WF_TTWU));
+-
+-	threshold = sysctl_sched_migration_cost;
+-	delta = rq_clock_task(rq) - se->exec_start;
+-	if ((s64)delta < 0)
+-		delta = 0;
+-
+-	/*
+-	 * WF_RQ_SELECTED implies the tasks are stacking on a CPU when they
+-	 * could run on other CPUs. Reduce the threshold before preemption is
+-	 * allowed to an arbitrary lower value as it is more likely (but not
+-	 * guaranteed) the waker requires the wakee to finish.
+-	 */
+-	if (wake_flags & WF_RQ_SELECTED)
+-		threshold >>= 2;
+-
+-	/*
+-	 * As WF_SYNC is not strictly obeyed, allow some runtime for batch
+-	 * wakeups to be issued.
+-	 */
+-	if (entity_before(pse, se) && delta >= threshold)
+-		return PREEMPT_WAKEUP_RESCHED;
+-
+-	return PREEMPT_WAKEUP_NONE;
+-}
+-
+ /*
+  * Preempt the current task with a newly woken task if needed:
   */
  static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_flags)
  {
@@ -723,7 +1123,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  
  	/*
  	 * XXX Getting preempted by higher class, try and find idle CPU?
-@@ -9949,43 +9664,12 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
+@@ -10271,105 +9535,35 @@
  	if (!sched_feat(WAKEUP_PREEMPTION))
  		return;
  
@@ -732,29 +1132,34 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -	cse_is_idle = se_is_idle(se);
 -	pse_is_idle = se_is_idle(pse);
 -
+-	nse = se;
 -	/*
 -	 * Preempt an idle entity in favor of a non-idle entity (and don't preempt
 -	 * in the inverse case).
 -	 */
--	if (cse_is_idle && !pse_is_idle) {
--		/*
--		 * When non-idle entity preempt an idle entity,
--		 * don't give idle entity slice protection.
--		 */
--		preempt_action = PREEMPT_WAKEUP_SHORT;
+-	if (cse_is_idle && !pse_is_idle)
 -		goto preempt;
--	}
+-
+-	update_curr_fair(rq);
 -
 -	if (cse_is_idle != pse_is_idle)
--		return;
+-		goto update;
 -
  	/*
  	 * BATCH and IDLE tasks do not preempt others.
  	 */
  	if (unlikely(!normal_policy(p->policy)))
- 		return;
+-		goto update;
++		return;
  
--	update_curr_fair(rq);
+ 	/*
+-	 * Do not preempt for tasks that are sched_delayed as it would violate
+-	 * EEVDF to forcibly queue an ineligible task.
++	 * Delayed tasks are not runnable.
+ 	 */
+ 	if (pse->sched_delayed)
+-		goto update;
+-
 -	/*
 -	 * If @p has a shorter slice than current and @p is eligible, override
 -	 * current's slice protection in order to allow preemption.
@@ -763,18 +1168,18 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -		preempt_action = PREEMPT_WAKEUP_SHORT;
 -		goto pick;
 -	}
--
++		return;
+ 
  	/*
  	 * Ignore wakee preemption on WF_FORK as it is less likely that
- 	 * there is shared data as exec often follow fork. Do not
-@@ -9995,53 +9679,16 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
- 	if ((wake_flags & WF_FORK) || pse->sched_delayed)
- 		return;
+ 	 * there is shared data as exec often follow fork.
+ 	 */
+ 	if (wake_flags & WF_FORK)
+-		goto update;
++		return;
  
 -	/* Prefer picking wakee soon if appropriate. */
--	if (sched_feat(NEXT_BUDDY) &&
--	    set_preempt_buddy(cfs_rq, wake_flags, pse, se)) {
--
+-	if (sched_feat(NEXT_BUDDY) && set_preempt_buddy(cfs_rq, pse)) {
 -		/*
 -		 * Decide whether to obey WF_SYNC hint for a new buddy. Old
 -		 * buddies are ignored as they may not be relevant to the
@@ -806,28 +1211,41 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -		/* If @p has become the most eligible task, force preemption */
 -		if (nse == pse)
 -			goto preempt;
--	}
--
--	if (sched_feat(RUN_TO_PARITY))
--		update_protect_slice(cfs_rq, se);
--
--	return;
--
--preempt:
--	if (preempt_action == PREEMPT_WAKEUP_SHORT) {
--		cancel_protect_slice(se);
--		clear_buddies(cfs_rq, se);
 +	head = list_first_entry(&cfs_rq->inf_list, struct sched_entity, inf_node);
 +	if (head == pse) {
 +		cfs_rq->inf_head_preempts++;
 +		resched_curr_lazy(rq);
  	}
 -
+-	/*
+-	 * If @p is eligible but not the next task to run then cancel protection
+-	 * to prevent large scheduling latency
+-	 */
+-	if (preempt_action == PREEMPT_WAKEUP_SHORT && entity_eligible(cfs_rq, pse))
+-		goto preempt;
+-update:
+-	if (sched_feat(RUN_TO_PARITY))
+-		update_protect_slice(cfs_rq, se);
+-
+-	return;
+-
+-preempt:
+-	cancel_protect_slice(se);
+-
+-	if (preempt_action == PREEMPT_WAKEUP_SHORT)
+-		set_short_buddy(cfs_rq, pse);
+-
 -	resched_curr_lazy(rq);
  }
  
  struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
-@@ -10136,8 +9783,23 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
+@@ -10459,13 +9653,28 @@
+ 		se = parent_entity(se);
+ 	}
+ 
+-	/* Put 'current' back into the tree. */
++	/* Put 'current' back on the root list. */
+ 	cfs_rq = &rq->cfs;
  	se = &prev->se;
  	WARN_ON_ONCE(cfs_rq->curr != se);
  	cfs_rq->curr = NULL;
@@ -853,7 +1271,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  /*
-@@ -10169,28 +9831,28 @@ static void yield_task_fair(struct rq *rq)
+@@ -10497,28 +9706,28 @@
  	 */
  	rq_clock_skip_update(rq);
  
@@ -865,14 +1283,15 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 -	 * end up in a loop where the core scheduler picks the yielding task,
 -	 * which yields immediately again; without the condition the vruntime
 -	 * ends up quickly running away.
-+	 * Yield relies on expiry plus put_prev_entity() rotation: the
-+	 * running donor is cfs_rq->curr with an empty inf_node, so no
-+	 * list move can fire here.
- 	 */
+-	 */
 -	if (entity_eligible(cfs_rq, se)) {
 -		se->vruntime = se->deadline;
 -		update_deadline(cfs_rq, se);
 -	}
++	 * Yield relies on expiry plus put_prev_entity() rotation: the
++	 * running donor is cfs_rq->curr with an empty inf_node, so no
++	 * list move can fire here.
++	 */
  }
  
  static bool yield_to_task_fair(struct rq *rq, struct task_struct *p)
@@ -892,7 +1311,48 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  	/* Tell the scheduler that we'd really like se to run next. */
  	set_next_buddy(&task_rq(p)->cfs, se);
  
-@@ -15208,6 +14870,20 @@ void init_cfs_rq(struct cfs_rq *cfs_rq)
+@@ -15627,6 +14836,26 @@
+ 	}
+ }
+ 
++/* Only tasks compete on the CPU root queue. Its sum excludes current. */
++static void infinity_set_quantum(struct cfs_rq *cfs_rq, struct sched_entity *se)
++{
++	unsigned long w = se->h_load.weight;
++	unsigned long W = cfs_rq->inf_w_sum + w;
++	u64 q;
++
++	if (!W)
++		W = 1;
++	q = div_u64(INFINITY_Q_BASE_NS * (u64)w, (u64)W);
++	if (!q)
++		q = 1;
++	se->inf_slice_rem = q;
++	cfs_rq->inf_quantum_last = q;
++	if (!cfs_rq->inf_quantum_min || q < cfs_rq->inf_quantum_min)
++		cfs_rq->inf_quantum_min = q;
++	if (q > cfs_rq->inf_quantum_max)
++		cfs_rq->inf_quantum_max = q;
++}
++
+ static void set_next_task_fair(struct rq *rq, struct task_struct *p, enum snt_e type)
+ {
+ 	struct sched_entity *se = &p->se;
+@@ -15664,11 +14893,9 @@
+ 	se = &p->se;
+ 	cfs_rq->curr = se;
+ 
+-	if (on_rq) {
++	if (on_rq)
+ 		reweight_eevdf(cfs_rq, se, weight, se->on_rq);
+-		if (first)
+-			set_protect_slice(cfs_rq, se);
+-	}
++	infinity_set_quantum(cfs_rq, se);
+ 
+ 	if (task_on_rq_queued(p)) {
+ 		/*
+@@ -15701,6 +14928,20 @@
  	cfs_rq->tasks_timeline = RB_ROOT_CACHED;
  	cfs_rq->zero_vruntime = (u64)(-(1LL << 20));
  	raw_spin_lock_init(&cfs_rq->removed.lock);
@@ -913,7 +1373,7 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  }
  
  #ifdef CONFIG_FAIR_GROUP_SCHED
-@@ -15335,6 +15011,8 @@ void init_tg_cfs_entry(struct task_group *tg, struct cfs_rq *cfs_rq,
+@@ -15829,6 +15070,8 @@
  	/* guarantee group entities always have weight */
  	update_load_set(&se->load, NICE_0_LOAD);
  	se->parent = parent;
@@ -921,8 +1381,8 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
 +	se->inf_slice_rem = 0;
  }
  
- static DEFINE_MUTEX(shares_mutex);
-@@ -15532,6 +15210,300 @@ void print_cfs_stats(struct seq_file *m, int cpu)
+ static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
+@@ -16040,6 +15283,300 @@
  	rcu_read_unlock();
  }
  
@@ -1223,9 +1683,10 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  #ifdef CONFIG_NUMA_BALANCING
  void show_numa_stats(struct task_struct *p, struct seq_file *m)
  {
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
 --- a/kernel/sched/sched.h
 +++ b/kernel/sched/sched.h
-@@ -737,6 +737,26 @@ struct cfs_rq {
+@@ -744,6 +744,26 @@
  	u64			last_h_load_update;
  	struct sched_entity	*h_load_next;
  
@@ -1252,9 +1713,10 @@ Signed-off-by: Galih Tama <galpt@v.recipes>
  	struct rq		*rq;	/* CPU runqueue to which this cfs_rq is attached */
  
  	/*
+diff --git a/init/init_task.c b/init/init_task.c
 --- a/init/init_task.c
 +++ b/init/init_task.c
-@@ -128,6 +128,7 @@ struct task_struct init_task
+@@ -128,6 +128,7 @@
  	},
  	.se		= {
  		.group_node 	= LIST_HEAD_INIT(init_task.se.group_node),
