@@ -454,3 +454,5 @@ eld-llcc-reserve-sm8750-island1.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 eld-clk-rpmh-initial-sleep-vote.patch
 eld-sm8750-bcm-sleep-votes.patch
+eld-power-supply-battmgr-diagnostics.patch
+eld-power-supply-battmgr-elden-dual-gauge.patch
