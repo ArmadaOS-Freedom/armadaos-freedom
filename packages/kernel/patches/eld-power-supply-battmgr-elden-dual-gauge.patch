@@ -1,0 +1,174 @@
+Subject: [PATCH] power: supply: qcom_battmgr: read Elden dual fuel gauges
+
+Expose TB322FC HQ gauge telemetry on demand. Reuse the serialized
+vendor GET channel and match replies by property, independently of
+the opt-in USB current override. Leave standard battery policy intact.
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -341,9 +341,10 @@
+ 
+ 	int error;
+ 	struct completion ack;
+-	struct completion elden_ibus_ack;
+-	int elden_ibus_error;
+-	u32 elden_ibus_raw;
++	struct completion elden_vendor_ack;
++	int elden_vendor_error;
++	u32 elden_vendor_raw;
++	u32 elden_pending;
+ 	bool elden_ibus_enabled;
+ 	u32 capacity_raw;
+ 	u32 power_avg_raw;
+@@ -376,8 +377,8 @@
+ 	int ret;
+ 
+ 	if (le32_to_cpu(hdr->opcode) == BATTMGR_ELDEN_PROPERTY_GET) {
+-		ack = &battmgr->elden_ibus_ack;
+-		error = &battmgr->elden_ibus_error;
++		ack = &battmgr->elden_vendor_ack;
++		error = &battmgr->elden_vendor_error;
+ 	}
+ 	reinit_completion(ack);
+ 	*error = 0;
+@@ -405,7 +406,17 @@
+ 		.value = cpu_to_le32(value),
+ 	};
+ 
+-	return qcom_battmgr_request(battmgr, &request, sizeof(request));
++	int ret;
++
++	if (opcode != BATTMGR_ELDEN_PROPERTY_GET)
++		return qcom_battmgr_request(battmgr, &request, sizeof(request));
++
++	/* All vendor reads, including USB IBUS, share battmgr->lock. */
++	lockdep_assert_held(&battmgr->lock);
++	WRITE_ONCE(battmgr->elden_pending, property);
++	ret = qcom_battmgr_request(battmgr, &request, sizeof(request));
++	WRITE_ONCE(battmgr->elden_pending, 0);
++	return ret;
+ }
+ 
+ static int qcom_battmgr_update_status(struct qcom_battmgr *battmgr)
+@@ -788,7 +799,65 @@
+ }
+ static DEVICE_ATTR_RO(power_avg_raw);
+ 
++struct elden_gauge_attr {
++	struct device_attribute dev_attr;
++	u32 property;
++};
++
++static ssize_t elden_gauge_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct elden_gauge_attr *gauge = container_of(attr, struct elden_gauge_attr, dev_attr);
++	struct qcom_battmgr *battmgr = power_supply_get_drvdata(dev_to_psy(dev));
++	int ret;
++
++	guard(mutex)(&battmgr->lock);
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_ELDEN_PROPERTY_GET,
++					    gauge->property, 0);
++	if (ret)
++		return ret < 0 ? ret : -EIO;
++
++	/* Preserve the firmware scale and signed current and temperature. */
++	return sysfs_emit(buf, "%d\n", (s32)READ_ONCE(battmgr->elden_vendor_raw));
++}
++
++/* TB322FC qti_battery_charger HQ_POWER_SUPPLY_PROP_* IDs. */
++#define ELDEN_GAUGE(_name, _id) \
++	static struct elden_gauge_attr elden_##_name = { \
++		.dev_attr = __ATTR(_name, 0444, elden_gauge_show, NULL), \
++		.property = _id, \
++	}
++
++ELDEN_GAUGE(fg1_temp, 12);
++ELDEN_GAUGE(fg2_temp, 13);
++ELDEN_GAUGE(fg1_current, 14);
++ELDEN_GAUGE(fg2_current, 15);
++ELDEN_GAUGE(fg1_voltage, 16);
++ELDEN_GAUGE(fg2_voltage, 17);
++ELDEN_GAUGE(fg1_soh, 22);
++ELDEN_GAUGE(fg2_soh, 23);
++ELDEN_GAUGE(fg1_cycle_count, 24);
++ELDEN_GAUGE(fg2_cycle_count, 25);
++ELDEN_GAUGE(battery_soh, 36);
++ELDEN_GAUGE(fg1_soc, 44);
++ELDEN_GAUGE(fg2_soc, 45);
++
+ static struct attribute *qcom_battmgr_elden_battery_attrs[] = {
++	&elden_fg1_temp.dev_attr.attr,
++	&elden_fg2_temp.dev_attr.attr,
++	&elden_fg1_current.dev_attr.attr,
++	&elden_fg2_current.dev_attr.attr,
++	&elden_fg1_voltage.dev_attr.attr,
++	&elden_fg2_voltage.dev_attr.attr,
++	&elden_fg1_soh.dev_attr.attr,
++	&elden_fg2_soh.dev_attr.attr,
++	&elden_fg1_cycle_count.dev_attr.attr,
++	&elden_fg2_cycle_count.dev_attr.attr,
++	&elden_battery_soh.dev_attr.attr,
++	&elden_fg1_soc.dev_attr.attr,
++	&elden_fg2_soc.dev_attr.attr,
+ 	&dev_attr_capacity_raw.attr,
+ 	&dev_attr_power_avg_raw.attr,
+ 	NULL,
+@@ -1187,7 +1256,7 @@
+ 	ret = qcom_battmgr_request_property(battmgr, BATTMGR_ELDEN_PROPERTY_GET,
+ 					    ELDEN_IBUS_TOTAL, 0);
+ 	if (!ret)
+-		raw = READ_ONCE(battmgr->elden_ibus_raw);
++		raw = READ_ONCE(battmgr->elden_vendor_raw);
+ 	mutex_unlock(&battmgr->lock);
+ 
+ 	if (ret)
+@@ -1271,7 +1340,7 @@
+ 		if (ret)
+ 			goto unavailable;
+ 
+-		current_ma = READ_ONCE(battmgr->elden_ibus_raw);
++		current_ma = READ_ONCE(battmgr->elden_vendor_raw);
+ 		if (current_ma > INT_MAX / 1000)
+ 			goto unavailable;
+ 
+@@ -1888,18 +1957,19 @@
+ 		}
+ 		break;
+ 	case BATTMGR_ELDEN_PROPERTY_GET:
+-		if (!battmgr->elden_ibus_enabled)
++		/* Ignore unsolicited replies and late results for a different gauge. */
++		property = READ_ONCE(battmgr->elden_pending);
++		if (!property || le32_to_cpu(resp->intval.property) != property)
+ 			return;
+-		if (payload_len != sizeof(resp->intval) ||
+-		    le32_to_cpu(resp->intval.property) != ELDEN_IBUS_TOTAL) {
+-			battmgr->elden_ibus_error = -EPROTO;
++		if (payload_len != sizeof(resp->intval)) {
++			battmgr->elden_vendor_error = -EPROTO;
+ 		} else if (le32_to_cpu(resp->intval.result)) {
+-			battmgr->elden_ibus_error = -EREMOTEIO;
++			battmgr->elden_vendor_error = -EREMOTEIO;
+ 		} else {
+-			WRITE_ONCE(battmgr->elden_ibus_raw, le32_to_cpu(resp->intval.value));
+-			battmgr->elden_ibus_error = 0;
++			WRITE_ONCE(battmgr->elden_vendor_raw, le32_to_cpu(resp->intval.value));
++			battmgr->elden_vendor_error = 0;
+ 		}
+-		complete(&battmgr->elden_ibus_ack);
++		complete(&battmgr->elden_vendor_ack);
+ 		return;
+ 	case BATTMGR_USB_PROPERTY_SET:
+ 		if (payload_len != sizeof(resp->intval) ||
+@@ -2110,7 +2180,7 @@
+ 
+ 	mutex_init(&battmgr->lock);
+ 	init_completion(&battmgr->ack);
+-	init_completion(&battmgr->elden_ibus_ack);
++	init_completion(&battmgr->elden_vendor_ack);
+ 
+ 	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
+ 	if (match)

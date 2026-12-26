@@ -1654,3 +1654,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/denialwm/linux-perpetua/commit/1b76995c62fa
   upstream: local
   notes: Match the vendor SM8750 BCM settings. The existing LLCC ISLAND1 patch is retained.
+- `patches/eld-power-supply-battmgr-diagnostics.patch`
+  source: armada
+  upstream: local
+  notes: Expose Elden raw capacity and average power and trace battery notifications on demand.
+- `patches/eld-power-supply-battmgr-elden-dual-gauge.patch`
+  source: armada
+  upstream: local
+  notes: Expose Elden HQ fuel gauges and battery SOH as read-only battery attributes without enabling USB current overrides.
