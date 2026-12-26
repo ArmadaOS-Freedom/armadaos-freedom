@@ -112,18 +112,6 @@
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
 0510-soc-qcom-ice-unwind-clocks-on-resume-failure.patch
 0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch
-0533-scsi-ufs-ufs-qcom-enable-only-lane-clocks-in-lane-clock-apis.patch
-0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch
-0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch
-0537-scsi-ufs-core-fix-clock-scaling-command-deadlock.patch
-0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch
-0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch
-0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch
-0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch
-0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch
-0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch
-0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch
-0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch
 0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch
 0513-PCI-qcom-honour-an-opp-suspend-opp-as-the-non-s2ram-memory-floor.patch
 0522-PCI-host-common-let-only-endpoints-veto-d3cold.patch
@@ -144,6 +132,7 @@
 # ============== WiFi ==============
 1020-wifi-ath12k-send-the-computed-scan-priority-to-the-f.patch
 1021-wifi-ath12k-convert-scan-timeout-to-wiphy-delayed-work.patch
+1187-wifi-ath12k-MAC-buffer-ring-back-to-2048-entries.patch
 
 # ============== Video decode ==============
 1030-media-iris-send-the-stream-POC-type.patch
@@ -257,11 +246,7 @@
 0154-clk-qcom-elden-reset-live-display.patch
 0155-drm-msm-elden-pll-digital-power.patch
 
-# ============== SM8850 Kaanapali GPU ==============
-0160-arm64-dts-qcom-kaanapali-add-the-GPU-SMMU-node.patch
-0161-arm64-dts-qcom-kaanapali-Add-QFPROM-node.patch
-0162-arm64-dts-qcom-Add-GPU-support-for-Kaanapali.patch
-0163-arm64-dts-qcom-kaanapali-Add-GPU-cooling.patch
+# ============== SM8850 Kaanapali Baldur touchscreen and pen ==============
 0164-Input-touchscreen-import-NT36536-host-download-SPI-d.patch
 0165-input-touchscreen-NT36536-host-download-SPI-driver-N.patch
 0166-input-nt36536-fixes-for-tb323fu.patch
@@ -286,9 +271,6 @@
 0179-clk-qcom-baldur-gdsc-runtime-reference.patch
 0180-drm-msm-baldur-fifo-pll-teardown.patch
 0181-drm-msm-kaanapali-dpu-int2-domain.patch
-0182-iio-adc-qcom-gen3-shared-sdam-irq.patch
-0183-thermal-qcom-adc-tm5-gen3-hook.patch
-0184-thermal-qcom-adc-tm5-gen3-driver.patch
 0185-iio-thermal-qcom-pmic5-gen4-adc.patch
 
 # ============== SM8850 Kaanapali Baldur (Lenovo Y700 Gen5 / TB323FU) ==============
@@ -302,18 +284,10 @@
 0191a-drm-msm-dpu-baldur-idle-refresh-timeouts.patch
 0191b-drm-msm-baldur-update-idle-refresh-base-at-matching-vtotal.patch
 0192-usb-baldur-runtime-pm.patch
-0193-drm-msm-baldur-new-state-bandwidth.patch
 0194-wifi-ath12k-baldur-rx-panic.patch
-0195-remoteproc-kaanapali-soccp.patch
 0196-firmware-devfreq-kaanapali-memlat.patch
 0197-drm-msm-dp-restore-kaanapali-DP0-and-idle-guard.patch
-0198-clk-qcom-gpucc-kaanapali-mark-cx-gdsc-votable.patch
-0199-clk-qcom-common-complete-runtime-suspend-on-probe.patch
-0200-clk-qcom-gxclkctl-remove-ifpc-rail-votes.patch
-0202-drm-msm-adreno-increase-gmu-firmware-init-timeout.patch
-0203-pmdomain-qcom-rpmhpd-skip-retention-by-default.patch
 0204-drm-msm-baldur-flush-shared-ctl-once.patch
-0207-thermal-step-wise-release-cleared-trip-vote.patch
 0207a-thermal-disable-passive-trip-votes.patch
 0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch
 0208b-Input-aw86927-widen-the-AW86938-boost-mode-mask.patch
@@ -329,9 +303,7 @@
 0208l-Input-aw86927-stop-a-rumble-replaced-by-a-delayed-cl.patch
 0208m-Input-aw86927-expire-standalone-AW86937-clicks.patch
 0209-leds-rgb-add-aw22127-driver.patch
-0209a-arm64-dts-qcom-kaanapali-gcc-cx-domain.patch
 0210-drm-msm-snapshot-sspp-rec-blocks.patch
-0211-clk-qcom-kaanapali-fix-pcie-rscc-enable-bits.patch
 0212-clk-qcom-kaanapali-force-pcie-pipe-memory.patch
 0212a-clk-qcom-kaanapali-force-ufs-axi-memory.patch
 0213-clk-qcom-branch-clear-enable-on-failure.patch
@@ -343,7 +315,6 @@
 0219-drm-msm-dp-reset-sink-link-capabilities.patch
 0220-drm-msm-dp-baldur-balance-plugged-runtime-pm.patch
 0221-drm-msm-dp-baldur-retrain-after-quick-replug.patch
-0221a-usb-typec-fsa4480-keep-usb2-in-dp-only.patch
 0221b-arm64-dts-qcom-kaanapali-qmp-dp-mode-switch.patch
 0221c-usb-dwc3-qcom-restore-utmi-pipe-clock.patch
 0221d-dt-bindings-usb-qcom-dwc3-mode-switch.patch

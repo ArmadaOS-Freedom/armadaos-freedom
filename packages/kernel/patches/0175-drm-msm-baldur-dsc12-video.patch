@@ -14,8 +14,6 @@ that gated programming to Baldur without changing any other machine.
   first-line bpg offset for Baldur video mode (no native 4:2:0/4:2:2).
 - dpu_encoder: add the downstream DCE initial-line calculation, using
   the active soft-slice count and bits_per_pixel >> 4.
-- dpu_encoder_phys_vid: round the compressed timing width up, matching
-  the DSI host (952 * 8 / 30 = 254, not the old floor of 253).
 - dpu_hw_dsc_1_2: enable FULL_ICH_PREC for Baldur as well as Elden.
 - dpu_13_0_kaanapali: advertise FULL_ICH_PREC on every DSC block.
 
@@ -24,15 +22,13 @@ plus DSC 1.2 / bpc > 8 where the corresponding Elden path uses those
 conditions.  The Elden predicates and both existing helpers are kept
 byte-for-byte.
 
-The DSI RC/first-line handling, the extended initial-line algorithm and
-the 10-bpc video line rounding are derived from the GPL-2.0-only
+The DSI RC/first-line handling and extended initial-line algorithm
+are derived from the GPL-2.0-only
 tb323fu-linux tree at commit
 11a25bf89b65fff48112a91a0b25bc247e7736d8 (patches 0007, 0008 and 0023).
 The Baldur-specific changes are original Armada work; no third-party
 sign-off is implied.
 
----
- 5 files changed, 109 insertions(+), 16 deletions(-)
 ---
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
@@ -170,29 +166,6 @@ index 0ff0e093693b..592aff1c9b0b 100644
  	else
  		initial_lines = dpu_encoder_dsc_initial_line_calc(dsc, enc_ip_w);
  
-diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-index 60bc079c23c4..98cc88de0bf3 100644
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-@@ -148,6 +148,18 @@
- 			 */
- 			timing->width =
- 				DIV_ROUND_UP(timing->dce_bytes_per_line * 8,
-+					     dsc->bits_per_component * 3);
-+		} else if (of_machine_is_compatible("lenovo,baldur") &&
-+			   dsc->dsc_version_minor == 2 &&
-+			   dsc->bits_per_component > 8) {
-+			/*
-+			 * Baldur's compressed line is carried in whole bytes; round up
-+			 * exactly as the DSI host does so both blocks agree on the
-+			 * active pixel-clock width (952 * 8 / 30 -> 254, not 253).
-+			 */
-+			timing->width =
-+				DIV_ROUND_UP(timing->width *
-+					     drm_dsc_get_bpp_int(dsc),
- 					     dsc->bits_per_component * 3);
- 		} else {
- 			/*
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
 index b3ce432931f4..e28fe060379d 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c

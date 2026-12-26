@@ -46,9 +46,11 @@ static DEFINE_MUTEX(g_ext_dsp_prof_wr_lock); /*lock ext wr flag*/
 static unsigned int g_fade_in_time = AW_1000_US / 10;
 static unsigned int g_fade_out_time = AW_1000_US >> 1;
 static LIST_HEAD(g_dev_list);
-static DEFINE_MUTEX(g_dev_lock);
+DEFINE_MUTEX(aw882xx_dev_lock);
 
+#ifdef AW_ALGO_AUTH_DSP
 static DEFINE_MUTEX(g_algo_auth_dsp_lock);
+#endif
 int g_algo_auth_st;
 
 /*********************************algo auth*************************************/
@@ -239,7 +241,10 @@ static long aw_algo_auth_misc_unlocked_ioctl(struct file *file,
 		aw_pr_err("cmd magic err");
 		return -EINVAL;
 	}
-	aw_dev = (struct aw_device *)file->private_data;
+	guard(mutex)(&aw882xx_dev_lock);
+	aw_dev = file->private_data;
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 	ret = aw_algo_auth_misc_ops(aw_dev, cmd, arg);
 	if (ret)
 		return -EINVAL;
@@ -251,58 +256,30 @@ static long aw_algo_auth_misc_unlocked_ioctl(struct file *file,
 static long aw_algo_auth_misc_compat_ioctl(struct file *file,
 	unsigned int cmd, unsigned long arg)
 {
-	int ret = 0;
-	struct aw_device *aw_dev = NULL;
-
-	if (((_IOC_TYPE(cmd)) != (AW_IOCTL_MAGIC_S))) {
-		aw_pr_err("cmd magic err");
-		return -EINVAL;
-	}
-	aw_dev = (struct aw_device *)file->private_data;
-	ret = aw_algo_auth_misc_ops(aw_dev, cmd, arg);
-	if (ret)
-		return -EINVAL;
-
-	return 0;
+	return aw_algo_auth_misc_unlocked_ioctl(file, cmd, arg);
 }
 #endif
 
 static int aw_algo_auth_misc_open(struct inode *inode, struct file *file)
 {
-	int ret;
-	struct list_head *dev_list = NULL;
-	struct list_head *pos = NULL;
-	struct aw_device *local_dev = NULL;
+	struct aw_device *aw_dev;
 
-	ret = aw882xx_dev_get_list_head(&dev_list);
-	if (ret) {
-		aw_pr_err("get dev list failed");
-		file->private_data = NULL;
-		return -EINVAL;
+	guard(mutex)(&aw882xx_dev_lock);
+	list_for_each_entry(aw_dev, &g_dev_list, list_node) {
+		if (aw_dev->channel == 0) {
+			refcount_inc(&aw_dev->refs);
+			file->private_data = aw_dev;
+			return 0;
+		}
 	}
-
-	/* find select dev */
-	list_for_each(pos, dev_list) {
-		local_dev = container_of(pos, struct aw_device, list_node);
-		if (local_dev->channel == 0)
-			break;
-	}
-
-	if (local_dev == NULL) {
-		aw_pr_err("can't find dev num %d", 0);
-		return -EINVAL;
-	}
-
-	file->private_data = (void *)local_dev;
-
-	aw_dev_dbg(local_dev->dev, "misc open success");
-	return 0;
+	return -ENODEV;
 }
 
 
 static int aw_algo_auth_misc_release(struct inode *inode, struct file *file)
 {
-	file->private_data = (void *)NULL;
+	aw882xx_dev_put(file->private_data);
+	file->private_data = NULL;
 
 	aw_pr_dbg("misc release success");
 	return 0;
@@ -1476,9 +1453,7 @@ static int aw_device_parse_sound_channel_dt(struct aw_device *aw_dev)
 {
 	int ret = 0;
 	uint32_t channel_value = 0;
-	struct list_head *dev_list = NULL;
-	struct list_head *pos = NULL;
-	struct aw_device *local_dev = NULL;
+	struct aw_device *local_dev;
 
 	ret = of_property_read_u32(aw_dev->dev->of_node, "sound-channel", &channel_value);
 	if (ret < 0) {
@@ -1490,21 +1465,12 @@ static int aw_device_parse_sound_channel_dt(struct aw_device *aw_dev)
 	if (channel_value >= AW_DEV_CH_MAX)
 		channel_value = AW_DEV_CH_PRI_L;
 
-	/* when dev_num > 0, get dev list to compare*/
-	if (aw_dev->ops.aw_get_dev_num() > 0) {
-		ret = aw882xx_dev_get_list_head(&dev_list);
-		if (ret) {
-			aw_dev_err(aw_dev->dev, "get dev list failed");
-			return ret;
-		}
-
-		list_for_each(pos, dev_list) {
-			local_dev = container_of(pos, struct aw_device, list_node);
-			if (local_dev->channel == channel_value) {
-				aw_dev_err(local_dev->dev, "sound-channel:%d already exists",
-					channel_value);
-				return -EINVAL;
-			}
+	guard(mutex)(&aw882xx_dev_lock);
+	list_for_each_entry(local_dev, &g_dev_list, list_node) {
+		if (local_dev->channel == channel_value) {
+			aw_dev_err(local_dev->dev, "sound-channel:%d already exists",
+				   channel_value);
+			return -EINVAL;
 		}
 	}
 
@@ -1545,8 +1511,17 @@ static int aw_device_parse_dt(struct aw_device *aw_dev)
 	return ret;
 }
 
+void aw882xx_dev_put(void *data)
+{
+	struct aw_device *aw_dev = data;
+
+	if (refcount_dec_and_test(&aw_dev->refs))
+		kfree(aw_dev);
+}
+
 int aw882xx_dev_get_list_head(struct list_head **head)
 {
+	lockdep_assert_held(&aw882xx_dev_lock);
 	if (list_empty(&g_dev_list))
 		return -EINVAL;
 
@@ -1565,34 +1540,36 @@ int aw882xx_device_probe(struct aw_device *aw_dev)
 	if (ret)
 		return ret;
 
-	if (aw_dev->channel == 0)
-		aw882xx_algo_auth_misc_init(aw_dev);
+	ret = aw882xx_spin_init(&aw_dev->spin_desc);
+	if (ret)
+		return ret;
 
 	ret = aw882xx_cali_init(&aw_dev->cali_desc);
 	if (ret)
 		return ret;
 
 	aw882xx_monitor_init(&aw_dev->monitor_desc);
-	/*aw_afe_init();*/
+	aw_dev->auth_registered = aw_dev->channel == 0 &&
+				  !aw882xx_algo_auth_misc_init(aw_dev);
 
-	ret = aw882xx_spin_init(&aw_dev->spin_desc);
-	if (ret)
-		return ret;
-
-	mutex_lock(&g_dev_lock);
+	mutex_lock(&aw882xx_dev_lock);
 	list_add(&aw_dev->list_node, &g_dev_list);
-	mutex_unlock(&g_dev_lock);
+	mutex_unlock(&aw882xx_dev_lock);
 
 	return 0;
 }
 
 int aw882xx_device_remove(struct aw_device *aw_dev)
 {
+	mutex_lock(&aw882xx_dev_lock);
+	list_del_init(&aw_dev->list_node);
+	mutex_unlock(&aw882xx_dev_lock);
+
+	/* Removing sysfs files can wait for callbacks that take the list lock. */
 	aw882xx_monitor_deinit(&aw_dev->monitor_desc);
 	aw882xx_cali_deinit(&aw_dev->cali_desc);
-	if (aw_dev->channel == 0)
+	if (aw_dev->auth_registered)
 		aw882xx_algo_auth_misc_deinit(aw_dev);
-	/*aw_afe_deinit();*/
 	return 0;
 }
 

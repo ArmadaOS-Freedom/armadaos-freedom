@@ -300,6 +300,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Derived from [Kettle Linux](https://github.com/kettlelinux/kettlelinux/commit/3e53af75e7396c1985ac38413f47e1919d57e5a2). Armada disables the unbound QCE node in the SoC device trees. Kaanapali is covered by the board patch below.
+- `dts/0206-baldur-disable-unbound-qce.patch`
+  source: armadaos-freedom
+  upstream: local
+  notes: Apply the memory interconnect fix from 0571 to both TB323FU device trees. UFS keeps its own inline crypto engine.
 - `patches/0573-nvmem-qcom-spmi-sdam-register-the-whole-register-range.patch`
   source: armada
   upstream: local
@@ -323,43 +327,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch`
   source: armada
   upstream: local
-- `patches/0533-scsi-ufs-ufs-qcom-enable-only-lane-clocks-in-lane-clock-apis.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=f07317a8d57f382ec505597816271dd72ffa20c7
-  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=f07317a8d57f382ec505597816271dd72ffa20c7
-- `patches/0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=d1fa5cea5dcd72a9ec21b835c572a28c0c3f4fbf
-  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=d1fa5cea5dcd72a9ec21b835c572a28c0c3f4fbf
-- `patches/0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=00eec343c7306be7f1103f5002abd77496937ff9
-  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/mkp/scsi.git/commit/?id=00eec343c7306be7f1103f5002abd77496937ff9
-- `patches/0537-scsi-ufs-core-fix-clock-scaling-command-deadlock.patch`
-  source: https://lkml.iu.edu/2610.2/01240.html
-  upstream: https://lkml.iu.edu/2610.2/01240.html
-  notes: Backport Joonhoe Kim's UFS clock-scaling/device-command deadlock fix to 7.2.6, with context refreshed. Acquire the clock-scaling lock (and write-booster mutex where needed) before quiescing the shared tagset; unquiesce before releasing the locks, including error cleanup.
-- `patches/0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch`
-  source: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
-  upstream: https://git.kernel.org/torvalds/c/b52d695d062095327b944acf7daabbc816ab319b
-- `patches/0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch`
-  source: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
-  upstream: https://git.kernel.org/torvalds/c/ebf5cab0dd223a36a09742a91be4fea97e46c816
-- `patches/0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch`
-  source: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
-  upstream: https://git.kernel.org/torvalds/c/cd37a69c367b6a5f685db0ac7d01f08545081a30
-- `patches/0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch`
-  source: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
-  upstream: https://git.kernel.org/torvalds/c/22d14117ec1845a81acb3a5c4be325f7e8332f70
-- `patches/0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch`
-  source: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
-  upstream: https://git.kernel.org/torvalds/c/6b9c1f49971e4dfe8b8916f0527d30e97c15f234
-- `patches/0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch`
-  source: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
-  upstream: https://git.kernel.org/torvalds/c/3a7e551ae4bcc53f271fc15ab8e930598e28dad8
-- `patches/0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch`
-  source: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
-  upstream: https://git.kernel.org/torvalds/c/7cfdfdd6557906fd09cf0a9a564a07012e7fb0c1
-- `patches/0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch`
-  source: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
-  upstream: https://git.kernel.org/torvalds/c/eb2c4847a1cb2f426cfc702364df7a38ebbf730b
 - `patches/0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch`
   source: armada
   upstream: local
@@ -411,6 +378,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1021-wifi-ath12k-convert-scan-timeout-to-wiphy-delayed-work.patch`
   source: https://lkml.iu.edu/2609.1/17957.html
   upstream: https://lkml.iu.edu/2609.1/17957.html
+- `patches/1187-wifi-ath12k-MAC-buffer-ring-back-to-2048-entries.patch`
+  source: https://github.com/kettlelinux/kettlelinux/blob/d7bb46ef63c4b79bbd51049e74c6ca9b3c90f6fd/kernel/patches/40-kettle/1466-wifi-ath12k-MAC-buffer-ring-back-to-2048-entries.patch
+  upstream: unknown
+  notes: Context refreshed.
 - `patches/1030-media-iris-send-the-stream-POC-type.patch`
   source: https://github.com/armada-os/armada/blob/b35cabd277ff98c40a1ac4057c55384722de7600/packages/kernel/patches/1030-media-iris-send-the-stream-POC-type.patch
   upstream: local
@@ -560,7 +531,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0039-wifi-ath12k-add-initial-hardware-definition-for-WCN7.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0039-wifi-ath12k-add-initial-hardware-definition-for-WCN7.patch
   upstream: unknown
-  notes: Armada refreshed only the hardware-parameter insertion context for Linux 7.2's expanded IPQ5332 entry; WCN7860 behavior is unchanged.
+  notes: Sets the QMI chunk size limit to WCN7850's; other behaviour is unchanged.
 - `patches/0040-wifi-ath12k-send-QDSS-config-when-CNSS_QDSS_CFG_MISS.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0040-wifi-ath12k-send-QDSS-config-when-CNSS_QDSS_CFG_MISS.patch
   upstream: unknown
@@ -885,22 +856,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/retro98boy/armada/blob/c3e466807d545991d94c0c4548e58489d656b709/packages/kernel/patches/1403-drm-msm-dsi-phy-power-up-the-digital-top-before-star.patch
   upstream: unknown
   notes: Baryshkov's "power up the digital top before starting the 7nm PLL", narrowed to `lenovo,elden`: `PLL_SHUTDOWNB` handling is unchanged for every machine, and the additional `DIGTOP_PWRDN_B` set in `dsi_pll_enable_pll_bias()` and clear in `dsi_pll_disable_pll_bias()` runs only on that board. Refcounts, spinlocks and delays are preserved.
-- `patches/0160-arm64-dts-qcom-kaanapali-add-the-GPU-SMMU-node.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
-  upstream: unknown
-  notes: Imported unchanged from the pinned tb323fu-linux tree, with author headers and SPDX terms preserved. Part of the original Qualcomm Kaanapali GPU devicetree series queued upstream for v7.4; devicetree enablement only, not a new GPU driver.
-- `patches/0161-arm64-dts-qcom-kaanapali-Add-QFPROM-node.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
-  upstream: unknown
-  notes: Imported unchanged from the same pinned tree and series as `0160`, with author headers and SPDX terms preserved.
-- `patches/0162-arm64-dts-qcom-Add-GPU-support-for-Kaanapali.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
-  upstream: unknown
-  notes: Imported unchanged from the same pinned tree and series as `0160`, with author headers and SPDX terms preserved.
-- `patches/0163-arm64-dts-qcom-kaanapali-Add-GPU-cooling.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
-  upstream: unknown
-  notes: Imported unchanged from the same pinned tree and series as `0160`, with author headers and SPDX terms preserved.
 - `patches/0164-Input-touchscreen-import-NT36536-host-download-SPI-d.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
@@ -953,11 +908,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0175-drm-msm-baldur-dsc12-video.patch`
   source: armada
   upstream: local
-  notes: Baldur-only DSC 1.2 video-mode delta layered on 0142. Selects the 4:4:4 RC table and the existing first-line bpg offset for video-mode 10-bpc, adds the downstream DCE initial-line helper (active soft-slice count and bits_per_pixel >> 4), rounds the INTF compressed width up to match DSI (952 * 8 / 30 -> 254), enables FULL_ICH_PREC for Baldur, and advertises it on every Kaanapali DSC block. Derived from the GPL-2.0-only joonhoekim/tb323fu-linux tree at 11a25bf89b65fff48112a91a0b25bc247e7736d8 (legacy 0007/0008/0023); Elden paths remain byte-identical.
+  notes: Baldur-only DSC 1.2 video-mode delta layered on 0142. Selects the 4:4:4 RC table and the existing first-line bpg offset for video-mode 10-bpc, adds the downstream DCE initial-line helper (active soft-slice count and bits_per_pixel >> 4), enables FULL_ICH_PREC for Baldur, and advertises it on every Kaanapali DSC block. Derived from the GPL-2.0-only joonhoekim/tb323fu-linux tree at 11a25bf89b65fff48112a91a0b25bc247e7736d8 (legacy 0007/0008/0023); Elden paths remain byte-identical.
 - `patches/0176-arm64-baldur-cpu-idle-topology.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
-  notes: Baldur CPU idle and topology rebase of the pinned tree's legacy 0031, 0106, 0117 and 0118 onto the 7.2.6 preimages; every other machine is unchanged.
+  notes: Baldur CPU idle and topology rebase of the pinned tree's legacy 0031, 0106, 0117 and 0118 onto the native SCMI performance domains; every other machine is unchanged.
 - `patches/0176a-cpuidle-psci-baldur-opt-in-runtime-system-idle.patch`
   source: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
   upstream: unknown
@@ -977,23 +932,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0180-drm-msm-baldur-fifo-pll-teardown.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
-  notes: PPB FIFO sizing, VCO state guards and bonded slave-first teardown from the pinned tree's 0007, 0008 and 0097, gated to Baldur.
+  notes: Baldur-specific PPB FIFO sizing and VCO state guards from the pinned tree (0007, 0008 and 0097). The native encoder already shuts down the bonded slave first.
 - `patches/0181-drm-msm-kaanapali-dpu-int2-domain.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Bindings and DT from the Kaanapali DPU INT2 GDSC v2 series (0081 and 0083); the driver hunk is the series' 0082 rebased with Baldur gating.
-- `patches/0182-iio-adc-qcom-gen3-shared-sdam-irq.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=b39f9b4b21df871005a59e2aea814644896d0dd3
-  upstream: https://patch.msgid.link/20260722-gen3_adc_tm-v4-2-011981f756c8@oss.qualcomm.com
-  notes: 7.2 SDAM request error context refreshed; verbose error retained.
-- `patches/0183-thermal-qcom-adc-tm5-gen3-hook.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=948ee3a74f35644c16b6c100f19ff0799cebe0b5
-  upstream: https://patch.msgid.link/20260722-gen3_adc_tm-v4-3-011981f756c8@oss.qualcomm.com
-  notes: 7.2.6 backport places the Gen3 stanza after the Gen2 ADC_TM5 entries; the MBG entry and driver are not imported.
-- `patches/0184-thermal-qcom-adc-tm5-gen3-driver.patch`
-  source: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=cebe359188013aa54e3afd06cc6461c6ebbfb6d3
-  upstream: https://patch.msgid.link/20260811145427.3089426-1-daniel.lezcano@kernel.org
-  notes: The follow-up that adds the missing Gen3 ADC_TM driver file, imported whole.
 - `patches/0185-iio-thermal-qcom-pmic5-gen4-adc.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/0a115277960eb7bbc533fbd2362e3cf83e1ee21f
   upstream: unknown
@@ -1001,11 +944,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0186-soc-qcom-baldur-gpr-apm.patch`
   source: armada
   upstream: local
-  notes: Merges the pinned TB323FU tree's 0075, 0076 and 0077 onto the unified APR, Q6APM and Kaanapali ADSP code: the GPR callback is installed before probe and cleared on failure, packet sends carry the service source port, and Baldur's ADSP gprint entry joins the existing one. Other machines keep the current AudioReach flow.
+  notes: Retain the APM service source port, route SPF queries to the selected destination domain and add 1024-byte ADSP receive buffers on Kaanapali. The GPR probe ordering and SPF state retries are handled by 0533 and 0534.
 - `patches/0187-ASoC-baldur-audio-paths.patch`
   source: armada
   upstream: local
-  notes: Merges the pinned tree's 0034, 0035 and 0037 onto the unified machine driver and codecs: MI2S back ends use S32_LE when the board opts in, LPASS TX replays board tuning values, and WCD939x channel access follows the resolved channel id so HiFi PCM is kept. The Kaanapali sound card and existing headphone paths are unchanged.
+  notes: Opt into S32_LE on MI2S back ends and restore LPASS TX microphone tuning on power-up. Native WCD939x channel masks and the 0073 HiFi PCM remap cover the shared port.
 - `patches/0188-wifi-ath12k-baldur-range-scans.patch`
   source: armada
   upstream: local
@@ -1033,55 +976,23 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0192-usb-baldur-runtime-pm.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
-  notes: Merges the pinned tree's legacy 0036, 0059, 0060, 0061, 0062 and 0104 onto the unified USB, Type-C, UCSI, dwc3-qcom and f_ncm code, keeping the original author header and GPL-2.0-only terms: Kaanapali USB GDSCs retain across system suspend, dwc3 records that xHCI lost its state and the platform resume quirk consumes it, the alt-mode and UCSI notifications move to the freezable workqueue on Baldur, and Baldur's eUSB2 line selection arms eD-/eD+ remote wakeup non-lazily. The dwc3 lost-state flag and the xHCI resume quirk read it only on `lenovo,baldur`, the eUSB2 branches follow a `has_eusb2_phy` flag that only Baldur sets, and QUSB2 plus the `eusb2_wakeup` knob are unchanged. The NCM TX-timer restart on `NETDEV_TX_BUSY` is generic, with skb ownership unchanged.
-- `patches/0193-drm-msm-baldur-new-state-bandwidth.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
-  upstream: unknown
-  notes: Rebuilds the pinned tree's legacy 0105 on the unified DPU core-perf code: `_dpu_core_perf_calc_bw()` takes the crtc state being checked alongside the crtc, and `lenovo,baldur` aggregates that state's planes with `drm_atomic_crtc_state_for_each_plane_state()` so the vote covers the first frame after DPMS off/on or resume instead of the empty committed state. Every other machine keeps the committed-plane loop unchanged, and the bandwidth factors, `max_bw_high` limit, clock vote and perf tuning are not altered; this is a correctness fix, not a limit increase.
+  notes: Keep Kaanapali USB domains in retention, propagate lost xHCI state, freeze UCSI notifications during suspend and arm eUSB2 wake on Baldur. Linux 7.4 already handles PMIC GLINK alt-mode events on the freezable workqueue and retries busy NCM transmissions.
 - `patches/0194-wifi-ath12k-baldur-rx-panic.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Merges the pinned tree's legacy 0058 and 0113 onto the unified ath12k datapath. The wifi7 PCI bus wake-up callback returns `-EBUSY` before `mhi_device_get_sync()` while `panic_in_progress()`, only for `lenovo,baldur`; other machines keep the unconditional wake. From 0113, the top-up of a deficit larger than one eighth of the ring and posting reaped buffers back without a complete MSDU are common correctness fixes and are deliberately not gated. The new deferrable one-second watchdog is set up on every board because `ath12k_dp_rx_free()` stops it unconditionally, but only `lenovo,baldur` arms it; `ath12k_dp_rx_refill_wd_stop()` uses `timer_shutdown_sync()` and is also called from `ath12k_dp_cleanup()` before the descriptors are freed.
-- `patches/0195-remoteproc-kaanapali-soccp.patch`
-  source: https://github.com/torvalds/linux/blob/v7.3-rc4/drivers/remoteproc/qcom_q6v5_pas.c
-  upstream: unknown
-  notes: Adds the SoCCP remoteproc that 7.2.6 lacks even though it already reserves `soccp@a03d0000` and `soccp-dtb@a08d0000`: the `kaanapali_soccp_resource` and its `qcom,kaanapali-soccp-pas` match entry are copied from v7.3-rc4 (crash SMEM 656, `soccp.mbn`/`soccp_dtb.mbn`, PAS 51/0x41, cx/mx, soccp ssr/sysmon, auto_boot, early_boot), the DT side takes the upstream `smp2p-soccp` block (IPCC client 13, remote pid 19) and `remoteproc@d00000` node (six IRQs, cx/mx, the two existing reserved regions, stop/ping, glink edge) verbatim from https://github.com/torvalds/linux/blob/v7.3-rc4/arch/arm64/boot/dts/qcom/kaanapali.dtsi, and `IPCC_MPROC_SOCCP` is the only constant added to `qcom-ipcc.h`. The driver delta preserves the pinned tree's 0067 (handover IRQ enable/disable kept for `lenovo,baldur` only, `handover_issued` always set) and 0068 (the `dtb_pas_id` shutdown no longer masks a `pas_id` failure) semantics on this tree's `qcom_scm_pas_shutdown()`. The 7.3 driver refactor, the `firmware/qcom/qcom_pas` API and the glymur/nord resources are not imported; existing reserved-memory nodes, other Kaanapali boards and Gen4 are unchanged.
 - `patches/0196-firmware-devfreq-kaanapali-memlat.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
-  notes: Rebases that eight-patch series onto 7.2.6 without redesign: SCMI QCOM generic extension documentation, binding, vendor implementation and client header; the devfreq `target_freq` attribute flag, `track_remote` flag, remote observer governor and SCMI QCOM memlat driver; and the Kaanapali CPUCP mailbox, SRAM window and `scmi-1` vendor `protocol@80`. Original authorship is Pragnesh Papaniya, Sibi Sankar, Amir Vajid, Ramakrishna Gottimukkula and Jia Yang per those files; their tags are preserved and no sign-off is added. The live Gen5 kernel already runs LLCC, DDR and DDR_QOS DVFS through this governor and its config plus DT already carry the nodes, so this restores existing function rather than introducing a new policy. The driver binds only vendor protocol 0x80 and the Kaanapali compatible; PDP0 SCMI and the CPU cpufreq path are untouched.
+  notes: Rebases the eight-patch series onto Linux 7.4: SCMI QCOM generic extension documentation, binding, vendor implementation and client header; the devfreq `target_freq` attribute flag, `track_remote` flag, remote observer governor and SCMI QCOM memlat driver; and the Kaanapali CPUCP mailbox, SRAM window and `scmi-1` vendor `protocol@80`. Original authorship is Pragnesh Papaniya, Sibi Sankar, Amir Vajid, Ramakrishna Gottimukkula and Jia Yang per those files; their tags are preserved and no sign-off is added. The live Gen5 kernel already runs LLCC, DDR and DDR_QOS DVFS through this governor and its config plus DT already carry the nodes, so this restores existing function rather than introducing a new policy. The driver binds only vendor protocol 0x80 and the Kaanapali compatible; PDP0 SCMI and the CPU cpufreq path are untouched.
 - `patches/0197-drm-msm-dp-restore-kaanapali-DP0-and-idle-guard.patch`
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0051)
   upstream: unknown
-  notes: Restores the Kaanapali DP0 descriptor at 0x09ad2000 and its exact compatible match on 7.2.6, completing the DPU component aggregate. Retains Joonhoe Kim attribution. The 7.2.6 atomic-disable callback still calls PUSH_IDLE unconditionally, so also restores the dp->power_on guard to avoid accessing an unclocked link after failed training. No display timing, performance policy, or Gen4 DT changes.
-- `patches/0198-clk-qcom-gpucc-kaanapali-mark-cx-gdsc-votable.patch`
-  source: https://github.com/torvalds/linux/commit/55981579b27b6541aeeab81c768f248dba0491ac
-  upstream: https://github.com/torvalds/linux/commit/55981579b27b6541aeeab81c768f248dba0491ac
-  notes: Restores the legacy TB323FU 0071 backport omitted from the 7.2.6 tree. The Kaanapali `gpu_cc_cx_gdsc` descriptor drops `POLL_CFG_GDSCR` and gains `VOTABLE` while keeping `RETAIN_FF_ENABLE`. The patch is byte-for-byte legacy 0071 and changes only the Kaanapali GPU clock controller, not SM8750. It is a descriptor correction and makes no claim to have reproduced or fixed the observed GPU/GMU freeze.
-- `patches/0199-clk-qcom-common-complete-runtime-suspend-on-probe.patch`
-  source: https://git.kernel.org/torvalds/c/a5da6c5697a50a5956ae7645e52d0007ac8b3395
-  upstream: https://lore.kernel.org/r/20260427-gfx-clk-fixes-v2-3-797e54b3d464@oss.qualcomm.com
-  notes: Byte-for-byte import of the upstream fix for `qcom_cc_really_probe`: with `use_rpm`, the probe reference is released with `pm_runtime_put_sync()` so runtime suspend completes synchronously before probe returns. This is the prerequisite for 0200, which calls `pm_runtime_disable()` after registration; with the previous `pm_runtime_put()` the disable could prevent suspend from completing and leave the controller and its rails on. The change applies to every qcom clock controller that sets `use_rpm`; 0200 is the Kaanapali GXCLK-specific follow-up.
-- `patches/0200-clk-qcom-gxclkctl-remove-ifpc-rail-votes.patch`
-  source: https://git.kernel.org/torvalds/c/1c99638642c2137d7e699e7b2ab400df7ef15774
-  upstream: https://lore.kernel.org/r/20260427-gfx-clk-fixes-v2-4-797e54b3d464@oss.qualcomm.com
-  notes: Upstream GXCLK probe change rebased onto 7.2.6. Only the include hunk is refreshed: this tree's `gxclkctl-kaanapali.c` has no `linux/mod_devicetable.h`, so that context line is dropped and `linux/pm_runtime.h` is added after `linux/platform_device.h`. `qcom_cc_probe()`'s return value is kept in `ret`, failure returns early, and `pm_runtime_disable()` runs after successful registration. Author, message and sign-offs are unchanged; the existing `gdsc_gx_disable` power-off callback is not touched. Applies only to GXCLK (Kaanapali and its compatibles), while 0199 is generic to all `use_rpm` users. Depends on 0199 so the runtime suspend has already completed.
-- `patches/0202-drm-msm-adreno-increase-gmu-firmware-init-timeout.patch`
-  source: https://github.com/torvalds/linux/commit/ba970587a0e1203b6a0934b5b9174886b4c4d24c
-  upstream: https://lore.kernel.org/r/20260912150915.28700-1-robin.clark@oss.qualcomm.com
-  notes: Verbatim upstream one-line backport raising the GMU firmware init poll timeout from 10 ms to 100 ms to match kgsl's margin. The previously recorded GX_BW vote failure occurred after firmware init, so no causal claim is made.
-- `patches/0203-pmdomain-qcom-rpmhpd-skip-retention-by-default.patch`
-  source: https://github.com/torvalds/linux/commit/7178817f190496f2bfdec181fb4aa72832448468
-  upstream: https://github.com/torvalds/linux/commit/7178817f190496f2bfdec181fb4aa72832448468
-  notes: Upstream retention fix rebased onto the post-0121 tree. It removes the `skip_retention_level` documentation, field and all four initializers (`mxc`, `mxc_ao`, and 0121's `gfx_gmu`/`gmxc_sm8750`) because the field no longer exists, and makes `rpmhpd_update_level_mapping()` skip `RPMH_REGULATOR_LEVEL_RETENTION` unconditionally for every rpmhpd mapping. 0121's `presync_floor` field and its SM8550/SM8750 selectors are retained; SM8850 is not given presync_floor. Existing Kaanapali GFX/GMXC/MMCX can be enabled through a child GDSC before an explicit OPP is set. This is the generic upstream fix, not an older-SoC presync workaround. Author, message and sign-offs are unchanged apart from a bracketed modification note.
+  notes: Register Joonhoe Kim's Kaanapali DP0 descriptor at 0x09ad2000. Linux 7.4 already guards PUSH_IDLE when the link is off.
 - `patches/0204-drm-msm-baldur-flush-shared-ctl-once.patch`
   source: armada
   upstream: local
   notes: Baldur-specific shared-CTL flush handling based on the vendor SDE `needs_single_flush` helper at https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850/tree/5ab2a689ff87d7d28c511f1762cf41c1b90d965a (revision `5ab2a689ff87d7d28c511f1762cf41c1b90d965a`; `sde_encoder_phys.h`, `sde_encoder.c`, `sde_encoder_phys_vid.c`). Where two enabled video-mode DSI physical encoders with DSC share one CTL, the kickoff aggregates their pending flush bits and triggers the existing master path once instead of flushing the same CTL for each physical encoder. Command mode, writeback, single-encoder, split-CTL and incomplete sets keep the existing decision, and no DSC parameters, timeout, locking or wait logic changes.
-- `patches/0207-thermal-step-wise-release-cleared-trip-vote.patch`
-  source: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
-  upstream: https://github.com/torvalds/linux/commit/ec0d89150a9381d591344a9f6f5428655c227a7f
-  notes: Verbatim upstream backport. Releases the step-wise governor's vote when a trip point is cleared, so the governor no longer holds a stale cooling state. Fixes a vote leak only; cooling maps and thermal policy are unchanged.
 - `patches/0207a-thermal-disable-passive-trip-votes.patch`
   source: armada
   upstream: local
@@ -1118,18 +1029,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0048)
   upstream: unknown
   notes: Adds the AW22127 RGB LED controller driver and its LED-class registration. New driver plus its config symbol only; no existing LED driver is modified.
-- `patches/0209a-arm64-dts-qcom-kaanapali-gcc-cx-domain.patch`
-  source: https://github.com/torvalds/linux/commit/9339897ad7eded77adf834e032482f7609911448
-  upstream: https://patch.msgid.link/20260924-qcom-tie-cx-to-gcc-v5-28-38732033e5b5@oss.qualcomm.com
-  notes: GCC GDSCs backed by RPMh CX, adds missing DT parent to propagate consumer votes; Kaanapali only.
 - `patches/0210-drm-msm-snapshot-sspp-rec-blocks.patch`
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0052)
   upstream: unknown
   notes: Includes the SSPP rectangle blocks in the DRM/MSM snapshot so a devcoredump carries each pipe's source-rect state. Debug capture only; no plane programming or flush behaviour changes.
-- `patches/0211-clk-qcom-kaanapali-fix-pcie-rscc-enable-bits.patch`
-  source: https://github.com/torvalds/linux/commit/0bfb542fc3368371cefb4cf45ef21c3ba2d37c3f
-  upstream: https://github.com/torvalds/linux/commit/0bfb542fc3368371cefb4cf45ef21c3ba2d37c3f
-  notes: Verbatim upstream backport correcting the PCIe RSCC enable bit positions in the Kaanapali clock controller. Upstream correctness fix for the clock descriptor; no rate or vote policy is added.
 - `patches/0212-clk-qcom-kaanapali-force-pcie-pipe-memory.patch`
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0072)
   upstream: unknown
@@ -1174,10 +1077,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0057)
   upstream: unknown
   notes: Retrains the DP link after a quick replug on Baldur, where the previous link state can still look valid. Baldur only; no change to link-training parameters or timeouts for other boards.
-- `patches/0221a-usb-typec-fsa4480-keep-usb2-in-dp-only.patch`
-  source: https://github.com/joonhoekim/tb323fu-linux/blob/c3d5afb/kernel/patches/0134-usb-typec-mux-fsa4480-keep-the-USB-2.0-switch-on-in-.patch
-  upstream: https://lore.kernel.org/all/20261022165143.1327-1-26rote@gmail.com/
-  notes: FSA4480 typec mux keeps the USB 2.0 switch enabled in DP-only mode.
 - `patches/0221b-arm64-dts-qcom-kaanapali-qmp-dp-mode-switch.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/blob/c3d5afb/kernel/patches/0138-arm64-dts-qcom-kaanapali-Mark-the-USB3-DP-PHY-as-a-T.patch
   upstream: local
@@ -1504,7 +1403,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1034-media-iris-add-kaanapali-platform-data.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0086-media-iris-Add-platform-data-for-kaanapali.patch
   upstream: unknown
-  notes: Adapted for the Freedom kernel and TB323FU integration.
+  notes: Add Kaanapali VPU 4.0 platform data using the Linux 7.4 Gen2 firmware descriptor.
 - `patches/1035-media-iris-size-vpu4x-hevc-line-buffer.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0087-media-iris-add-iris4-specific-H265-line-buffer-calcu.patch
   upstream: unknown
@@ -1540,7 +1439,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0259-drm-msm-baldur-enable-a840-clx.patch`
   source: https://github.com/bobsixsixsix-boop/Y700-Next/tree/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y38/patches
   upstream: unknown
-  notes: CLX/IFF/PCLX are required on TB323FU at every GMU start; no boot option or non-CLX fallback.
+  notes: Require the native A840 CLX and IFF/PCLX tables on TB323FU. Confirm the first frequency vote and retry a timeout once with a cold GMU start. Other GPUs keep the native catalogue policy.
 - `patches/0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch`
   source: Freedom
   upstream: not submitted

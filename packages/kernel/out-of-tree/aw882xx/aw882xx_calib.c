@@ -46,6 +46,7 @@ static unsigned int g_msic_wr_flag = CALI_STR_NONE;
 static unsigned int g_dev_select = AW_DEV_CH_PRI_L;
 static unsigned int g_cali_status;
 static struct miscdevice *g_misc_dev;
+static unsigned int g_cali_users;
 static DEFINE_MUTEX(g_cali_lock);
 
 #ifndef AW_AUDIOREACH_PLATFORM
@@ -1062,6 +1063,10 @@ static ssize_t cali_store(struct device *dev,
 	struct aw882xx *aw882xx = dev_get_drvdata(dev);
 	struct aw_device *aw_dev = aw882xx->aw_pa;
 
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+
 	ret = aw_cali_svc_get_cmd_form_str(aw_dev, buf);
 	if (ret < 0) {
 		aw_dev_err(aw_dev->dev, "supported cmd [%s]!", buf);
@@ -1095,6 +1100,10 @@ static ssize_t cali_re_store(struct device *dev,
 	struct aw_device *aw_dev = aw882xx->aw_pa;
 	int data = 0;
 
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+
 	if (is_single_cali) {
 		ret = kstrtoint(buf, 0, &data);
 		if (ret < 0) {
@@ -1126,6 +1135,10 @@ static ssize_t cali_re_show(struct device *dev,
 	ssize_t len = 0;
 	int32_t cali_re[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+
 	ret = aw_cali_svc_cali_cmd(aw_dev, AW_CALI_CMD_RE, is_single_cali, CALI_OPS_HMUTE);
 	if (ret < 0) {
 		len += snprintf(buf+len, PAGE_SIZE-len, "cali Re cmd failed\n");
@@ -1155,6 +1168,10 @@ static ssize_t cali_f0_store(struct device *dev,
 	struct aw882xx *aw882xx = dev_get_drvdata(dev);
 	struct aw_device *aw_dev = aw882xx->aw_pa;
 
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+
 	aw_cali_svc_cali_cmd(aw_dev, AW_CALI_CMD_F0, is_single_cali, CALI_OPS_NOISE);
 	return count;
 }
@@ -1167,6 +1184,10 @@ static ssize_t cali_f0_show(struct device *dev,
 	struct aw_device *aw_dev = aw882xx->aw_pa;
 	ssize_t len = 0;
 	int32_t cali_f0[AW_DEV_CH_MAX] = {0};
+
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 
 	ret = aw_cali_svc_cali_cmd(aw_dev, AW_CALI_CMD_F0, is_single_cali, CALI_OPS_NOISE);
 	if (ret < 0) {
@@ -1200,6 +1221,10 @@ static ssize_t re_show_show(struct device *dev,
 	ssize_t len = 0;
 	int32_t cali_re[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+
 	if (is_single_cali) {
 		len += snprintf(buf+len, PAGE_SIZE-len, "%d\n", aw_dev->cali_desc.cali_re);
 	} else {
@@ -1224,6 +1249,10 @@ static ssize_t f0_show_show(struct device *dev,
 	struct aw_device *aw_dev = aw882xx->aw_pa;
 	ssize_t len = 0;
 	int32_t cali_f0[AW_DEV_CH_MAX] = {0};
+
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 
 	if (is_single_cali) {
 		len += snprintf(buf+len, PAGE_SIZE-len, "%d\n", aw_dev->cali_desc.cali_f0);
@@ -1350,6 +1379,7 @@ static ssize_t aw_cali_class_cali_re_show(const struct class *class, const struc
 	ssize_t len = 0;
 	int32_t cali_re[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1384,6 +1414,7 @@ static ssize_t aw_cali_class_cali_re_store(const struct class *class,
 	struct list_head *dev_list = NULL;
 	struct aw_device *local_dev = NULL;
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1409,6 +1440,7 @@ static ssize_t aw_cali_class_cali_f0_show(const struct class *class, const struc
 	ssize_t len = 0;
 	int32_t cali_f0[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1443,6 +1475,7 @@ static ssize_t aw_cali_class_cali_f0_store(const struct class *class,
 	struct list_head *dev_list = NULL;
 	struct aw_device *local_dev = NULL;
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1464,6 +1497,7 @@ static ssize_t aw_cali_class_f0_show(const struct class *class, const struct cla
 	ssize_t len = 0;
 	int32_t cali_f0[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1492,6 +1526,7 @@ static ssize_t aw_cali_class_re_show(const struct class *class, const struct cla
 	ssize_t len = 0;
 	int32_t cali_re[AW_DEV_CH_MAX] = {0};
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1522,6 +1557,7 @@ static ssize_t aw_class_re_range_show(const struct class *class, const struct cl
 
 	aw_pr_info("enter");
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret < 0) {
 		aw_pr_err("get dev list failed");
@@ -1635,6 +1671,7 @@ static int aw_cali_misc_open(struct inode *inode, struct file *file)
 	struct list_head *pos = NULL;
 	struct aw_device *local_dev = NULL;
 
+	guard(mutex)(&aw882xx_dev_lock);
 	ret = aw882xx_dev_get_list_head(&dev_list);
 	if (ret) {
 		aw_pr_err("get dev list failed");
@@ -1661,7 +1698,8 @@ static int aw_cali_misc_open(struct inode *inode, struct file *file)
 		aw_dev_dbg(local_dev->dev, "can not find dev num %d, use default", g_dev_select);
 	}
 
-	file->private_data = (void *)local_dev;
+	refcount_inc(&local_dev->refs);
+	file->private_data = local_dev;
 
 	aw_dev_dbg(local_dev->dev, "misc open success");
 	return 0;
@@ -1669,7 +1707,8 @@ static int aw_cali_misc_open(struct inode *inode, struct file *file)
 
 static int aw_cali_misc_release(struct inode *inode, struct file *file)
 {
-	file->private_data = (void *)NULL;
+	aw882xx_dev_put(file->private_data);
+	file->private_data = NULL;
 
 	aw_pr_dbg("misc release success");
 	return 0;
@@ -1968,7 +2007,10 @@ static long aw_cali_misc_unlocked_ioctl(struct file *file,
 		aw_pr_err("cmd magic err");
 		return -EINVAL;
 	}
-	aw_dev = (struct aw_device *)file->private_data;
+	guard(mutex)(&aw882xx_dev_lock);
+	aw_dev = file->private_data;
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 	ret = aw_cali_misc_ops(aw_dev, cmd, arg);
 	if (ret)
 		return -EINVAL;
@@ -1980,19 +2022,7 @@ static long aw_cali_misc_unlocked_ioctl(struct file *file,
 static long aw_cali_misc_compat_ioctl(struct file *file,
 	unsigned int cmd, unsigned long arg)
 {
-	int ret = 0;
-	struct aw_device *aw_dev = NULL;
-
-	if (((_IOC_TYPE(cmd)) != (AW_IOCTL_MAGIC))) {
-		aw_pr_err("cmd magic err");
-		return -EINVAL;
-	}
-	aw_dev = (struct aw_device *)file->private_data;
-	ret = aw_cali_misc_ops(aw_dev, cmd, arg);
-	if (ret)
-		return -EINVAL;
-
-	return 0;
+	return aw_cali_misc_unlocked_ioctl(file, cmd, arg);
 }
 #endif
 
@@ -2000,12 +2030,17 @@ static ssize_t aw_cali_misc_read(struct file *filp, char __user *buf, size_t siz
 {
 	int i, ret;
 	int len = 0;
-	struct aw_device *aw_dev = (struct aw_device *)filp->private_data;
+	struct aw_device *aw_dev;
 	char local_buf[256] = { 0 };
 	unsigned int dev_num;
 	int32_t temp_data[AW_DEV_CH_MAX << 1] = {0};
 	int32_t temp_data1[AW_DEV_CH_MAX << 1] = {0};
 	uint32_t re_value[AW_DEV_RE_RANGE] = { 0 };
+
+	guard(mutex)(&aw882xx_dev_lock);
+	aw_dev = filp->private_data;
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 
 	aw_dev_info(aw_dev->dev, "enter");
 
@@ -2177,7 +2212,7 @@ static int aw_cali_misc_switch_dev(struct file *filp, struct aw_device *aw_dev, 
 	struct aw_device *local_dev = NULL;
 
 	/* get sel dev str */
-	ret = sscanf(cmd_buf, "dev_sel:%s", dev_select);
+	ret = sscanf(cmd_buf, "dev_sel:%49s", dev_select);
 	if (ret <= 0)
 		return -EINVAL;
 
@@ -2202,7 +2237,9 @@ static int aw_cali_misc_switch_dev(struct file *filp, struct aw_device *aw_dev, 
 	list_for_each(pos, dev_list) {
 		local_dev = container_of(pos, struct aw_device, list_node);
 		if (local_dev->channel == i) {
-			filp->private_data = (void *)local_dev;
+			refcount_inc(&local_dev->refs);
+			filp->private_data = local_dev;
+			aw882xx_dev_put(aw_dev);
 			g_dev_select = i;
 			aw_dev_info(local_dev->dev, "switch dev to [%s]", ch_name[i]);
 			return 0;
@@ -2216,7 +2253,12 @@ static ssize_t aw_cali_misc_write(struct file *filp, const char __user *buf, siz
 {
 	int ret = 0;
 	char *kernel_buf = NULL;
-	struct aw_device *aw_dev = (struct aw_device *)filp->private_data;
+	struct aw_device *aw_dev;
+
+	guard(mutex)(&aw882xx_dev_lock);
+	aw_dev = filp->private_data;
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
 
 	aw_dev_info(aw_dev->dev, "enter, write size:%d", (int)size);
 
@@ -2315,37 +2357,31 @@ static struct miscdevice misc_cali = {
 	.fops  = &aw_cali_misc_fops,
 };
 
-static int aw_cali_misc_init(struct aw_device *aw_dev)
+static void aw_cali_misc_init(struct aw_device *aw_dev)
 {
 	int ret;
 
 	mutex_lock(&g_cali_lock);
+	/* All channels share one optional calibration interface. */
+	g_cali_users++;
 	if (g_misc_dev == NULL) {
 		ret = misc_register(&misc_cali);
-		if (ret) {
+		if (ret)
 			aw_dev_err(aw_dev->dev, "misc register fail: %d\n", ret);
-			mutex_unlock(&g_cali_lock);
-			return -EINVAL;
-		}
-		g_misc_dev = &misc_cali;
-		aw_dev_dbg(aw_dev->dev, "misc register success");
-	} else {
-		aw_dev_dbg(aw_dev->dev, "misc already register");
+		else
+			g_misc_dev = &misc_cali;
 	}
 	mutex_unlock(&g_cali_lock);
-
-	return 0;
 }
 
-static void aw_cali_misc_deinit(struct aw_device *aw_dev)
+static void aw_cali_misc_deinit(void)
 {
 	mutex_lock(&g_cali_lock);
-	if (g_misc_dev) {
+	if (--g_cali_users == 0 && g_misc_dev) {
 		misc_deregister(g_misc_dev);
 		g_misc_dev = NULL;
 	}
 	mutex_unlock(&g_cali_lock);
-	aw_dev_dbg(aw_dev->dev, " misc unregister done");
 }
 
 /*****************************misc node******************************************************/
@@ -2421,6 +2457,9 @@ int aw882xx_cali_init(struct aw_cali_desc *cali_desc)
 	cali_desc->status = 0;
 
 	aw_cali_parse_dt(aw_dev);
+	ret = aw_cali_parse_re_dt(aw_dev);
+	if (ret)
+		return ret;
 
 	if (cali_desc->mode == AW_CALI_MODE_ALL) {
 		aw_cali_attr_init(aw_dev);
@@ -2430,12 +2469,9 @@ int aw882xx_cali_init(struct aw_cali_desc *cali_desc)
 	}
 
 	aw_cali_misc_init(aw_dev);
-
-	ret = aw_cali_parse_re_dt(aw_dev);
-
 	cali_desc->cali_result = CALI_RESULT_NONE;
 
-	return ret;
+	return 0;
 }
 
 void aw882xx_cali_deinit(struct aw_cali_desc *cali_desc)
@@ -2445,9 +2481,10 @@ void aw882xx_cali_deinit(struct aw_cali_desc *cali_desc)
 
 	if (cali_desc->mode == AW_CALI_MODE_ALL) {
 		aw_cali_attr_deinit(aw_dev);
-		aw_cali_class_attr_deinit(aw_dev);
+		if (aw_dev->channel == 0)
+			aw_cali_class_attr_deinit(aw_dev);
 	}
 
-	aw_cali_misc_deinit(aw_dev);
+	aw_cali_misc_deinit();
 }
 

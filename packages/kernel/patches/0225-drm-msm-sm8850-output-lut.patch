@@ -1,8 +1,7 @@
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_13_0_kaanapali.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_13_0_kaanapali.h
-index 3c25771..8ab1fe5 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_13_0_kaanapali.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_13_0_kaanapali.h
-@@ -195,19 +195,19 @@ static const struct dpu_dspp_cfg kaanapali_dspp[] = {
+@@ -195,19 +195,19 @@
  	{
  		.name = "dspp_0", .id = DSPP_0,
  		.base = 0x105000, .len = 0x1800,
@@ -26,7 +25,7 @@ index 3c25771..8ab1fe5 100644
  	},
  };
  
-@@ -492,6 +492,7 @@ const struct dpu_mdss_cfg dpu_kaanapali_cfg = {
+@@ -492,6 +492,7 @@
  	.intf_count = ARRAY_SIZE(kaanapali_intf),
  	.intf = kaanapali_intf,
  	.vbif = &sm8650_vbif,
@@ -35,10 +34,9 @@ index 3c25771..8ab1fe5 100644
  };
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
-index 5dabb16..56d0658 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
-@@ -491,6 +491,12 @@ static const struct dpu_reg_dma_cfg sm8650_reg_dma = {
+@@ -500,6 +500,12 @@
  	.version = 0x30000,
  };
  
@@ -48,13 +46,14 @@ index 5dabb16..56d0658 100644
 +	.version = 0x40000,
 +};
 +
- /* GC v2 on this DSPP is a LUT bus block too and is not wired up yet */
  static const struct dpu_dspp_sub_blks sm8750_dspp_sblk = {
  	.pcc = {.name = "pcc", .base = 0x1700,
-@@ -501,6 +507,15 @@ static const struct dpu_dspp_sub_blks sm8750_dspp_sblk = {
+ 		.len = 0x90, .version = 0x60000},
+@@ -508,6 +514,15 @@
+ 	.gamut = {.name = "gamut", .base = 0x1000,
  		.len = 0x1c, .version = 0x40003},
  };
- 
++
 +static const struct dpu_dspp_sub_blks kaanapali_dspp_sblk = {
 +	.pcc = {.name = "pcc", .base = 0x1700,
 +		.len = 0x90, .version = 0x60000},
@@ -63,15 +62,13 @@ index 5dabb16..56d0658 100644
 +	.gamut = {.name = "gamut", .base = 0x1000,
 +		.len = 0x1c, .version = 0x40003},
 +};
-+
+ 
  /*************************************************************
   * PINGPONG sub blocks config
-  *************************************************************/
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.c
-index b06da76..85e6907 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.c
-@@ -116,10 +116,12 @@ static void dpu_setup_dspp_gc(struct dpu_hw_dspp *ctx,
+@@ -116,10 +116,12 @@
  }
  
  /*
@@ -87,7 +84,7 @@ index b06da76..85e6907 100644
   */
  #define IGC_OPCODE_OFF		0x4
  #define IGC_EN			BIT(8)
-@@ -153,6 +155,7 @@ static int dpu_setup_dspp_igc(struct dpu_hw_dspp *ctx, const struct drm_color_lu
+@@ -153,6 +155,7 @@
  	struct dpu_reg_dma_buf *buf = &ctx->igc_buf;
  	u32 base = ctx->cap->sblk->igc.base;
  	u16 mask = ctx->cap->sblk->igc.version >= 0x50000 ? 0xffff : IGC_V4_MASK;
@@ -95,7 +92,7 @@ index b06da76..85e6907 100644
  	__le16 *data;
  	int i, j, ret;
  
-@@ -176,10 +179,11 @@ static int dpu_setup_dspp_igc(struct dpu_hw_dspp *ctx, const struct drm_color_lu
+@@ -176,10 +179,11 @@
  	if (!data)
  		return -ENOSPC;
  
@@ -110,7 +107,7 @@ index b06da76..85e6907 100644
  	}
  
  	ret = dpu_reg_dma_single_write(buf, base + IGC_OPCODE_OFF, IGC_EN);
-@@ -246,7 +250,9 @@ int dpu_hw_dspp_set_reg_dma(struct dpu_hw_dspp *ctx, struct dpu_reg_dma *reg_dma
+@@ -246,7 +250,9 @@
  
  	/* only the block revisions whose LUT bus format is known */
  	if (ctx->cap->sblk->igc.base &&
@@ -122,7 +119,6 @@ index b06da76..85e6907 100644
  		if (ret)
  			return ret;
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c
-index 982722e..c10152c 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c
 @@ -25,7 +25,6 @@
@@ -152,7 +148,7 @@ index 982722e..c10152c 100644
  };
  
  static const u32 v2_done_mask[CTL_MAX] = {
-@@ -66,17 +67,22 @@ static u32 v2_intr_status(int ctl_idx) { return 0x160; }
+@@ -66,17 +67,22 @@
  static u32 v2_intr_clear(int ctl_idx) { return 0x1a0; }
  static u32 v2_done(int ctl_idx) { return v2_done_mask[ctl_idx]; }
  static u32 v2_db_done(int ctl_idx) { return v2_db_done_mask[ctl_idx]; }
@@ -177,7 +173,7 @@ index 982722e..c10152c 100644
  };
  
  /*
-@@ -92,14 +98,43 @@ static u32 v3_db_done(int ctl_idx) { return BIT(3); }
+@@ -92,14 +98,43 @@
  
  static const struct dpu_reg_dma_layout dpu_reg_dma_v3 = {
  	.decode_sel = 0x18180114,
@@ -223,7 +219,7 @@ index 982722e..c10152c 100644
  };
  
  int dpu_reg_dma_buf_alloc(struct dpu_reg_dma *dma, struct dpu_reg_dma_buf *buf, u32 size)
-@@ -237,17 +272,39 @@ void *dpu_reg_dma_lut_reserve(struct dpu_reg_dma_buf *buf, u32 block_sel, u32 tr
+@@ -237,17 +272,39 @@
  	return &loc[2];
  }
  
@@ -268,7 +264,7 @@ index 982722e..c10152c 100644
  }
  
  static int kick_off(struct dpu_reg_dma *dma, int ctl_idx, struct dpu_reg_dma_buf *buf,
-@@ -269,10 +326,10 @@ static int kick_off(struct dpu_reg_dma *dma, int ctl_idx, struct dpu_reg_dma_buf
+@@ -269,10 +326,10 @@
  		cmd1 |= CMD_LAST;
  
  	DPU_REG_WRITE(win, REG_DMA_OPMODE, BIT(0));
@@ -281,7 +277,7 @@ index 982722e..c10152c 100644
  	}
  
  	DPU_REG_WRITE(win, queue, lower_32_bits(buf->iova));
-@@ -345,7 +402,8 @@ int dpu_reg_dma_flush_db(struct dpu_reg_dma *dma, int ctl_idx, struct dpu_hw_blk
+@@ -345,7 +402,8 @@
  	if (ret)
  		return ret;
  
@@ -291,7 +287,7 @@ index 982722e..c10152c 100644
  	ret = read_poll_timeout(DPU_REG_READ, status, status & dma->layout->db_done_mask(ctl_idx),
  				10, DONE_TIMEOUT_US, false,
  				&dma->db, dma->layout->intr_status(ctl_idx));
-@@ -373,17 +431,17 @@ void dpu_reg_dma_debugfs_show(struct dpu_reg_dma *dma, struct seq_file *s)
+@@ -373,17 +431,17 @@
  	int i;
  
  	seq_printf(s, "engine v%x sb_off %#x\n", dma->cfg->version, dma->cfg->sb_off);
@@ -313,7 +309,7 @@ index 982722e..c10152c 100644
  			   dma->last_cmd[i].iova);
  	}
  }
-@@ -405,6 +463,9 @@ struct dpu_reg_dma *dpu_reg_dma_init(struct drm_device *dev, struct drm_gpuvm *v
+@@ -405,6 +463,9 @@
  	case DPU_REG_DMA_VER_3_0:
  		dma->layout = &dpu_reg_dma_v3;
  		break;
@@ -324,10 +320,9 @@ index 982722e..c10152c 100644
  		return ERR_PTR(-EOPNOTSUPP);
  	}
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h
-index 0e07258..b365b9f 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h
-@@ -36,6 +36,7 @@ struct drm_gem_object;
+@@ -36,6 +36,7 @@
  
  #define DPU_REG_DMA_VER_2_0		0x20000
  #define DPU_REG_DMA_VER_3_0		0x30000
