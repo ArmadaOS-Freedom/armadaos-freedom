@@ -1,0 +1,30 @@
+Subject: [PATCH] rpmsg: glink: publish the reopened LCID under idr_lock
+
+Publish lcid and closing in the same critical section as the new local
+IDR entry. Otherwise an old CLOSE_ACK can retire the rpmsg device after
+the new ID is allocated but before the current LCID has changed.
+---
+diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native.c
+--- a/drivers/rpmsg/qcom_glink_native.c
++++ b/drivers/rpmsg/qcom_glink_native.c
+@@ -494,15 +494,16 @@
+ 	ret = idr_alloc_cyclic(&glink->lcids, channel,
+ 			       RPM_GLINK_CID_MIN, RPM_GLINK_CID_MAX,
+ 			       GFP_ATOMIC);
++	if (ret >= 0) {
++		channel->lcid = ret;
++		channel->closing = false;
++	}
+ 	spin_unlock_irqrestore(&glink->idr_lock, flags);
+ 	if (ret < 0)
+ 		return ret;
+
+-	channel->lcid = ret;
+-	channel->closing = false;
+-
+ 	req->cmd = cpu_to_le16(GLINK_CMD_OPEN);
+-	req->param1 = cpu_to_le16(channel->lcid);
++	req->param1 = cpu_to_le16(ret);
+ 	req->param2 = cpu_to_le32(name_len);
+ 	strcpy(req->data, channel->name);
+

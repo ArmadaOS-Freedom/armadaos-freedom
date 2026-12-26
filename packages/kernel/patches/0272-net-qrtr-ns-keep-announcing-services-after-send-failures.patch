@@ -1,0 +1,101 @@
+Subject: [PATCH] net: qrtr: ns: keep announcing services after send failures
+
+A failed NEW_SERVER send in response to HELLO currently prevents
+advertising later services to the same node. When registering a local
+server, a failed broadcast also suppresses local lookup notifications
+even though the server is already recorded. Keep trying the remaining
+announcements and notify the registered lookups.
+
+Based on Igor Opaniuk's 9b73b0d47b22 from Perpetua. The 7.2.6 QRTR
+transport does not gate transmissions on completion of HELLO, so the
+Perpetua changes for that gate are not needed.
+
+Link: https://github.com/denialwm/linux-perpetua/commit/9b73b0d47b22bdeca3a4982b740a106d244d936d
+---
+--- a/net/qrtr/ns.c
++++ b/net/qrtr/ns.c
+@@ -212,7 +212,7 @@
+ 		pr_err("failed to send lookup notification\n");
+ }
+ 
+-static int announce_servers(struct sockaddr_qrtr *sq)
++static void announce_servers(struct sockaddr_qrtr *sq)
+ {
+ 	struct qrtr_server *srv;
+ 	struct qrtr_node *node;
+@@ -221,20 +221,15 @@
+ 
+ 	node = node_get(qrtr_ns.local_node);
+ 	if (!node)
+-		return 0;
++		return;
+ 
+ 	/* Announce the list of servers registered in this node */
+ 	xa_for_each(&node->servers, index, srv) {
+ 		ret = service_announce_new(sq, srv);
+-		if (ret < 0) {
+-			if (ret == -ENODEV)
+-				continue;
+-
+-			pr_err("failed to announce new service\n");
+-			return ret;
+-		}
+-	}
+-	return 0;
++		if (ret < 0 && ret != -ENODEV)
++			pr_err_ratelimited("failed to announce service %u:%u to node %u: %d\n",
++					   srv->service, srv->instance, sq->sq_node, ret);
++	}
+ }
+ 
+ static struct qrtr_server *server_add(unsigned int service,
+@@ -358,7 +353,8 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	return announce_servers(sq);
++	announce_servers(sq);
++	return 0;
+ }
+ 
+ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
+@@ -503,7 +499,6 @@
+ 	struct qrtr_lookup *lookup;
+ 	struct qrtr_server *srv;
+ 	struct list_head *li;
+-	int ret = 0;
+ 
+ 	/* Ignore specified node and port for local servers */
+ 	if (from->sq_node == qrtr_ns.local_node) {
+@@ -516,14 +511,15 @@
+ 		return -EINVAL;
+ 
+ 	if (srv->node == qrtr_ns.local_node) {
++		int ret;
++
+ 		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
+-		if (ret < 0) {
+-			pr_err("failed to announce new service\n");
+-			return ret;
+-		}
+-	}
+-
+-	/* Notify any potential lookups about the new server */
++		if (ret < 0)
++			pr_err_ratelimited("failed to broadcast service %u:%u: %d\n",
++					   srv->service, srv->instance, ret);
++	}
++
++	/* Notify lookups even if sending the broadcast failed. */
+ 	list_for_each(li, &qrtr_ns.lookups) {
+ 		lookup = container_of(li, struct qrtr_lookup, li);
+ 		if (lookup->service && lookup->service != service)
+@@ -534,7 +530,7 @@
+ 		lookup_notify(&lookup->sq, srv, true);
+ 	}
+ 
+-	return ret;
++	return 0;
+ }
+ 
+ static int ctrl_cmd_del_server(struct sockaddr_qrtr *from,
