@@ -112,9 +112,11 @@ Games default to Armada Experimental Turnip. To switch back, select Stable in
 the game. The desktop and FEX's x86 Vulkan drivers stay on Stable. Unavailable
 drivers, including the old Devel and WinNative variants, fall back to Stable.
 
-Update either component independently in **Armada Store**. Store installations
-take precedence over the bundled versions. Uninstalling an update restores the
-image copy.
+Update either component independently in **Armada Store**. Store updates take
+precedence over the bundled versions. An existing home-directory Turnip remains
+selectable, but the default uses only the image or an update installed by the
+current Store. Uninstalling an update restores the image copy; fully exit and
+reopen Steam to use it.
 
 ## Development
 

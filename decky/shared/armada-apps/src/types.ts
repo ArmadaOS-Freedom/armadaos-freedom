@@ -49,6 +49,7 @@ export interface Job {
   phase: string;
   percent: number | null;
   error: string;
+  restartSteam?: boolean;
 }
 
 export interface Conflict {

@@ -9,6 +9,10 @@ SYSTEM_DIR = pathlib.Path("/usr/share/armada/turnip")
 # The system Mesa; selecting it overrides nothing.
 STABLE = "stable"
 USER_PREFIX = "user:"
+ARMADA_EXPERIMENTAL = "armada-experimental"
+ARMADA_PACKAGE = "armada-turnip"
+GAMING_ROOT = pathlib.Path("/run/armada/gaming")
+STORE_TURNIP_DIR = pathlib.Path("/var/lib/armada-gaming") / ARMADA_PACKAGE
 LIBRARY = "libvulkan_freedreno.so"
 # Any folder name that cannot break a path or the colon-separated manifest list.
 NAME = re.compile(r"[^/:.][^/:]{0,99}")
@@ -60,6 +64,20 @@ def user_library(home, name):
     return None
 
 
+def experimental_library(home):
+    # A live Store directory opts into the protected update, but is never the
+    # source of the automatic driver's bytes. A restored link uses the image.
+    try:
+        has_override = stat.S_ISDIR((user_dir(home) / ARMADA_PACKAGE).lstat().st_mode)
+    except OSError:
+        has_override = False
+    update = STORE_TURNIP_DIR / LIBRARY
+    if has_override and is_arm64_glibc(update):
+        return update
+    bundled = GAMING_ROOT / ARMADA_PACKAGE / LIBRARY
+    return bundled if is_arm64_glibc(bundled) else None
+
+
 def list_drivers(home):
     drivers = []
     for path in sorted(SYSTEM_DIR.glob("*/variant.json"),
@@ -79,6 +97,8 @@ def list_drivers(home):
         })
     if not drivers or drivers[0]["id"] != STABLE:
         drivers.insert(0, {"id": STABLE, "label": "Stable", "version": ""})
+    if experimental_library(home):
+        drivers.append({"id": ARMADA_EXPERIMENTAL, "label": "Armada Experimental", "version": ""})
     for path in sorted(user_dir(home).glob(f"*/{LIBRARY}")):
         name = path.parent.name
         if not user_library(home, name):
@@ -91,6 +111,9 @@ def list_drivers(home):
             meta = {}
         label = meta.get("name")
         version = meta.get("mesaVersion")
+        if name == ARMADA_PACKAGE:
+            # A pre-existing explicit home choice remains selectable and distinct.
+            label = "Armada Experimental (user entry)"
         drivers.append({
             "id": USER_PREFIX + name,
             "label": label if isinstance(label, str) and label else name,

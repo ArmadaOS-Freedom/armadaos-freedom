@@ -475,17 +475,40 @@ try:
     (turnip_root / "stable" / "variant.json").unlink()
     check("stable is listed even without its version file",
           at.list_drivers(home)[0] == {"id": "stable", "label": "Stable", "version": ""})
-    factory = gt.load_defaults()
-    check("Armada is the factory Turnip driver", factory["global"].get("turnipDriver") == "user:armada-turnip")
-    check("missing bundled Turnip leaves Stable active", turnip_env(factory["global"]) == dict.fromkeys(vk_keys))
+    factory = gt.load_defaults()["global"]
+    at.GAMING_ROOT = pathlib.Path(WORK) / "image-gaming"
+    at.STORE_TURNIP_DIR = pathlib.Path(WORK) / "managed-turnip"
+    # A same-name home library remains available for explicitly saved choices only.
     (user_root / "armada-turnip").symlink_to(user_root / "Banners.Turnip-1")
+    check("factory ignores a same-name home driver with the image bundle missing",
+          turnip_env(factory) == dict.fromkeys(vk_keys))
+    check("explicit home driver still works", turnip_env({"turnipDriver": "user:armada-turnip"})[vk_keys[0]] is not None)
+    bundle = at.GAMING_ROOT / "armada-turnip"
+    bundle.mkdir(parents=True)
+    (bundle / at.LIBRARY).write_bytes(arm64_glibc)
     override = pathlib.Path(WORK) / "turnip-overrides.json"
     override.write_text('{"games":{"620":{"turnipDriver":"stable"}}}')
     prefs = gt.load(overrides_path=override)
-    manifest = pathlib.Path(WORK) / "armada-turnip/armada-turnip.json"
-    check("factory driver keeps x86 guest defaults", turnip_env(gt.merged_settings(prefs, "730")) ==
-          dict.fromkeys(vk_keys, ":".join([str(manifest), *launch.GUEST_TURNIP_MANIFESTS])))
-    check("picker sees the linked Armada driver", any(d["id"] == "user:armada-turnip" for d in at.list_drivers(home)))
+    selected = turnip_env(gt.merged_settings(prefs, "730"))[vk_keys[0]].split(":")
+    check("factory retains x86 guest manifests", selected[1:] == list(launch.GUEST_TURNIP_MANIFESTS))
+    check("factory uses the bundled library without following the home entry",
+          json.loads(pathlib.Path(selected[0]).read_text())["ICD"]["library_path"] == str(bundle / at.LIBRARY))
+    at.STORE_TURNIP_DIR.mkdir()
+    (at.STORE_TURNIP_DIR / at.LIBRARY).write_bytes(arm64_glibc + b"updated")
+    (user_root / "armada-turnip").unlink()
+    (user_root / "armada-turnip").mkdir()
+    (user_root / "armada-turnip" / at.LIBRARY).write_bytes(arm64_glibc + b"manual")
+    selected = turnip_env(factory)[vk_keys[0]].split(":")
+    check("factory uses the Store-managed copy when installed",
+          json.loads(pathlib.Path(selected[0]).read_text())["ICD"]["library_path"] == str(at.STORE_TURNIP_DIR / at.LIBRARY))
+    (user_root / "armada-turnip" / at.LIBRARY).unlink()
+    (user_root / "armada-turnip").rmdir()
+    (user_root / "armada-turnip").symlink_to(bundle)
+    selected = turnip_env(factory)[vk_keys[0]].split(":")
+    check("restoring the link ignores an orphaned managed copy",
+          json.loads(pathlib.Path(selected[0]).read_text())["ICD"]["library_path"] == str(bundle / at.LIBRARY))
+    check("picker keeps the system default and explicit user driver distinct",
+          {factory["turnipDriver"], "user:armada-turnip"} <= {d["id"] for d in at.list_drivers(home)})
     check("game Stable wins over factory Armada", turnip_env(gt.merged_settings(prefs, "620")) == dict.fromkeys(vk_keys))
     override.write_text('{"global":{"turnipDriver":"stable"}}')
     check("global Stable wins over factory Armada", turnip_env(gt.load(overrides_path=override)["global"]) == dict.fromkeys(vk_keys))

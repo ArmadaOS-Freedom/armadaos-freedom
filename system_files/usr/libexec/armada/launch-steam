@@ -35,10 +35,9 @@ export SYSTEM_PATH="${PATH}"
 export SYSTEM_LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}"
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
 
-# The Store links point outside the home shared by pressure-vessel.
-if [[ -d /run/armada/gaming/armada-proton || -d /run/armada/gaming/armada-turnip ]]; then
-    export PRESSURE_VESSEL_FILESYSTEMS_RO="${PRESSURE_VESSEL_FILESYSTEMS_RO:+${PRESSURE_VESSEL_FILESYSTEMS_RO}:}/run/armada/gaming"
-fi
+# tmpfiles creates the mount point even if the bundle is temporarily offline.
+# Only export the fixed bundle and managed driver directories, never all of /var.
+export PRESSURE_VESSEL_FILESYSTEMS_RO="${PRESSURE_VESSEL_FILESYSTEMS_RO:+${PRESSURE_VESSEL_FILESYSTEMS_RO}:}/run/armada/gaming:/var/lib/armada-gaming"
 
 # prune the Proton 11 registration earlier releases wrote; the internal-name
 # match keeps user-created tool dirs safe
@@ -95,6 +94,11 @@ trap 'forward_signal 2 INT' INT
 trap 'forward_signal 1 HUP' HUP
 
 while (( pending_signal == 0 )); do
+    # A later client start can see a bundle the boot job did not have yet.
+    if [[ ( -d /run/armada/gaming/armada-proton || -d /run/armada/gaming/armada-turnip ) &&
+          -r /usr/libexec/armada/register-armada-gaming.py ]]; then
+        /usr/bin/python3 /usr/libexec/armada/register-armada-gaming.py || true
+    fi
     "${steam_arm}" \
         "${steam_args[@]}" \
         "$@" &

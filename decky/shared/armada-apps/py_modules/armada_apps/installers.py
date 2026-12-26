@@ -4,16 +4,20 @@ import json
 import os
 import re
 import select
+import shutil
 import ssl
 import stat
 import struct
 import subprocess
 import tarfile
+import tempfile
 import termios
 import threading
 import urllib.parse
 import urllib.request
 import zipfile
+
+from contextlib import contextmanager
 
 from . import paths, userfs
 from .proc import clean_env
@@ -702,6 +706,23 @@ def _turnip_payload(tree, install):
     return folder
 
 
+@contextmanager
+def _stage_default_turnip(library):
+    if library is None:
+        yield
+        return
+    # Prepare the checked copy before publishing either entry. A failed home
+    # install never switches the automatic driver to the staged version.
+    target = paths.STORE_TURNIP_PARENT / "armada-turnip"
+    target.mkdir(mode=0o755, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".driver-", dir=target) as staging:
+        tmp = os.path.join(staging, TURNIP_LIBRARY)
+        shutil.copyfile(library, tmp)
+        os.chmod(tmp, 0o644)
+        yield
+        os.replace(tmp, target / TURNIP_LIBRARY)
+
+
 def install_component(app_id, install, cancel, on_download, on_extract, name=None):
     """A Steam compatibility tool or Turnip driver, unpacked into its kind's folder under
     the name app_id, so an update replaces it in place."""
@@ -710,7 +731,11 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
     if app_id == "proton-cachyos-11.0-arm64" and not checksum:
         raise RuntimeError("CachyOS Proton requires a release checksum")
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], checksum)
-    if paths.image_component_dir(kind, app_id) is not None:
+    image = paths.image_component_dir(kind, app_id)
+    manages_turnip = image is not None and kind == "turnip"
+    if manages_turnip and not checksum_url:
+        raise RuntimeError("Armada Experimental Turnip updates require a release checksum")
+    if image is not None:
         from . import catalog, records
         info = catalog.installed_info({"id": app_id, "install": install}, records.load_state(), set())
         if not catalog.bundled_update_is_newer(kind, app_id, tag, info.get("version")):
@@ -736,9 +761,12 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
         # Resolved, so a path through a link moves the folder, not the link.
         source = os.path.relpath(os.path.realpath(payload), os.path.realpath(userfs.proc_path(staging_fd)))
         os.rename(source, "out/" + app_id, src_dir_fd=staging_fd, dst_dir_fd=staging_fd)
-        userfs.lchown_tree(userfs.proc_path(staging_fd, "out/" + app_id))
+        staged = userfs.proc_path(staging_fd, "out/" + app_id)
         dest_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS[kind]), create=True)
-        _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved_staging, "out/" + app_id)
+        managed_library = os.path.join(staged, TURNIP_LIBRARY) if manages_turnip else None
+        with _stage_default_turnip(managed_library):
+            userfs.lchown_tree(staged)
+            _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved_staging, "out/" + app_id)
         return tag, stamp
     finally:
         if dest_fd is not None:
@@ -812,6 +840,9 @@ def remove_component(kind, app_id):
         try:
             os.symlink(bundled, "image", dir_fd=staging_fd)
             _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved, "image")
+            if kind == "turnip" and app_id == "armada-turnip":
+                (paths.STORE_TURNIP_PARENT / app_id / TURNIP_LIBRARY).unlink(missing_ok=True)
+            return True
         finally:
             if preserved[0]:
                 os.close(staging_fd)

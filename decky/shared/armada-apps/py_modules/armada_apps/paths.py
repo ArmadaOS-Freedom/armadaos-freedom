@@ -48,6 +48,7 @@ def component_dir(kind):
 
 BUNDLE_ROOT = Path("/run/armada/gaming")
 IMAGE_BUNDLE_ROOT = Path("/usr/share/armada/gaming")
+STORE_TURNIP_PARENT = Path("/var/lib/armada-gaming")
 BUNDLED_COMPONENTS = {"compattool": "armada-proton", "turnip": "armada-turnip"}
 
 

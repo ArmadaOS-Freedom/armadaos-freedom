@@ -104,7 +104,7 @@
 
 游戏默认使用 Armada Experimental Turnip。要换回 Stable，请在 **Freedom Control → 游戏或默认设置 → 高级设置 → 驱动** 中选择 Stable 并重启游戏。桌面和 FEX 的 x86 Vulkan 仍使用 Stable。旧的 Devel、WinNative 或其他已失效的驱动选择会回退到 Stable。
 
-两个组件都可以通过 **Armada Store** 独立更新。商店安装的版本优先于镜像内置版，卸载更新后恢复内置版。
+两个组件都可以通过 **Armada Store** 独立更新。用户目录里的旧 Turnip 仍可手选，出厂默认只用镜像内置版或当前商店安装的更新。卸载更新后恢复内置版；请完全退出并重新打开 Steam 后使用。
 
 ## 开发与构建
 

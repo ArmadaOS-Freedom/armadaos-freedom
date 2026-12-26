@@ -633,6 +633,8 @@ from armada_apps import paths
 from unittest.mock import patch
 paths.IMAGE_BUNDLE_ROOT = work / "image-bundles"
 paths.BUNDLE_ROOT = work / "bundles"
+paths.STORE_TURNIP_PARENT = work / "protected-driver-store"
+paths.STORE_TURNIP_PARENT.mkdir()
 paths.BUNDLE_ROOT.symlink_to(paths.IMAGE_BUNDLE_ROOT)
 for app_id, kind, folder, archive, spec, pinned, older, newer in (
         ("armada-proton", "compattool", "Foo Proton 1.2", tool, pinstall,
@@ -672,9 +674,16 @@ for app_id, kind, folder, archive, spec, pinned, older, newer in (
         jobs._execute(job)
     assert job.phase == "done" and live.is_dir() and not live.is_symlink(), job.error
     assert catalog.removable(entry) and catalog.installed_info(entry, records.load_state(), set())["version"] == newer
+    managed = paths.STORE_TURNIP_PARENT / app_id
     if app_id == "armada-proton":
         assert (live / "files/bin/wineserver").is_file(), "Wine cannot find its ARM64 server"
         assert (live / "files/bin/wineserver").samefile(live / "files/bin-arm64/wineserver")
+        assert not managed.exists()
+    else:
+        assert (managed / installers.TURNIP_LIBRARY).read_bytes() == (live / installers.TURNIP_LIBRARY).read_bytes()
+        assert not (managed / installers.TURNIP_LIBRARY).samefile(live / installers.TURNIP_LIBRARY)
+        (live / installers.TURNIP_LIBRARY).write_bytes(b"manual replacement")
+        assert (managed / installers.TURNIP_LIBRARY).read_bytes() == elf()
     before = records.load_state()["components"][app_id]
     middle = {"armada-proton": "v11.0-20261203-8", "armada-turnip": "v0.2.4"}[app_id]
     with patch.object(installers, "resolve_release", side_effect=lambda *args: (middle, *resolve(*args)[1:])):
@@ -687,12 +696,16 @@ for app_id, kind, folder, archive, spec, pinned, older, newer in (
         jobs._execute(job)
         assert job.phase == "error" and live.is_dir() and not live.is_symlink(), job.error
         assert records.load_state()["components"][app_id] == before
+        if kind == "turnip":
+            assert (managed / installers.TURNIP_LIBRARY).is_file()
     finally:
         paths.BUNDLE_ROOT.symlink_to(paths.IMAGE_BUNDLE_ROOT)
     job = jobs.Job(app_id, "uninstall", entry)
     jobs._execute(job)
     assert job.phase == "done" and live.is_symlink() and live.samefile(bundled), job.error
     assert not catalog.removable(entry) and (bundled / ".armada-version").read_text() == pinned + "\n"
+    assert job.snapshot().get("restartSteam") is True
+    assert not (managed / installers.TURNIP_LIBRARY).exists()
 
 # Uninstall through the job runner removes exactly the app's folder.
 job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinstall})
