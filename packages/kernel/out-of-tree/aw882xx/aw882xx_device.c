@@ -775,65 +775,50 @@ static void aw_dev_set_dither(struct aw_device *aw_dev, bool dither)
 	aw_dev_info(aw_dev->dev, "done");
 }
 
-static void aw_dev_set_psm(struct aw_device *aw_dev, bool psm)
+static int aw_dev_set_psm(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_psm_desc *desc = &aw_dev->psm_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, psm: %d", psm);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (psm)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-static void aw_dev_set_mpd(struct aw_device *aw_dev, bool mpd)
+static int aw_dev_set_mpd(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_mpd_desc *desc = &aw_dev->mpd_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, mpd: %d", mpd);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (mpd)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-static void aw_dev_set_dsmzth(struct aw_device *aw_dev, bool dsmzth)
+static int aw_dev_set_dsmzth(struct aw_device *aw_dev, bool enable)
 {
 	struct aw_dsmzth_desc *desc = &aw_dev->dsmzth_desc;
 
-	aw_dev_dbg(aw_dev->dev, "enter, dsmzth: %d", dsmzth);
 	if (desc->reg == AW_REG_NONE)
-		return;
+		return 0;
 
-	if (dsmzth)
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->enable);
-	else
-		aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg,
-			desc->mask, desc->disable);
-
-	aw_dev_info(aw_dev->dev, "done");
+	return aw_dev->ops.aw_i2c_write_bits(aw_dev, desc->reg, desc->mask,
+					      enable ? desc->enable : desc->disable);
 }
 
-void aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste)
+int aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste)
 {
-	aw_dev_set_psm(aw_dev, power_waste);
-	aw_dev_set_mpd(aw_dev, power_waste);
-	aw_dev_set_dsmzth(aw_dev, power_waste);
+	int ret, err;
+
+	/* A failed register write must not prevent restoring the other two. */
+	err = aw_dev_set_psm(aw_dev, power_waste);
+	ret = aw_dev_set_mpd(aw_dev, power_waste);
+	if (!err)
+		err = ret;
+	ret = aw_dev_set_dsmzth(aw_dev, power_waste);
+	return err ?: ret;
 }
 
 int aw882xx_dev_get_int_status(struct aw_device *aw_dev, uint16_t *int_status)

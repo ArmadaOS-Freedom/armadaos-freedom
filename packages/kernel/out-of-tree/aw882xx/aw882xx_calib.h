@@ -149,6 +149,7 @@ enum {
 	CALI_OPS_NOISE = 0X0002,
 	CALI_OPS_DISABLE = 0X0004,
 	CALI_OPS_MANUAL = 0X0008,
+	CALI_OPS_IV = 0X0010,
 };
 
 enum {
@@ -179,7 +180,8 @@ enum {
 
 struct aw_cali_desc {
 	struct delayed_work restore_work;
-	unsigned char status;		/* Manual calibration or pending DSP cleanup. */
+	unsigned char status;		/* Manual calibration or pending cleanup. */
+	struct file *manual_owner;	/* Protected by aw882xx_dev_lock until release. */
 	unsigned char mode;		/*0:NONE 1:ATTR 2:CLASS 3:MISC */
 	int32_t cali_re;		/*set cali_re*/
 	int32_t cali_f0;		/*store cali_f0*/

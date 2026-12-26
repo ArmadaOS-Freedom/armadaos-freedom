@@ -400,13 +400,42 @@ static int aw_cali_svc_dev_get_f0_q(struct aw_device *aw_dev)
 }
 
 
-static int aw_cali_set_manual(struct aw_device *aw_dev, bool enable)
+/* Legacy primary and secondary pairs each share one DSP command endpoint.
+ * Later protocols include the channel in the message. IV writes are local.
+ * A NULL target requests all channels for an automatic measurement.
+ */
+static bool aw_cali_target_busy(struct list_head *devices, struct aw_device *target,
+				struct file *owner)
+{
+	struct aw_device *dev;
+
+	lockdep_assert_held(&aw882xx_dev_lock);
+	list_for_each_entry(dev, devices, list_node) {
+		struct aw_cali_desc *desc = &dev->cali_desc;
+
+		if (!desc->status)
+			continue;
+		if (dev == target && owner && desc->manual_owner == owner)
+			continue;
+		if (!target || dev == target)
+			return true;
+		if (target->channel < AW_DEV_CH_TERT_L &&
+		    dev->channel == (target->channel ^ 1) &&
+		    desc->status != CALI_OPS_IV)
+			return true;
+	}
+	return false;
+}
+
+static int aw_cali_set_manual(struct aw_device *aw_dev, struct file *file, bool enable)
 {
 	struct aw_cali_desc *desc = &aw_dev->cali_desc;
 
 	lockdep_assert_held(&aw882xx_dev_lock);
-	if (desc->status & ~CALI_OPS_MANUAL)
+	if ((desc->status & ~CALI_OPS_MANUAL) ||
+	    (desc->manual_owner && desc->manual_owner != file))
 		return -EBUSY;
+	desc->manual_owner = enable ? file : NULL;
 	if (enable)
 		WRITE_ONCE(desc->status, CALI_OPS_MANUAL);
 	aw_cali_svc_run_mute(aw_dev, enable ? CALI_RESULT_NORMAL : desc->cali_result);
@@ -415,7 +444,7 @@ static int aw_cali_set_manual(struct aw_device *aw_dev, bool enable)
 	return 0;
 }
 
-/* Keep each DSP operation pending until the corresponding write succeeds. */
+/* Keep each operation pending until the corresponding write succeeds. */
 static int aw_cali_restore(struct aw_device *aw_dev)
 {
 	struct aw_cali_desc *desc = &aw_dev->cali_desc;
@@ -447,10 +476,15 @@ static int aw_cali_restore(struct aw_device *aw_dev)
 		else
 			pending &= ~CALI_OPS_NOISE;
 	}
-	if (!pending) {
-		aw882xx_dev_iv_forbidden_output(aw_dev, true);
-		aw_cali_svc_run_mute(aw_dev, desc->cali_result);
+	if (pending == CALI_OPS_IV) {
+		ret = aw882xx_dev_iv_forbidden_output(aw_dev, true);
+		if (ret < 0)
+			err = ret;
+		else
+			pending &= ~CALI_OPS_IV;
 	}
+	if (!pending)
+		aw_cali_svc_run_mute(aw_dev, desc->cali_result);
 	WRITE_ONCE(desc->status, pending);
 	return err;
 }
@@ -482,9 +516,9 @@ void aw882xx_cali_detach(struct aw_device *aw_dev)
 {
 	lockdep_assert_held(&aw882xx_dev_lock);
 	if (aw_dev->cali_desc.status == CALI_OPS_MANUAL)
-		aw_cali_set_manual(aw_dev, false);
+		aw_cali_set_manual(aw_dev, aw_dev->cali_desc.manual_owner, false);
 	else if (aw_cali_restore(aw_dev) < 0)
-		aw_dev_err(aw_dev->dev, "cannot restore DSP before removal");
+		aw_dev_err(aw_dev->dev, "cannot restore calibration settings before removal");
 }
 
 static int aw_cali_start(struct aw_device *aw_dev, int data_type, unsigned int flag)
@@ -494,11 +528,14 @@ static int aw_cali_start(struct aw_device *aw_dev, int data_type, unsigned int f
 	unsigned int pending = re ? flag & CALI_OPS_HMUTE : flag & CALI_OPS_NOISE;
 	int ret;
 
-	/* A failed enable can still have reached the DSP. */
-	WRITE_ONCE(desc->status, pending | CALI_OPS_DISABLE);
+	WRITE_ONCE(desc->status, CALI_OPS_IV);
 	aw_cali_svc_run_mute(aw_dev, CALI_RESULT_NORMAL);
-	aw882xx_dev_iv_forbidden_output(aw_dev, false);
+	ret = aw882xx_dev_iv_forbidden_output(aw_dev, false);
+	if (ret < 0)
+		return ret;
 
+	/* A failed enable can still have reached the DSP. */
+	WRITE_ONCE(desc->status, pending | CALI_OPS_DISABLE | CALI_OPS_IV);
 	if (pending & CALI_OPS_HMUTE) {
 		ret = aw882xx_dsp_hmute_en(aw_dev, true);
 		if (ret < 0)
@@ -524,11 +561,9 @@ static int aw_cali_measure(struct aw_device *aw_dev, bool single,
 	if (ret)
 		return ret;
 
-	/* Do not borrow a channel that belongs to a manual session or retry. */
-	list_for_each_entry(dev, devices, list_node) {
-		if ((!single || dev == aw_dev) && dev->cali_desc.status)
-			return -EBUSY;
-	}
+	if (aw_cali_target_busy(devices, single ? aw_dev : NULL, NULL))
+		return -EBUSY;
+
 	list_for_each_entry(dev, devices, list_node) {
 		if (single && dev != aw_dev)
 			continue;
@@ -1565,20 +1600,33 @@ static int aw_cali_misc_open(struct inode *inode, struct file *file)
 
 static int aw_cali_misc_release(struct inode *inode, struct file *file)
 {
-	aw882xx_dev_put(file->private_data);
-	file->private_data = NULL;
+	struct aw_device *aw_dev = file->private_data;
+
+	{
+		guard(mutex)(&aw882xx_dev_lock);
+		if (aw_dev->cali_desc.manual_owner == file)
+			aw_cali_set_manual(aw_dev, file, false);
+		file->private_data = NULL;
+	}
+	aw882xx_dev_put(aw_dev);
 
 	aw_pr_dbg("misc release success");
 	return 0;
 }
 
-static int aw_cali_misc_dispatch(struct aw_device *aw_dev, unsigned int cmd,
-				 const aw_ioctl_msg_t *msg, void *data, size_t len)
+static int aw_cali_misc_dispatch(struct file *file, struct aw_device *aw_dev,
+				 unsigned int cmd, const aw_ioctl_msg_t *msg,
+				 void *data, size_t len)
 {
+	struct list_head *devices;
 	int32_t *values = data;
+	int ret;
 
 	lockdep_assert_held(&aw882xx_dev_lock);
-	if (aw_dev->cali_desc.status & ~CALI_OPS_MANUAL)
+	ret = aw882xx_dev_get_list_head(&devices);
+	if (ret)
+		return ret;
+	if (aw_cali_target_busy(devices, aw_dev, file))
 		return -EBUSY;
 	if (msg->type == AW_IOCTL_MSG_RD_DSP)
 		return aw882xx_dsp_read_dsp_msg(aw_dev, msg->opcode_id, data, len);
@@ -1587,7 +1635,7 @@ static int aw_cali_misc_dispatch(struct aw_device *aw_dev, unsigned int cmd,
 
 	switch (cmd) {
 	case AW_IOCTL_ENABLE_CALI:
-		return aw_cali_set_manual(aw_dev, *(int8_t *)data);
+		return aw_cali_set_manual(aw_dev, file, *(int8_t *)data);
 	case AW_IOCTL_SET_CALI_CFG:
 		return aw882xx_dsp_write_cali_cfg(aw_dev, data, len);
 	case AW_IOCTL_SET_NOISE:
@@ -1702,7 +1750,7 @@ static int aw_cali_misc_transfer(struct file *file, struct aw_device *target,
 		if (list_empty(&target->list_node) || file->private_data != target)
 			ret = -ENODEV;
 		else
-			ret = aw_cali_misc_dispatch(target, cmd, &msg, data, len);
+			ret = aw_cali_misc_dispatch(file, target, cmd, &msg, data, len);
 	}
 
 	if (!ret && read && copy_to_user(user, data, len))
@@ -1981,6 +2029,8 @@ static int aw_cali_misc_switch_dev(struct file *filp, struct aw_device *aw_dev, 
 	list_for_each(pos, dev_list) {
 		local_dev = container_of(pos, struct aw_device, list_node);
 		if (local_dev->channel == i) {
+			if (local_dev != aw_dev && aw_dev->cali_desc.manual_owner == filp)
+				return -EBUSY;
 			refcount_inc(&local_dev->refs);
 			filp->private_data = local_dev;
 			aw882xx_dev_put(aw_dev);
@@ -2194,6 +2244,7 @@ int aw882xx_cali_init(struct aw_cali_desc *cali_desc)
 	cali_desc->cali_re = 0;
 	cali_desc->cali_q = 0;
 	cali_desc->status = 0;
+	cali_desc->manual_owner = NULL;
 	INIT_DELAYED_WORK(&cali_desc->restore_work, aw_cali_restore_work);
 
 	aw_cali_parse_dt(aw_dev);

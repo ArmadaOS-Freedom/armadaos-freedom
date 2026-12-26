@@ -24,6 +24,16 @@ STUBS = r"""
 #include <sys/ioctl.h>
 #include <sys/types.h>
 #define AW_DEV_CH_MAX 2
+#define AW_DEV_CH_TERT_L 4
+#define AW_REG_NONE 255
+#define AW_REG_MIXER_SPIN_MODE 1
+#define AW_AUDIO_MIX_ENABLE 1
+#define AW_AUDIO_MIX_DSIABLE 0
+#define usleep_range(...) ((void)0)
+static unsigned int g_spin_mode = AW_REG_MIXER_SPIN_MODE;
+struct aw_psm_desc { int reg, mask, enable, disable; };
+struct aw_mpd_desc { int reg, mask, enable, disable; };
+struct aw_dsmzth_desc { int reg, mask, enable, disable; };
 #define BIT(ch) (1u << (ch))
 #define for_each_set_bit(i, mask, size) \
     for ((i) = 0; (i) < (size); (i)++) if (*(mask) & BIT(i))
@@ -73,7 +83,17 @@ struct aw_device {
     bool auth_registered;
     struct aw_cali_desc cali_desc;
     struct algo_auth_data auth_desc;
-    struct { int (*aw_get_version)(char *, size_t); int (*aw_get_dev_num)(void); } ops;
+    struct {
+        int (*aw_get_version)(char *, size_t);
+        int (*aw_get_dev_num)(void);
+        int (*aw_i2c_write_bits)(struct aw_device *, int, int, int);
+    } ops;
+    struct aw_psm_desc psm_desc;
+    struct aw_mpd_desc mpd_desc;
+    struct aw_dsmzth_desc dsmzth_desc;
+    int fail_iv_on, fail_iv_off, iv_state, spin_desc;
+    unsigned int enables, disables;
+    bool fail_spin, fail_mixer;
     bool measuring, muted, noise, hmute;
     unsigned int fail_cleanup;
 
@@ -162,7 +182,24 @@ static int write_flag(struct aw_device *dev, bool *flag, bool on, unsigned int b
     *flag = on;
     return 0;
 }
-#define aw882xx_dev_iv_forbidden_output(...) ((void)0)
+static int write_iv(struct aw_device *dev, int reg, int mask, int value) {
+    lockdep_assert_held(&aw882xx_dev_lock);
+    if ((value ? dev->fail_iv_on : dev->fail_iv_off) == reg) return -EIO;
+    if (value) dev->iv_state |= BIT(reg);
+    else dev->iv_state &= ~BIT(reg);
+    return 0;
+}
+static int aw882xx_dsp_set_mixer_en(struct aw_device *dev, int enable) {
+    lockdep_assert_held(&aw882xx_dev_lock);
+    assert(!list_empty(&dev->list_node));
+    if (enable) dev->enables++;
+    else dev->disables++;
+    return enable && dev->fail_mixer ? -EIO : 0;
+}
+static int aw_dev_set_channal_mode(struct aw_device *dev, int desc, uint32_t spin) {
+    assert(!list_empty(&dev->list_node));
+    return dev->fail_spin ? -EIO : 0;
+}
 static int aw882xx_dsp_cali_en(struct aw_device *d, int mode) {
     return write_flag(d, &d->measuring, mode != MSG_CALI_DISABLE_DATA, CALI_OPS_DISABLE);
 }
@@ -257,6 +294,12 @@ static struct aw_device *attach(int channel) {
     struct aw_device *amp = calloc(1, sizeof(*amp));
     assert(amp);
     amp->channel = channel;
+    amp->ops.aw_i2c_write_bits = write_iv;
+    amp->psm_desc.reg = 1;
+    amp->mpd_desc.reg = 2;
+    amp->dsmzth_desc.reg = 3;
+    amp->psm_desc.enable = amp->mpd_desc.enable = amp->dsmzth_desc.enable = 1;
+    amp->iv_state = BIT(1) | BIT(2) | BIT(3);
     amp->refs = 1;
     amp->list_node.next = g_dev_list.next;
     amp->list_node.prev = &g_dev_list;
@@ -301,6 +344,7 @@ static void test_calibration_removal(int type, unsigned int error) {
         assert(left->hmute);
         error |= CALI_OPS_HMUTE;
     }
+    if (error) error |= CALI_OPS_IV;
     assert(left->cali_desc.status == error);
     if (error) {
         struct work_struct *work = &left->cali_desc.restore_work.work;
@@ -343,19 +387,102 @@ static void test_sparse_channel(void) {
 
 static void test_manual_state(void) {
     struct aw_device *left = attach(0), *right = attach(1);
-    struct file file = {0};
-    int8_t on = 1;
+    struct file file = {0}, other = {0};
+    int8_t on = 1, off = 0;
+    loff_t pos = 0;
     assert(!aw_cali_misc_open(NULL, &file) && file.private_data == left);
+    assert(!aw_cali_misc_open(NULL, &other));
     assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_ENABLE_CALI, (unsigned long)&on));
     assert(left->cali_desc.status == CALI_OPS_MANUAL && !right->cali_desc.status);
+    assert(aw_cali_misc_write(&file, "dev_sel:right", 13, &pos) == -EBUSY);
+    assert(file.private_data == left);
+    assert(aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_ENABLE_CALI, (unsigned long)&off) == -EBUSY);
+    assert(aw_cali_misc_write(&other, "dev_sel:right", 13, &pos) == 13);
+    assert(aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_ENABLE_CALI, (unsigned long)&on) == -EBUSY);
     {
         guard(mutex)(&aw882xx_dev_lock);
-        assert(!aw_cali_set_manual(right, true));
         assert(calibrate(left) == -EBUSY);
     }
-    detach(left);
-    assert(!left->cali_desc.status && right->cali_desc.status == CALI_OPS_MANUAL);
     assert(!aw_cali_misc_release(NULL, &file));
+    assert(!left->cali_desc.status);
+    assert(!aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_ENABLE_CALI, (unsigned long)&on));
+    assert(!aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_ENABLE_CALI, (unsigned long)&off));
+    assert(!right->cali_desc.status);
+    assert(aw_cali_misc_write(&other, "dev_sel:left", 12, &pos) == 12);
+    assert(!aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_ENABLE_CALI, (unsigned long)&on));
+    detach(left);
+    assert(!left->cali_desc.status);
+    assert(!aw_cali_misc_release(NULL, &other));
+    detach(right);
+}
+
+static void test_shared_endpoint(void) {
+    struct aw_device *left = attach(0), *right = attach(1);
+    struct work_struct *work = &left->cali_desc.restore_work.work;
+    struct file file = {0};
+    loff_t pos = 0;
+    int32_t on = 1;
+    aw_ioctl_msg_t msg = {.type = AW_IOCTL_MSG_WR_DSP, .data_buf = "test", .data_len = 4};
+    assert(!aw_cali_misc_open(NULL, &file));
+    assert(aw_cali_misc_write(&file, "dev_sel:right", 13, &pos) == 13);
+    left->fail_cleanup = CALI_OPS_DISABLE;
+    {
+        guard(mutex)(&aw882xx_dev_lock);
+        assert(aw_cali_measure(left, true, CALI_DATA_RE, CALI_OPS_HMUTE) == -EIO);
+        assert(work->pending && !right->cali_desc.status);
+        assert(aw_cali_measure(right, true, CALI_DATA_RE, 0) == -EBUSY);
+    }
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_SET_NOISE, (unsigned long)&on) == -EBUSY);
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg) == -EBUSY);
+    left->fail_cleanup = work->pending = 0;
+    aw_cali_restore_work(work);
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    assert(aw_cali_misc_write(&file, "dev_sel:left", 12, &pos) == 12);
+    assert(!aw_cali_misc_release(NULL, &file));
+    detach(left);
+    detach(right);
+}
+
+static void test_iv_retry(void) {
+    struct aw_device *amp = attach(0);
+    struct work_struct *work = &amp->cali_desc.restore_work.work;
+    data_type = CALI_DATA_RE;
+    for (int reg = 1; reg <= 3; reg++) {
+        unsigned int before = samples;
+        {
+            guard(mutex)(&aw882xx_dev_lock);
+            amp->fail_iv_off = reg;
+            assert(calibrate(amp) == -EIO && samples == before);
+            assert(!amp->cali_desc.status && !work->pending && amp->iv_state == 14);
+            amp->fail_iv_off = 0;
+            amp->fail_iv_on = reg;
+            assert(calibrate(amp) == -EIO && samples == before + 1);
+            assert(!amp->measuring && !amp->hmute && work->pending);
+            assert(amp->cali_desc.status == CALI_OPS_IV);
+            assert(amp->iv_state == (14 ^ BIT(reg)));
+            assert(calibrate(amp) == -EBUSY);
+        }
+        amp->fail_iv_on = work->pending = 0;
+        aw_cali_restore_work(work);
+        assert(!work->pending && !amp->cali_desc.status && amp->iv_state == 14);
+    }
+    detach(amp);
+}
+
+static void test_spin_targets(void) {
+    struct aw_device *left = attach(0), *right = attach(1);
+    assert(!aw_reg_write_spin(left, 0, true));
+    assert(left->disables == 1 && right->disables == 1);
+    left->fail_spin = true;
+    assert(aw_reg_write_spin(left, 0, true) == -EIO);
+    assert(left->disables == 2 && right->disables == 2);
+    left->fail_spin = false;
+    left->fail_mixer = true;
+    assert(aw_reg_write_spin(left, 0, true) == -EIO);
+    assert(right->disables == 3);
+    assert(!aw882xx_device_remove(left));
+    assert(aw_reg_write_spin(left, 0, true) == -ENODEV && right->enables == 3);
+    aw882xx_dev_put(left);
     detach(right);
 }
 
@@ -425,6 +552,9 @@ int main(void) {
     test_range_removal();
     test_sparse_channel();
     test_manual_state();
+    test_shared_endpoint();
+    test_iv_retry();
+    test_spin_targets();
     test_transfers();
     test_open_files();
     test_calibration_removal(CALI_DATA_RE, 0);
@@ -443,6 +573,7 @@ def main():
     src = Path(__file__).resolve().parents[1] / "out-of-tree/aw882xx"
     device = (src / "aw882xx_device.c").read_text(encoding="utf-8")
     calib = (src / "aw882xx_calib.c").read_text(encoding="utf-8")
+    spin = (src / "aw882xx_spin.c").read_text(encoding="utf-8")
     header = (src / "aw882xx_calib.h").read_text(encoding="utf-8")
     commands = calib[calib.index("static const char *cali_str"):calib.index("static char *ch_name")]
     stubs = STUBS.replace("/* CALIBRATION_HEADER */",
@@ -452,6 +583,11 @@ def main():
         extract_function(device, "void aw882xx_dev_put("),
         extract_function(device, "int aw882xx_dev_get_list_head("),
         extract_function(device, "int aw882xx_dev_wait_calibration("),
+        *(extract_function(device, f"static int aw_dev_set_{name}(")
+          for name in ("psm", "mpd", "dsmzth")),
+        extract_function(device, "int aw882xx_dev_iv_forbidden_output("),
+        extract_function(spin, "static int aw_reg_write_spin("),
+        extract_function(calib, "static bool aw_cali_target_busy("),
         *(extract_function(calib, f"static int aw_cali_{name}(") for name in (
             "set_manual", "restore", "restore_or_retry", "start", "measure",
             "svc_cali_cmd", "svc_get_dev_re_range", "svc_get_devs_re_range",

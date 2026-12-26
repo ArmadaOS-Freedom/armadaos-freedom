@@ -40,6 +40,7 @@ struct device { struct device_node *of_node; };
 struct i2c_client { struct device dev; };
 struct aw_cali_desc {
     int cali_f0, cali_re, cali_q, status, mode, cali_result;
+    struct file *manual_owner;
 };
 struct aw_device {
     struct device *dev;

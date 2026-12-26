@@ -466,7 +466,7 @@ void aw882xx_dev_monitor_hal_get_time(struct aw_device *aw_dev, uint32_t *time);
 void aw882xx_dev_monitor_hal_work(struct aw_device *aw_dev, uint32_t *vmax);
 
 int aw882xx_dev_algo_auth_mode(struct aw_device *aw_dev, struct algo_auth_data *algo_data);
-void aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste);
+int aw882xx_dev_iv_forbidden_output(struct aw_device *aw_dev, bool power_waste);
 
 #endif
 
