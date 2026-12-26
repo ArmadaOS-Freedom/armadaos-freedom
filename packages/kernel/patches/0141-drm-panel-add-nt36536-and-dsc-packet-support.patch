@@ -23,9 +23,9 @@ from the number of DSC slices packed into each packet.
  drivers/gpu/drm/msm/dsi/dsi_host.c | 28 +-
  drivers/gpu/drm/panel/Kconfig | 16 +
  drivers/gpu/drm/panel/Makefile | 1 +
- drivers/gpu/drm/panel/panel-novatek-nt36536.c | 550 +
+ drivers/gpu/drm/panel/panel-novatek-nt36536.c | 580 +
  include/drm/drm_mipi_dsi.h | 2 +
- 5 files changed, 582 insertions(+), 15 deletions(-)
+ 5 files changed, 612 insertions(+), 15 deletions(-)
 ---
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
@@ -136,7 +136,7 @@ new file mode 100644
 index 000000000000..c8dcc4305c5a
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
-@@ -0,0 +1,550 @@
+@@ -0,0 +1,580 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Novatek NT36536 DriverIC panels driver
@@ -378,53 +378,83 @@ index 000000000000..c8dcc4305c5a
 +					      &novatek_bl_ops, &props);
 +}
 +
++/*
++ * Elden's stock 3K panel table uses DCS long writes even for a single
++ * parameter. The generic DCS helper would select a short write instead.
++ */
++static void csot_write_param(struct mipi_dsi_multi_context *ctx, u8 cmd, u8 val)
++{
++	struct mipi_dsi_device *dsi = ctx->dsi;
++	const struct mipi_dsi_host_ops *ops = dsi->host->ops;
++	const u8 data[] = { cmd, val };
++	struct mipi_dsi_msg msg = {
++		.channel = dsi->channel,
++		.type = MIPI_DSI_DCS_LONG_WRITE,
++		.tx_buf = data,
++		.tx_len = sizeof(data),
++	};
++	ssize_t ret;
++
++	if (ctx->accum_err)
++		return;
++
++	if (dsi->mode_flags & MIPI_DSI_MODE_LPM)
++		msg.flags |= MIPI_DSI_MSG_USE_LPM;
++
++	ret = ops && ops->transfer ? ops->transfer(dsi->host, &msg) : -ENOSYS;
++	if (ret < 0) {
++		ctx->accum_err = ret;
++		dev_err(&dsi->dev, "DCS long write 0x%02x failed: %zd\n", cmd, ret);
++	}
++}
++
 +static int csot_pp8807hb1_1_init_seq(struct mipi_dsi_multi_context *dsi_ctx)
 +{
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x20);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, MIPI_DCS_SET_PARTIAL_ROWS, 0x50);
++	csot_write_param(dsi_ctx, 0xff, 0x20);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, MIPI_DCS_SET_PARTIAL_ROWS, 0x50);
 +
 +	/* cabc */
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x23);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x89, 0xa4);
++	csot_write_param(dsi_ctx, 0xff, 0x23);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0x89, 0xa4);
 +
 +	/* pen code */
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x26);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0xff, 0x26);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xcd, 0x8f, 0xa9, 0x00);
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xce, 0x8c, 0xa9, 0x00);
 +
 +	/* esd init */
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x27);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x79, 0x22);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xd0, 0x31);
++	csot_write_param(dsi_ctx, 0xff, 0x27);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0x79, 0x22);
++	csot_write_param(dsi_ctx, 0xd0, 0x31);
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xd1, 0x08, 0x08);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xd2, 0x08);
++	csot_write_param(dsi_ctx, 0xd2, 0x08);
 +
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0xd0);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x00, 0x31);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x09, 0xee);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x1c, 0x77);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x1d, 0x07);
++	csot_write_param(dsi_ctx, 0xff, 0xd0);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0x00, 0x31);
++	csot_write_param(dsi_ctx, 0x09, 0xee);
++	csot_write_param(dsi_ctx, 0x1c, 0x77);
++	csot_write_param(dsi_ctx, 0x1d, 0x07);
 +
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0xe0);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xbb, 0x00);
++	csot_write_param(dsi_ctx, 0xff, 0xe0);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0xbb, 0x00);
 +
 +	/* IC transfer */
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0xf0);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xe6, 0x02);
++	csot_write_param(dsi_ctx, 0xff, 0xf0);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0xe6, 0x02);
 +
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x10);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
++	csot_write_param(dsi_ctx, 0xff, 0x10);
++	csot_write_param(dsi_ctx, 0xfb, 0x01);
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x3b,
 +				     0x03, 0x4e, 0x1a, 0x04, 0x04, 0x01, 0x80,
 +				     0x36, 0x36);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x60, 0x00);
++	csot_write_param(dsi_ctx, 0x60, 0x00);
 +	/* enable DSC */
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x90, 0x03, 0x00);
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x91,
@@ -434,7 +464,7 @@ index 000000000000..c8dcc4305c5a
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x92, 0x10, 0xe0);
 +	/* frame ctl */
 +	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xb2, 0x91, 0x80);
-+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xb3, 0x40);
++	csot_write_param(dsi_ctx, 0xb3, 0x40);
 +	mipi_dsi_dcs_exit_sleep_mode_multi(dsi_ctx);
 +	mipi_dsi_msleep(dsi_ctx, 105);
 +	mipi_dsi_dcs_set_display_on_multi(dsi_ctx);

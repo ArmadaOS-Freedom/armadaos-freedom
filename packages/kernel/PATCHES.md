@@ -865,7 +865,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0141-drm-panel-add-nt36536-and-dsc-packet-support.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
   upstream: unknown
-  notes: NT36536 panel plus an opt-in DSC packet flag and its host handling. The local panel-orientation addition reads the DT rotation and exposes it through drm_panel get_orientation. A missing rotation retains the DRM helper's unknown-orientation result; Elden explicitly supplies 270 degrees.
+  notes: NT36536 panel plus an opt-in DSC packet flag and its host handling. The CSOT PP8807HB1-1 init sequence keeps the Elden stock 3K panel table's DCS long-write format for single-parameter writes. The local panel-orientation addition reads the DT rotation and exposes it through drm_panel get_orientation. A missing rotation retains the DRM helper's unknown-orientation result; Elden explicitly supplies 270 degrees.
 - `patches/0142-drm-msm-elden-dsc12-10bpc.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
   upstream: unknown
