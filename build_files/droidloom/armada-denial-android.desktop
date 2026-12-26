@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Start Android apps
+Name[zh_CN]=启动安卓应用
+Comment=Set up and start DroidLoom in Denial Mobile
+Comment[zh_CN]=在 Denial Mobile 中设置并启动 DroidLoom
+Exec=droidloomctl start --mode mobile
+TryExec=droidloomctl
+Icon=application-vnd.android.package-archive
+OnlyShowIn=Denial;
+Terminal=false
+Categories=Utility;

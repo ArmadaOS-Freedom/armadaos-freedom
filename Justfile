@@ -215,6 +215,28 @@ build $target_image=image_name $tag=default_tag:
     BOOT_TOOL_SOURCE="$(mktemp -d _build-boot-tool.XXXXXX)"
     trap 'rm -f "${REFS}" && rm -rf -- "${BOOT_TOOL_SOURCE}"' EXIT
 
+    droidloom="${ARMADA_DROIDLOOM:-0}"
+    droidloom_input=''
+    droidloom_sha256=''
+    if [[ "$droidloom" != 0 && "$droidloom" != 1 ]]; then
+        echo 'ARMADA_DROIDLOOM must be 0 or 1.' >&2
+        exit 2
+    fi
+    if [[ "$droidloom" == 1 ]]; then
+        if [[ "${ARMADA_DENIAL_MOBILE:-0}" != 1 || ! -f build_files/41-install-denial-mobile.sh ]]; then
+            echo 'DroidLoom requires the Denial Mobile integration and ARMADA_DENIAL_MOBILE=1.' >&2
+            exit 2
+        fi
+        droidloom_input=${ARMADA_DROIDLOOM_RPMS:-}
+        if [[ ! "$droidloom_input" =~ ^build-inputs/[^/]+\.tar$ || -L build-inputs ||
+              ! -f "$droidloom_input" || -L "$droidloom_input" ]]; then
+            echo 'Set ARMADA_DROIDLOOM_RPMS to build-inputs/<bundle>.tar.' >&2
+            exit 2
+        fi
+        droidloom_sha256=$(sha256sum <"$droidloom_input")
+        droidloom_sha256=${droidloom_sha256%% *}
+    fi
+
     BOOT_TOOL_SOURCE_ARGS=()
     if [[ -n "${ARMADA_BOOT_TOOL_LOCAL_SOURCE:-}" ]]; then
         BOOT_TOOL_SOURCE_ARGS+=("--local-source" "${ARMADA_BOOT_TOOL_LOCAL_SOURCE}")
@@ -273,6 +295,9 @@ build $target_image=image_name $tag=default_tag:
         --platform linux/arm64 \
         --pull=newer \
         --target armada-rootfs \
+        --build-arg "ARMADA_DROIDLOOM=$droidloom" \
+        --build-arg "ARMADA_DROIDLOOM_RPMS=$droidloom_input" \
+        --build-arg "ARMADA_DROIDLOOM_RPMS_SHA256=$droidloom_sha256" \
         --tag "${target_image}:${tag}" \
         .
 
