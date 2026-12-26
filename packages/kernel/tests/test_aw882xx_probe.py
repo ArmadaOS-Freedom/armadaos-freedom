@@ -90,11 +90,22 @@ static int aw882xx_algo_auth_misc_init(struct aw_device *dev) { auth_live++; ret
 #define aw_cali_parse_re_dt(dev) range_error
 #define aw_cali_attr_init(dev) ((void)0)
 #define aw_cali_attr_deinit(dev) ((void)0)
-static bool aw_cali_class_attr_init(struct aw_device *dev) {
-    if (dev->channel || class_error) return false;
-    assert(!class_live); class_live++; return true;
+static unsigned int g_class_users, g_cali_lock;
+static const struct class { int unused; } aw_cali_class;
+#define guard(type) (void)
+#define INIT_DELAYED_WORK(...) ((void)0)
+#define cancel_delayed_work_sync(...) ((void)0)
+#define aw882xx_cali_detach(...) ((void)0)
+static int class_register(const struct class *cls) {
+    assert(cls == &aw_cali_class && !class_live);
+    if (class_error) return class_error;
+    class_live++;
+    return 0;
 }
-#define aw_cali_class_attr_deinit(dev) do { assert(class_live == 1); class_live--; } while (0)
+static void class_unregister(const struct class *cls) {
+    assert(cls == &aw_cali_class && class_live == 1);
+    class_live--;
+}
 static struct miscdevice { int unused; } misc_cali, *g_misc_dev;
 unsigned int g_cali_users;
 static int misc_register(struct miscdevice *dev) {
@@ -148,15 +159,23 @@ int main(void) {
     assert(published == 1 && g_cali_users == 1 && class_live == 1);
     assert(aw882xx_device_probe(&other) == 0);
     assert(published == 2 && misc_live == 1 && g_cali_users == 2);
-    aw882xx_device_remove(&other);
-    assert(!other.list_node && pa.list_node && published == 1 && misc_live == 1);
+    assert(g_class_users == 2 && class_live == 1);
     aw882xx_device_remove(&pa);
+    assert(!pa.list_node && other.list_node && published == 1 && misc_live == 1);
+    assert(g_class_users == 1 && class_live == 1);
+    aw882xx_device_remove(&other);
     assert(!published && !monitor_live && !auth_live && !misc_live);
     assert(!g_cali_users && !aw882xx_removals && !class_live);
     class_error = -EEXIST;
     assert(!aw882xx_device_probe(&duplicate));
     aw882xx_device_remove(&duplicate);
     assert(!class_live && !published && !g_cali_users && !aw882xx_channels[0]);
+    assert(!g_class_users);
+    class_error = 0;
+    assert(!aw882xx_device_probe(&other));
+    assert(class_live == 1 && g_class_users == 1);
+    aw882xx_device_remove(&other);
+    assert(!class_live && !g_class_users && !g_cali_users);
     return 0;
 }
 """
@@ -168,6 +187,7 @@ def main():
     device = source.with_name("aw882xx_device.c").read_text(encoding="utf-8")
     calib = source.with_name("aw882xx_calib.c").read_text(encoding="utf-8")
     functions = "\n".join(function(calib, name) for name in (
+        "aw_cali_class_get", "aw_cali_class_put",
         "aw_cali_misc_init", "aw_cali_misc_deinit", "aw882xx_cali_init",
         "aw882xx_cali_deinit"))
     functions += "\n" + "\n".join(function(device, name) for name in (

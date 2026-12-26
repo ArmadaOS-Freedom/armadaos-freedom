@@ -170,93 +170,34 @@ exit:
 }
 #endif
 /*********************************algo_auth_misc*************************************/
-static int aw_algo_auth_misc_ops_write(struct aw_device *aw_dev,
-		unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-	unsigned int data_len = _IOC_SIZE(cmd);
-	struct algo_auth_data algo_data;
-
-	aw_dev_dbg(aw_dev->dev, "write algo auth data, len=%d", data_len);
-
-	if (copy_from_user(&algo_data, (void __user *)arg, data_len))
-		ret = -EFAULT;
-
-	aw882xx_dev_algo_auth_mode(aw_dev, &algo_data);
-
-	aw_dev_dbg(aw_dev->dev, "ret=%d,mode=%d,reg_crc=0x%x,random=0x%x,id=0x%x,res=%d",
-		ret, algo_data.auth_mode, algo_data.reg_crc, algo_data.random,
-		algo_data.chip_id, algo_data.check_result);
-
-	return ret;
-}
-
-static int aw_algo_auth_misc_ops_read(struct aw_device *aw_dev,
-		unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-	int16_t data_len = _IOC_SIZE(cmd);
-	struct algo_auth_data algo_data;
-
-	aw_dev_dbg(aw_dev->dev, "read algo auth data, len=%d", data_len);
-	memset(&algo_data, 0x0, sizeof(struct algo_auth_data));
-
-	algo_data.auth_mode = aw_dev->auth_desc.auth_mode;
-	algo_data.chip_id = aw_dev->auth_desc.chip_id;
-	algo_data.random = aw_dev->auth_desc.random;
-	algo_data.reg_crc = aw_dev->auth_desc.reg_crc;
-	algo_data.check_result = aw_dev->auth_desc.check_result;
-
-	if (copy_to_user((void __user *)arg, (char *)&algo_data, data_len))
-		ret = -EFAULT;
-
-	aw_dev_dbg(aw_dev->dev, "ret=%d,mode=%d,reg_crc=0x%x,random=0x%x,id=0x%x,res=%d",
-		ret, algo_data.auth_mode, algo_data.reg_crc, algo_data.random,
-		algo_data.chip_id, algo_data.check_result);
-
-	return ret;
-}
-
-static int aw_algo_auth_misc_ops(struct aw_device *aw_dev,
-			unsigned int cmd, unsigned long arg)
-{
-	int ret = 0;
-
-	switch (cmd) {
-	case AW_IOCTL_SET_ALGO_AUTH: {
-		ret = aw_algo_auth_misc_ops_write(aw_dev, cmd, arg);
-	} break;
-	case AW_IOCTL_GET_ALGO_AUTH: {
-		ret = aw_algo_auth_misc_ops_read(aw_dev, cmd, arg);
-	} break;
-	default:
-		aw_dev_err(aw_dev->dev, "unsupported  cmd %d", cmd);
-		ret = -EINVAL;
-		break;
-	}
-
-	return ret;
-}
-
 static long aw_algo_auth_misc_unlocked_ioctl(struct file *file,
-			unsigned int cmd, unsigned long arg)
+					     unsigned int cmd, unsigned long arg)
 {
-	int ret = 0;
-	struct aw_device *aw_dev = NULL;
+	struct algo_auth_data data = { 0 };
+	struct aw_device *aw_dev = file->private_data;
+	void __user *user = (void __user *)arg;
 
-	if (((_IOC_TYPE(cmd)) != (AW_IOCTL_MAGIC_S))) {
-		aw_pr_err("cmd magic err");
+	if (cmd != AW_IOCTL_SET_ALGO_AUTH && cmd != AW_IOCTL_GET_ALGO_AUTH)
 		return -EINVAL;
+	if (cmd == AW_IOCTL_SET_ALGO_AUTH &&
+	    copy_from_user(&data, user, sizeof(data)))
+		return -EFAULT;
+
+	{
+		guard(mutex)(&aw882xx_dev_lock);
+		if (list_empty(&aw_dev->list_node))
+			return -ENODEV;
+		if (cmd == AW_IOCTL_SET_ALGO_AUTH)
+			return aw882xx_dev_algo_auth_mode(aw_dev, &data);
+
+		data.auth_mode = aw_dev->auth_desc.auth_mode;
+		data.chip_id = aw_dev->auth_desc.chip_id;
+		data.random = aw_dev->auth_desc.random;
+		data.reg_crc = aw_dev->auth_desc.reg_crc;
+		data.check_result = aw_dev->auth_desc.check_result;
 	}
-	guard(mutex)(&aw882xx_dev_lock);
-	aw_dev = file->private_data;
-	if (list_empty(&aw_dev->list_node))
-		return -ENODEV;
-	ret = aw_algo_auth_misc_ops(aw_dev, cmd, arg);
-	if (ret)
-		return -EINVAL;
 
-	return 0;
+	return copy_to_user(user, &data, sizeof(data)) ? -EFAULT : 0;
 }
 
 #ifdef CONFIG_COMPAT
@@ -1585,6 +1526,7 @@ int aw882xx_device_remove(struct aw_device *aw_dev)
 	atomic_inc(&aw882xx_removals);
 	wake_up_all(&aw882xx_cali_waitq);
 	mutex_lock(&aw882xx_dev_lock);
+	aw882xx_cali_detach(aw_dev);
 	list_del_init(&aw_dev->list_node);
 	atomic_dec(&aw882xx_removals);
 	mutex_unlock(&aw882xx_dev_lock);

@@ -413,7 +413,7 @@ static int aw_monitor_work(struct aw_device *aw_dev)
 	struct aw_monitor_cfg *monitor_cfg = &monitor->monitor_cfg;
 	struct aw_table set_table;
 
-	if (aw882xx_cali_svc_get_cali_status()) {
+	if (READ_ONCE(aw_dev->cali_desc.status)) {
 		aw_dev_info(aw_dev->dev, "done nothing during calibration");
 		return 0;
 	}

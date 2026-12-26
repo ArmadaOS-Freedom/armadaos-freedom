@@ -21,11 +21,26 @@ STUBS = r"""
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/ioctl.h>
+#include <sys/types.h>
 #define AW_DEV_CH_MAX 2
-#define RE_RANGE_NUM 2
-#define AW_DEV_RE_RANGE (AW_DEV_CH_MAX * RE_RANGE_NUM)
-#define RE_MIN_FLAG 0
-#define RE_MAX_FLAG 1
+#define BIT(ch) (1u << (ch))
+#define for_each_set_bit(i, mask, size) \
+    for ((i) = 0; (i) < (size); (i)++) if (*(mask) & BIT(i))
+#define __user
+#define KMALLOC_MAX_SIZE (1U << 20)
+#define scnprintf snprintf
+#define kzalloc(len, flags) calloc(1, len)
+#define IS_ERR(p) ((uintptr_t)(p) >= (uintptr_t)-4095)
+#define PTR_ERR(p) ((int)(intptr_t)(p))
+#define WRITE_ONCE(dest, v) ((dest) = (v))
+#define fallthrough __attribute__((fallthrough))
+#define dev_err_ratelimited(...) ((void)0)
+struct work_struct { int pending; };
+struct delayed_work { struct work_struct work; };
+#define to_delayed_work(w) container_of(w, struct delayed_work, work)
+#define queue_delayed_work(wq, d, time) ((d)->work.pending = 1)
+/* CALIBRATION_HEADER */
 #define PAGE_SIZE 4096
 #define aw_pr_info(...) ((void)0)
 #define aw_pr_err(...) ((void)0)
@@ -33,15 +48,14 @@ STUBS = r"""
 #define aw_dev_dbg(...) ((void)0)
 #define aw_dev_info(...) ((void)0)
 #define aw_pr_dbg(...) ((void)0)
-#define AW_IOCTL_MAGIC 1
-#define AW_IOCTL_MAGIC_S 2
-#define _IOC_TYPE(cmd) (cmd)
+struct algo_auth_data { int auth_mode, chip_id, random, reg_crc, check_result; };
+#define AW_IOCTL_SET_ALGO_AUTH _IOWR('w', 2, struct algo_auth_data)
+#define AW_IOCTL_GET_ALGO_AUTH _IOWR('w', 1, struct algo_auth_data)
 #define strnstr(s, p, n) (!strncmp(s, p, n))
 #define kfree free
 #define refcount_inc(p) assert((*(p))++ > 0)
 #define refcount_dec_and_test(p) (--*(p) == 0)
-#define aw_cali_misc_ops(dev, cmd, arg) 0
-#define aw_algo_auth_misc_ops(dev, cmd, arg) 0
+#define aw882xx_dev_algo_auth_mode(dev, data) 0
 #define aw882xx_monitor_deinit(...) ((void)0)
 #define aw882xx_algo_auth_misc_deinit(...) ((void)0)
 #define clear_bit_unlock(...) ((void)0)
@@ -57,8 +71,12 @@ struct aw_device {
     struct list_head list_node;
     int channel, re_min, re_max, refs;
     bool auth_registered;
-    struct { int cali_result; } cali_desc;
-    bool measuring, muted;
+    struct aw_cali_desc cali_desc;
+    struct algo_auth_data auth_desc;
+    struct { int (*aw_get_version)(char *, size_t); int (*aw_get_dev_num)(void); } ops;
+    bool measuring, muted, noise, hmute;
+    unsigned int fail_cleanup;
+
 };
 static struct list_head g_dev_list = {&g_dev_list, &g_dev_list};
 static pthread_mutex_t aw882xx_dev_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -135,26 +153,77 @@ static void wake_up_all(pthread_cond_t *queue) {
     assert(!pthread_cond_broadcast(queue));
     mutex_unlock(&wait_lock);
 }
-enum { CALI_TYPE_RE, CALI_TYPE_F0 };
-enum { CALI_DATA_RE, CALI_DATA_F0, CALI_DATA_F0_Q };
-enum { CALI_RESULT_NORMAL, CALI_RESULT_ERROR };
 static void aw_cali_svc_run_mute(struct aw_device *dev, int result) {
     dev->muted = result == CALI_RESULT_ERROR;
 }
-static int aw_cali_svc_dev_cali_mode_en(struct aw_device *dev, int type,
-                                       bool enable, unsigned int flags) {
-    assert(dev->measuring != enable);
-    dev->measuring = enable;
+static int write_flag(struct aw_device *dev, bool *flag, bool on, unsigned int bit) {
+    lockdep_assert_held(&aw882xx_dev_lock);
+    if (!on && (dev->fail_cleanup & bit)) return -EIO;
+    *flag = on;
     return 0;
 }
-static int aw_cali_svc_devs_get_cali_cali_data(struct list_head *head, int type) {
-    struct aw_device *dev;
-    list_for_each_entry(dev, head, list_node) {
-        assert(dev->measuring);
-        samples++;
+#define aw882xx_dev_iv_forbidden_output(...) ((void)0)
+static int aw882xx_dsp_cali_en(struct aw_device *d, int mode) {
+    return write_flag(d, &d->measuring, mode != MSG_CALI_DISABLE_DATA, CALI_OPS_DISABLE);
+}
+#define aw882xx_dsp_noise_en(d, on) write_flag(d, &(d)->noise, on, CALI_OPS_NOISE)
+#define aw882xx_dsp_hmute_en(d, on) write_flag(d, &(d)->hmute, on, CALI_OPS_HMUTE)
+static int sample(struct aw_device *dev) {
+    assert(dev->measuring);
+    samples++;
+    return 0;
+}
+#define aw_cali_svc_dev_get_re sample
+#define aw_cali_svc_dev_get_f0 sample
+#define aw_cali_svc_dev_get_f0_q sample
+#define aw_cali_store_cali_re(...) 0
+#define aw_cali_svc_set_devs_re_str(...) 0
+#define aw882xx_dsp_write_cali_cfg(...) 0
+#define aw882xx_dsp_write_vmax(...) 0
+#define aw882xx_dsp_read_cali_cfg(...) 0
+#define aw882xx_dsp_read_cali_data(...) 0
+#define aw882xx_dsp_read_cali_re(...) 0
+#define aw882xx_dsp_read_vmax(...) 0
+#define aw882xx_dsp_read_f0_q(...) 0
+#define aw882xx_dsp_read_f0(...) 0
+#define aw882xx_dsp_read_te(...) 0
+#define aw882xx_dsp_read_r0(...) 0
+#define aw882xx_dsp_read_st(...) 0
+#define aw882xx_dsp_write_params(d, buf, len) check_payload(d, buf, len)
+#define aw882xx_dsp_write_dsp_msg(d, id, buf, len) check_payload(d, buf, len)
+static int check_payload(struct aw_device *dev, const void *buf, size_t len) {
+    lockdep_assert_held(&aw882xx_dev_lock);
+    assert(!list_empty(&dev->list_node) && len == 4 && !memcmp(buf, "test", 4));
+    return 0;
+}
+static int aw882xx_dsp_read_dsp_msg(struct aw_device *d, int id, void *buf, size_t len) {
+    lockdep_assert_held(&aw882xx_dev_lock);
+    assert(len == 4);
+    memcpy(buf, "read", len);
+    return 0;
+}
+static struct aw_device *remove_on_copy;
+static void detach(struct aw_device *amp);
+static int copy_from_user(void *dst, const void *src, size_t size) {
+    check_unlocked();
+    if (remove_on_copy) {
+        detach(remove_on_copy);
+        remove_on_copy = NULL;
     }
+    if (!src) return 1;
+    memcpy(dst, src, size);
     return 0;
 }
+#define copy_to_user copy_from_user
+static void *memdup_user_nul(const void *src, size_t size) {
+    void *p = calloc(1, size + 1);
+    if (copy_from_user(p, src, size)) { free(p); return (void *)(intptr_t)-EFAULT; }
+    return p;
+}
+#define memdup_user memdup_user_nul
+static bool is_single_cali;
+static int g_msic_wr_flag;
+/* COMMAND_NAMES */
 """
 
 CASES = r"""
@@ -199,15 +268,21 @@ static void detach(struct aw_device *amp) {
     assert(!aw882xx_device_remove(amp));
     aw882xx_dev_put(amp);
 }
-static int (*calibrate)(struct aw_device *, unsigned int);
+static int data_type;
+static unsigned int fail_bit;
+static int calibrate(struct aw_device *amp) {
+    return aw_cali_measure(amp, false, data_type, CALI_OPS_HMUTE | CALI_OPS_NOISE);
+}
 static void *run_calibration(void *amp) {
     guard(mutex)(&aw882xx_dev_lock);
-    assert(calibrate(amp, 0) == -ENODEV);
+    assert(calibrate(amp) == (fail_bit ? -EIO : -ENODEV));
     return NULL;
 }
-static void test_calibration_removal(void) {
+static void test_calibration_removal(int type, unsigned int error) {
     struct aw_device *left = attach(0), *right = attach(1);
     pthread_t reader;
+    data_type = type;
+    fail_bit = left->fail_cleanup = error;
     left->cali_desc.cali_result = right->cali_desc.cali_result = CALI_RESULT_ERROR;
     samples = waited = 0;
     assert(!pthread_barrier_init(&measuring, NULL, 2));
@@ -218,17 +293,101 @@ static void test_calibration_removal(void) {
     assert(!aw882xx_device_remove(right));
     assert(!pthread_join(reader, NULL));
     assert(!pthread_barrier_destroy(&measuring));
-    assert(!samples && !aw882xx_removals);
-    assert(!left->measuring && !right->measuring && left->muted && right->muted);
+    assert(!samples && !aw882xx_removals && !right->measuring && right->muted);
+    assert(!right->cali_desc.status && !right->noise && !right->hmute);
     aw882xx_dev_put(right);
     cancel = false;
+    if (error == CALI_OPS_DISABLE && type == CALI_DATA_RE) {
+        assert(left->hmute);
+        error |= CALI_OPS_HMUTE;
+    }
+    assert(left->cali_desc.status == error);
+    if (error) {
+        struct work_struct *work = &left->cali_desc.restore_work.work;
+        assert(work->pending);
+        {
+            guard(mutex)(&aw882xx_dev_lock);
+            assert(calibrate(left) == -EBUSY);
+        }
+        left->fail_cleanup = work->pending = 0;
+        aw_cali_restore_work(work);
+        assert(!work->pending && !left->cali_desc.status);
+    }
+    assert(!left->measuring && !left->noise && !left->hmute && left->muted);
     {
         guard(mutex)(&aw882xx_dev_lock);
-        assert(!calibrate(left, 0));
+        assert(!calibrate(left));
     }
-    assert(waited == (calibrate == aw_cali_svc_devs_cali_re ? g_cali_re_time : 5000));
+    assert(waited == (type == CALI_DATA_RE ? g_cali_re_time : 5000));
     assert(samples == 1 && !left->measuring);
     detach(left);
+}
+
+static void test_sparse_channel(void) {
+    struct aw_device *right = attach(1);
+    struct file file = {0};
+    char buf[PAGE_SIZE] = {0};
+    loff_t pos = 0;
+    right->re_max = 8000;
+    assert(aw_class_re_range_show(NULL, NULL, buf) > 0);
+    assert(strstr(buf, "right:re_min:0 mOhms re_max:8000 mOhms") && !strstr(buf, "left"));
+    assert(!aw_cali_misc_open(NULL, &file));
+    assert(aw_cali_misc_write(&file, "show_re", 7, &pos) == 7);
+    assert(aw_cali_misc_read(&file, buf, 1, &pos) == -ENOSPC);
+    memset(buf, 0, sizeof(buf));
+    assert(aw_cali_misc_read(&file, buf, sizeof(buf), &pos) > 0);
+    assert(!strcmp(buf, "right:0 mOhms \n"));
+    assert(!aw_cali_misc_release(NULL, &file));
+    detach(right);
+}
+
+static void test_manual_state(void) {
+    struct aw_device *left = attach(0), *right = attach(1);
+    struct file file = {0};
+    int8_t on = 1;
+    assert(!aw_cali_misc_open(NULL, &file) && file.private_data == left);
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_ENABLE_CALI, (unsigned long)&on));
+    assert(left->cali_desc.status == CALI_OPS_MANUAL && !right->cali_desc.status);
+    {
+        guard(mutex)(&aw882xx_dev_lock);
+        assert(!aw_cali_set_manual(right, true));
+        assert(calibrate(left) == -EBUSY);
+    }
+    detach(left);
+    assert(!left->cali_desc.status && right->cali_desc.status == CALI_OPS_MANUAL);
+    assert(!aw_cali_misc_release(NULL, &file));
+    detach(right);
+}
+
+static void test_transfers(void) {
+    struct aw_device *left = attach(0);
+    struct file file = {0}, auth = {0};
+    struct algo_auth_data data = {0};
+    int32_t value;
+    char payload[] = "test";
+    struct ptr_params_data params = {sizeof(value), &value};
+    aw_ioctl_msg_t msg = {.type = AW_IOCTL_MSG_IOCTL,
+        .opcode_id = AW_IOCTL_SET_PTR_PARAM_NUM, .data_buf = (char *)&params};
+    memcpy(&value, payload, sizeof(value));
+    assert(!aw_cali_misc_open(NULL, &file));
+    assert(!aw_algo_auth_misc_open(NULL, &auth));
+    assert(!aw_algo_auth_misc_unlocked_ioctl(&auth, AW_IOCTL_SET_ALGO_AUTH, (unsigned long)&data));
+    assert(!aw_algo_auth_misc_unlocked_ioctl(&auth, AW_IOCTL_GET_ALGO_AUTH, (unsigned long)&data));
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    msg.opcode_id = AW_IOCTL_MSG;
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg) == -EINVAL);
+    msg.type = AW_IOCTL_MSG_WR_DSP;
+    msg.data_buf = payload;
+    msg.data_len = 4;
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    msg.type = AW_IOCTL_MSG_RD_DSP;
+    assert(!aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_MSG, (unsigned long)&msg));
+    assert(!memcmp(payload, "read", 4));
+    remove_on_copy = left;
+    assert(aw_cali_misc_unlocked_ioctl(&file, AW_IOCTL_SET_NOISE, (unsigned long)&value) == -ENODEV);
+    assert(!remove_on_copy && !left->noise && left->refs == 2);
+    assert(!aw_cali_misc_release(NULL, &file));
+    assert(!aw_algo_auth_misc_release(NULL, &auth));
 }
 static void test_open_files(void) {
     struct file cali = {0}, auth = {0}, other = {0}, probe = {0};
@@ -249,9 +408,10 @@ static void test_open_files(void) {
     detach(left);
     assert(aw_algo_auth_misc_open(NULL, &probe) == -ENODEV);
     struct aw_device *replacement = attach(0);
-    assert(aw_cali_misc_unlocked_ioctl(&cali, AW_IOCTL_MAGIC, 0) == -ENODEV);
-    assert(aw_algo_auth_misc_unlocked_ioctl(&auth, AW_IOCTL_MAGIC_S, 0) == -ENODEV);
-    assert(!aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_MAGIC, 0));
+    assert(aw_cali_misc_unlocked_ioctl(&cali, AW_IOCTL_GET_F0, 0) == -ENODEV);
+    assert(aw_algo_auth_misc_unlocked_ioctl(&auth, AW_IOCTL_GET_ALGO_AUTH, 0) == -ENODEV);
+    int32_t value;
+    assert(!aw_cali_misc_unlocked_ioctl(&other, AW_IOCTL_GET_F0, (unsigned long)&value));
     assert(!aw_cali_misc_release(NULL, &cali));
     assert(!aw_algo_auth_misc_release(NULL, &auth));
     assert(!aw_cali_misc_release(NULL, &other));
@@ -263,13 +423,17 @@ static void test_open_files(void) {
 }
 int main(void) {
     test_range_removal();
+    test_sparse_channel();
+    test_manual_state();
+    test_transfers();
     test_open_files();
-    calibrate = aw_cali_svc_devs_cali_re;
-    test_calibration_removal();
-    calibrate = aw_cali_svc_devs_cali_f0;
-    test_calibration_removal();
-    calibrate = aw_cali_svc_devs_cali_f0_q;
-    test_calibration_removal();
+    test_calibration_removal(CALI_DATA_RE, 0);
+    test_calibration_removal(CALI_DATA_F0, 0);
+    test_calibration_removal(CALI_DATA_F0_Q, 0);
+    test_calibration_removal(CALI_DATA_RE, CALI_OPS_DISABLE);
+    test_calibration_removal(CALI_DATA_RE, CALI_OPS_HMUTE);
+    test_calibration_removal(CALI_DATA_F0, CALI_OPS_NOISE);
+    test_calibration_removal(CALI_DATA_F0_Q, CALI_OPS_DISABLE);
     return 0;
 }
 """
@@ -279,17 +443,28 @@ def main():
     src = Path(__file__).resolve().parents[1] / "out-of-tree/aw882xx"
     device = (src / "aw882xx_device.c").read_text(encoding="utf-8")
     calib = (src / "aw882xx_calib.c").read_text(encoding="utf-8")
+    header = (src / "aw882xx_calib.h").read_text(encoding="utf-8")
+    commands = calib[calib.index("static const char *cali_str"):calib.index("static char *ch_name")]
+    stubs = STUBS.replace("/* CALIBRATION_HEADER */",
+                          header.replace("#include <linux/workqueue.h>", ""))
     code = "\n".join((
-        STUBS,
+        stubs.replace("/* COMMAND_NAMES */", commands),
         extract_function(device, "void aw882xx_dev_put("),
         extract_function(device, "int aw882xx_dev_get_list_head("),
         extract_function(device, "int aw882xx_dev_wait_calibration("),
+        *(extract_function(calib, f"static int aw_cali_{name}(") for name in (
+            "set_manual", "restore", "restore_or_retry", "start", "measure",
+            "svc_cali_cmd", "svc_get_dev_re_range", "svc_get_devs_re_range",
+            "svc_get_devs_cali_re", "svc_get_devs_cali_f0", "svc_get_devs_cali_f0_q",
+            "svc_get_devs_r0", "svc_get_devs_f0", "svc_get_devs_te", "svc_get_devs_st",
+            "svc_get_cmd_form_str", "misc_switch_dev", "misc_dispatch", "misc_transfer")),
+        extract_function(calib, "static struct aw_device *aw_cali_misc_get_target("),
+        extract_function(calib, "static void aw_cali_restore_work("),
+        extract_function(calib, "void aw882xx_cali_detach("),
         extract_function(device, "int aw882xx_device_remove("),
-        *(extract_function(calib, f"static int aw_cali_svc_devs_cali_{name}(")
-          for name in ("mode_enable", "re", "f0", "f0_q")),
-        extract_function(calib, "static int aw_cali_svc_get_devs_re_range("),
         extract_function(calib, "static ssize_t aw_class_re_range_show("),
-        extract_function(calib, "static int aw_cali_misc_switch_dev("),
+        *(extract_function(calib, f"static ssize_t aw_cali_misc_{name}(")
+          for name in ("snapshot", "read", "command", "write")),
         *(extract_function(source, f"static {kind} {prefix}_misc_{name}(")
           for source, prefix in ((calib, "aw_cali"), (device, "aw_algo_auth"))
           for kind, name in (("int", "open"), ("long", "unlocked_ioctl"),
