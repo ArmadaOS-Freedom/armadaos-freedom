@@ -14,12 +14,21 @@ fi
 rpm -q denial >/dev/null
 
 # Inputs come from the preview RPM builder, not a package repository on the device.
-bundle=/packages/droidloom/bundle.tar
-if [[ ! -s "$bundle" || ! "${ARMADA_DROIDLOOM_RPMS_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+if [[ ! "${ARMADA_DROIDLOOM_RPMS:-}" =~ ^build-inputs/([^/]+\.tar)$ ]]; then
+    echo 'Expected build-inputs/<bundle>.tar' >&2
+    exit 2
+fi
+bundle="/packages/droidloom/${BASH_REMATCH[1]}"
+if [[ ! -f "$bundle" || ! -s "$bundle" || -L "$bundle" ||
+      ! "${ARMADA_DROIDLOOM_RPMS_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
     echo 'The pinned DroidLoom RPM bundle and its SHA-256 are required' >&2
     exit 2
 fi
-printf '%s  %s\n' "$ARMADA_DROIDLOOM_RPMS_SHA256" "$bundle" | sha256sum -c --strict
+digest=$(sha256sum <"$bundle")
+if [[ "${digest%% *}" != "$ARMADA_DROIDLOOM_RPMS_SHA256" ]]; then
+    echo 'DroidLoom RPM bundle digest mismatch' >&2
+    exit 2
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 rpms=(droidloom-base-0.1.0-49.armada.fc44.aarch64.rpm

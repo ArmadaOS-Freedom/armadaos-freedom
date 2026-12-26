@@ -11,3 +11,7 @@ decky/*/py_modules/armada_apps
 # Package sources build in packages/Containerfile with packages/ as their own
 # context. The image build consumes only their published images.
 packages
+# The optional Android build reads only top-level RPM bundles.
+build-inputs/*
+!build-inputs/.gitignore
+!build-inputs/*.tar

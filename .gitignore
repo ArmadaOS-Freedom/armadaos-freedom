@@ -1,6 +1,5 @@
 Justfile.local
 output/
-/build-inputs/
 _build*
 cosign.key
 __pycache__/

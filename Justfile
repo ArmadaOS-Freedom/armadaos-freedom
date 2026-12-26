@@ -216,7 +216,7 @@ build $target_image=image_name $tag=default_tag:
     trap 'rm -f "${REFS}" && rm -rf -- "${BOOT_TOOL_SOURCE}"' EXIT
 
     droidloom="${ARMADA_DROIDLOOM:-0}"
-    droidloom_input=build_files/droidloom/README.md
+    droidloom_input=''
     droidloom_sha256=''
     if [[ "$droidloom" != 0 && "$droidloom" != 1 ]]; then
         echo 'ARMADA_DROIDLOOM must be 0 or 1.' >&2
@@ -228,7 +228,7 @@ build $target_image=image_name $tag=default_tag:
             exit 2
         fi
         droidloom_input=${ARMADA_DROIDLOOM_RPMS:-}
-        if [[ "$droidloom_input" != build-inputs/*.tar || "$droidloom_input" == *..* ||
+        if [[ ! "$droidloom_input" =~ ^build-inputs/[^/]+\.tar$ || -L build-inputs ||
               ! -f "$droidloom_input" || -L "$droidloom_input" ]]; then
             echo 'Set ARMADA_DROIDLOOM_RPMS to build-inputs/<bundle>.tar.' >&2
             exit 2

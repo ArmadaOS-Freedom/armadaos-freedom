@@ -19,9 +19,10 @@ ARMADA_DENIAL_MOBILE=1 ARMADA_DROIDLOOM=1 \
   just build armada wuji-denial-preview
 ```
 
-Do not commit the bundle. The rootfs build verifies the bundle digest and
-installs the RPMs from a scratch stage, without copying the tar into the final
-image. The first launch uses DroidLoom's authenticated setup for the current
+Keep only the intended RPM bundles in `build-inputs/`. The rootfs build
+mounts the directory read-only and verifies the selected archive against its
+SHA-256 digest. The tar stays out of the image. The first launch uses
+DroidLoom's authenticated setup for the current
 user. The first-run template does not share the user's host folders with
 Android. The preview inherits Freedom's system security policy.
 

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 
@@ -26,6 +27,28 @@ class DroidLoomPreviewTest(unittest.TestCase):
         self.assertIn('OnlyShowIn=Denial;', launcher)
         self.assertIn('TryExec=droidloomctl', launcher)
         self.assertIn('Exec=droidloomctl start --mode mobile', launcher)
+
+    def test_bundle_uses_a_fixed_read_only_context_directory(self):
+        root = BUILD.parent
+        container = (root / "Containerfile").read_text()
+        self.assertIn("--mount=type=bind,source=build-inputs,target=/packages/droidloom,ro", container)
+        self.assertTrue((root / "build-inputs/.gitignore").is_file())
+        self.assertNotIn("COPY ${ARMADA_DROIDLOOM_RPMS}", container)
+
+    def test_bundle_cannot_escape_the_input_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rpm = Path(tmp) / 'rpm'
+            rpm.write_text('#!/bin/sh\nif [ "$1" = -E ]; then echo "aarch64 44"; fi\n')
+            rpm.chmod(0o755)
+            env = {**os.environ, 'PATH': tmp + ':' + os.environ['PATH'],
+                   'ARMADA_DENIAL_MOBILE': '1', 'ARMADA_DROIDLOOM': '1'}
+            for source in ('/tmp/file.tar', 'build-inputs/../outside.tar', 'build-inputs/dir/file.tar'):
+                with self.subTest(source=source):
+                    out = subprocess.run(['bash', str(BUILD / '42-install-droidloom.sh')],
+                                         env={**env, 'ARMADA_DROIDLOOM_RPMS': source},
+                                         text=True, capture_output=True)
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn('Expected build-inputs/<bundle>.tar', out.stderr)
 
     def test_droidloom_is_not_silently_enabled_or_allowed_without_denial(self):
         script = ['bash', str(BUILD / '42-install-droidloom.sh')]
