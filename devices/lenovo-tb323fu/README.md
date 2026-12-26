@@ -7,7 +7,7 @@ ArmadaOS Freedom 为 Y700 五代提供 kShimC 多系统启动、Steam 游戏模�
 | 型号 | TB323FU |
 | SoC | Qualcomm SM8850P；驱动配置使用 SM8850 |
 | 设备树标识 | `lenovo,baldur`、`qcom,kaanapali` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6 |
+| 内核 | [ArmadaOS Freedom 统一内核](../../packages/kernel/PATCHES.md) |
 | Armada Control 配置 | `lenovo-tb323fu`，无风扇平板 |
 
 ## 功能状态
@@ -52,7 +52,7 @@ Steam 游戏模式和 Plasma 可通过 ADSP 的 SSC 环境光传感器调节内�
 
 ## 内核与启动
 
-五代与[四代](../lenovo-tb322fc/README.md)共用 [`packages/kernel/`](../../packages/kernel/) 中的 Linux 7.2.6 基础内核和 Freedom 补丁集，五代使用 Baldur 设备树、对应驱动补丁与功放模块。旧 7.3 板级源码保留为移植来源，当前构建入口是统一内核目录。
+五代与[四代](../lenovo-tb322fc/README.md)共用 [`packages/kernel/`](../../packages/kernel/) 中的 Linux 基础内核和 Freedom 补丁集，五代使用 Baldur 设备树、对应驱动补丁与功放模块。旧 7.3 板级源码保留为移植来源，当前构建入口是统一内核目录。
 
 引导构建见[五代引导说明](boot/star-chart-build/README.md)，外置 initramfs 见[配套说明](boot/star-chart-build/EXTERNAL_INITRAMFS.md)。统一内核使用 `tb323fu_unified_defconfig` 启动器配置和五代专用启动载荷；**两代 boot 镜像不能互刷**。
 

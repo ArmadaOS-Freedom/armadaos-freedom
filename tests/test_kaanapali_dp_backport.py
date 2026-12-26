@@ -4,21 +4,15 @@
 
 This is a narrow host test.  It extracts the real ``struct msm_dp_desc``, the
 real descriptor arrays, the real ``msm_dp_dt_match`` table and the real
-``msm_dp_bridge_atomic_disable()`` body from a live ``dp_display.c``, then
+atomic-disable callback from a live ``dp_display.c``, then
 compiles them into a small C harness with stubs for types and helpers only.
 
 Usage:
     python3 -B tests/test_kaanapali_dp_backport.py \
         --source /path/to/dp_display.c --work-dir /work/dp-backport-check
 
-Baseline (current 7.2.6 without the backport) is expected to report:
-
-    descriptor: FAIL
-    idle_off:   FAIL (one PUSH_IDLE MMIO call)
-    idle_on:    PASS
-
-With the backport applied all three checks must pass.  The C file and compiler
-output stay in the required work directory; there is no tempfile fallback.
+Linux 7.2.6 uses the bridge callback. Linux 7.4 supplies the idle guard
+in the display callback. The descriptor and both power states must pass.
 """
 
 import argparse
@@ -157,17 +151,17 @@ def extract_dt_match(text):
 
 
 def extract_atomic_disable(text):
-    """Extract the whole actual ``msm_dp_bridge_atomic_disable()`` function."""
+    """Extract the bridge or display callback from the selected kernel."""
     pattern = re.compile(
-        r"(?m)^void\s+msm_dp_bridge_atomic_disable\s*\(")
+        r"(?m)^void\s+msm_dp_(?:bridge|display)_atomic_disable\s*\(")
     match = pattern.search(text)
     if not match:
-        raise ExtractionError("could not find msm_dp_bridge_atomic_disable")
+        raise ExtractionError("could not find the DP disable callback")
     brace = text.find("{", match.end())
     if brace < 0:
         raise ExtractionError("callback has no body")
     if ";" in text[match.end():brace]:
-        raise ExtractionError("msm_dp_bridge_atomic_disable is only a prototype")
+        raise ExtractionError("DP disable callback is only a prototype")
     end = _brace_end(text, brace)
     return text[match.start():end]
 
@@ -278,7 +272,7 @@ int main(void)
 	priv.msm_dp_display.power_on = false;
 	g_push_idle_calls = 0;
 	g_last_push_idle_ctrl = NULL;
-	msm_dp_bridge_atomic_disable(&bridge.base, NULL);
+	DISABLE_DP();
 	if (g_push_idle_calls == 0) {
 		printf("idle_off: PASS (push_idle calls=0)\n");
 	} else {
@@ -290,7 +284,7 @@ int main(void)
 	priv.msm_dp_display.power_on = true;
 	g_push_idle_calls = 0;
 	g_last_push_idle_ctrl = NULL;
-	msm_dp_bridge_atomic_disable(&bridge.base, NULL);
+	DISABLE_DP();
 	if (g_push_idle_calls == 1 && g_last_push_idle_ctrl == priv.ctrl) {
 		printf("idle_on: PASS (push_idle calls=1, ctrl=%p)\n",
 		       (void *)g_last_push_idle_ctrl);
@@ -314,6 +308,10 @@ def build_harness(source_text):
     desc_arrays = extract_desc_arrays(source_text)
     dt_match = extract_dt_match(source_text)
     atomic_disable = extract_atomic_disable(source_text)
+    if "msm_dp_display_atomic_disable" in atomic_disable:
+        disable = "msm_dp_display_atomic_disable(&priv.msm_dp_display)"
+    else:
+        disable = "msm_dp_bridge_atomic_disable(&bridge.base, NULL)"
 
     return "\n".join([
         STUBS,
@@ -325,6 +323,7 @@ def build_harness(source_text):
         "",
         atomic_disable,
         "",
+        f"#define DISABLE_DP() {disable}",
         MAIN,
     ])
 

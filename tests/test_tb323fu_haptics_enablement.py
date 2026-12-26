@@ -26,11 +26,13 @@ class HapticsEnablementTest(unittest.TestCase):
         return path.read_text(encoding="utf-8")
 
     def test_followups_are_ordered_after_stop_guard(self):
-        series = (KERNEL / "patches/series").read_text(encoding="utf-8").splitlines()
         guard = "0208h-Input-aw86927-stop-queuing-after-close.patch"
-        self.assertIn(guard, series)
-        start = series.index(guard)
-        self.assertEqual(tuple(series[start + 1:start + 6]), PATCHES)
+        for path in ("patches/series", "patches/7.4/tb323fu/series"):
+            with self.subTest(path=path):
+                series = (KERNEL / path).read_text(encoding="utf-8").splitlines()
+                self.assertIn(guard, series)
+                start = series.index(guard)
+                self.assertEqual(tuple(series[start + 1:start + 6]), PATCHES)
 
     @staticmethod
     def added_lines(text):

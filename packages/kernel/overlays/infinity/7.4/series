@@ -1,0 +1,9 @@
+7.4/infinity-09-interactive-defaults.patch
+7.4/infinity-10-poc-selector.patch
+7.4/infinity-12-fair.patch
+patches/infinity-13-rt.patch
+7.4/infinity-14-drm.patch
+7.4/infinity-15-quantum-divisor.patch
+patches/infinity-16-cachy-kconfig.patch
+patches/infinity-17-rr-quantum.patch
+patches/infinity-20-review-fixes.patch
