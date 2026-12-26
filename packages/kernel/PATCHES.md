@@ -1224,7 +1224,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0217-phy-qcom-qmp-combo-keep-kaanapali-dp-lanes.patch`
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0100)
   upstream: unknown
-  notes: Keeps the DP lane configuration programmed on the Kaanapali combo PHY instead of dropping it during reconfiguration. Kaanapali-gated; no lane count or link-rate change.
+  notes: Keeps the DP lane configuration programmed on the Kaanapali and lenovo,elden (TB322FC) combo PHY instead of dropping it when UCSI reports TYPEC_STATE_USB for USB-capable DP sinks. Gated to Kaanapali and lenovo,elden; no lane count or link-rate change.
 - `patches/0218-drm-msm-dp-handle-phy-and-link-status-errors.patch`
   source: devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8 (legacy 0101)
   upstream: unknown
