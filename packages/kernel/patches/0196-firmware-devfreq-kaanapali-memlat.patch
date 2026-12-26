@@ -9,8 +9,8 @@ The live Gen5 kernel already runs LLCC, DDR and DDR_QOS DVFS from
 the CPUCP memlat governor: its config enables QCOM_SCMI_GENERIC_EXT
 and SCMI_QCOM_MEMLAT_DEVFREQ, and its Kaanapali DT carries the
 cpucp mailbox, the SCMI shared-memory window and the scmi-1
-instance with vendor protocol@80.  The unified 7.2.6 tree has none
-of that, so this is existing-function parity, not a new feature.
+instance with vendor protocol@80. Retain that CPUCP path alongside
+the native SCMI performance domains.
 
 Rebase the original eight-patch series without redesign:
 
@@ -87,14 +87,9 @@ Original authorship and provenance of the eight source patches
   Signed-off-by: Pragnesh Papaniya <pragnesh.papaniya@oss.qualcomm.com>
 
 No Signed-off-by is added by this combined patch.
-
 ---
- 26 files changed, 2761 insertions(+), 1 deletion(-)
----
-
 diff --git a/drivers/firmware/arm_scmi/vendors/qcom/qcom_generic.rst b/drivers/firmware/arm_scmi/vendors/qcom/qcom_generic.rst
 new file mode 100644
-index 000000000000..42e327d53841 100644
 --- /dev/null
 +++ b/drivers/firmware/arm_scmi/vendors/qcom/qcom_generic.rst
 @@ -0,0 +1,954 @@
@@ -1053,7 +1048,6 @@ index 000000000000..42e327d53841 100644
 +|int32 status      |SUCCESS / INVALID_PARAMETERS if method is not 0 or 1.      |
 ++------------------+-----------------------------------------------------------+
 diff --git a/Documentation/devicetree/bindings/firmware/arm,scmi.yaml b/Documentation/devicetree/bindings/firmware/arm,scmi.yaml
-index d06cca9273c4..aedc57dd3b38 100644
 --- a/Documentation/devicetree/bindings/firmware/arm,scmi.yaml
 +++ b/Documentation/devicetree/bindings/firmware/arm,scmi.yaml
 @@ -24,6 +24,7 @@
@@ -1066,7 +1060,6 @@ index d06cca9273c4..aedc57dd3b38 100644
    $nodename:
 diff --git a/Documentation/devicetree/bindings/firmware/qcom,generic-scmi.yaml b/Documentation/devicetree/bindings/firmware/qcom,generic-scmi.yaml
 new file mode 100644
-index 000000000000..a50e5e8fdccc 100644
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/firmware/qcom,generic-scmi.yaml
 @@ -0,0 +1,27 @@
@@ -1098,12 +1091,11 @@ index 000000000000..a50e5e8fdccc 100644
 +
 +additionalProperties: true
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 8014b9f8253e..c35232e3259f 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -22353,6 +22353,14 @@
- F:	drivers/net/ethernet/qualcomm/rmnet/
- F:	include/linux/if_rmnet.h
+@@ -23276,6 +23276,14 @@
+ F:	Documentation/devicetree/bindings/spmi/qcom,*spmi-pmic-arb*.yaml
+ F:	drivers/spmi/spmi-pmic-arb.c
  
 +QUALCOMM SCMI MEMLAT DEVFREQ DRIVER
 +M:	Pragnesh Papaniya <pragnesh.papaniya@oss.qualcomm.com>
@@ -1116,11 +1108,10 @@ index 8014b9f8253e..c35232e3259f 100644
  QUALCOMM TEE (QCOMTEE) DRIVER
  M:	Amirreza Zarrabi <amirreza.zarrabi@oss.qualcomm.com>
  L:	linux-arm-msm@vger.kernel.org
-@@ -26321,6 +26329,16 @@
- S:	Maintained
+@@ -27366,6 +27374,16 @@
  F:	Documentation/devicetree/bindings/firmware/nxp,*scmi.yaml
  F:	drivers/firmware/arm_scmi/vendors/imx/
-+
+ 
 +SYSTEM CONTROL MANAGEMENT INTERFACE (SCMI) Qualcomm Generic Extension Protocol driver
 +M:	Pragnesh Papaniya <pragnesh.papaniya@oss.qualcomm.com>
 +M:	Sibi Sankar <sibi.sankar@oss.qualcomm.com>
@@ -1130,11 +1121,11 @@ index 8014b9f8253e..c35232e3259f 100644
 +F:	Documentation/devicetree/bindings/firmware/qcom,generic-scmi.yaml
 +F:	drivers/firmware/arm_scmi/vendors/qcom/
 +F:	include/linux/scmi_qcom_protocol.h
- 
++
  SYSTEM RESET/SHUTDOWN DRIVERS
  M:	Sebastian Reichel <sre@kernel.org>
+ L:	linux-pm@vger.kernel.org
 diff --git a/drivers/firmware/arm_scmi/Kconfig b/drivers/firmware/arm_scmi/Kconfig
-index 783c24a20e29..3918aa2e7140 100644
 --- a/drivers/firmware/arm_scmi/Kconfig
 +++ b/drivers/firmware/arm_scmi/Kconfig
 @@ -84,6 +84,7 @@
@@ -1146,7 +1137,6 @@ index 783c24a20e29..3918aa2e7140 100644
  endif #ARM_SCMI_PROTOCOL
  
 diff --git a/drivers/firmware/arm_scmi/Makefile b/drivers/firmware/arm_scmi/Makefile
-index 780cd62b2f78..5a0e003c2477 100644
 --- a/drivers/firmware/arm_scmi/Makefile
 +++ b/drivers/firmware/arm_scmi/Makefile
 @@ -13,6 +13,7 @@
@@ -1159,7 +1149,6 @@ index 780cd62b2f78..5a0e003c2477 100644
  obj-$(CONFIG_ARM_SCMI_PROTOCOL) += scmi-module.o
 diff --git a/drivers/firmware/arm_scmi/vendors/qcom/Kconfig b/drivers/firmware/arm_scmi/vendors/qcom/Kconfig
 new file mode 100644
-index 000000000000..8aa0efd6a03d 100644
 --- /dev/null
 +++ b/drivers/firmware/arm_scmi/vendors/qcom/Kconfig
 @@ -0,0 +1,15 @@
@@ -1180,7 +1169,6 @@ index 000000000000..8aa0efd6a03d 100644
 +endmenu
 diff --git a/drivers/firmware/arm_scmi/vendors/qcom/Makefile b/drivers/firmware/arm_scmi/vendors/qcom/Makefile
 new file mode 100644
-index 000000000000..6b98fabbebb8 100644
 --- /dev/null
 +++ b/drivers/firmware/arm_scmi/vendors/qcom/Makefile
 @@ -0,0 +1,2 @@
@@ -1188,7 +1176,6 @@ index 000000000000..6b98fabbebb8 100644
 +obj-$(CONFIG_QCOM_SCMI_GENERIC_EXT) += qcom-generic-ext.o
 diff --git a/drivers/firmware/arm_scmi/vendors/qcom/qcom-generic-ext.c b/drivers/firmware/arm_scmi/vendors/qcom/qcom-generic-ext.c
 new file mode 100644
-index 000000000000..7ca920c8da05 100644
 --- /dev/null
 +++ b/drivers/firmware/arm_scmi/vendors/qcom/qcom-generic-ext.c
 @@ -0,0 +1,183 @@
@@ -1377,7 +1364,6 @@ index 000000000000..7ca920c8da05 100644
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/scmi_qcom_protocol.h b/include/linux/scmi_qcom_protocol.h
 new file mode 100644
-index 000000000000..41632ee7bbc7 100644
 --- /dev/null
 +++ b/include/linux/scmi_qcom_protocol.h
 @@ -0,0 +1,37 @@
@@ -1419,14 +1405,12 @@ index 000000000000..41632ee7bbc7 100644
 +
 +#endif /* _LINUX_SCMI_QCOM_PROTOCOL_H */
 diff --git a/Documentation/ABI/testing/sysfs-class-devfreq b/Documentation/ABI/testing/sysfs-class-devfreq
-index df8ba88b9f6a..5be9940a5853 100644
 --- a/Documentation/ABI/testing/sysfs-class-devfreq
 +++ b/Documentation/ABI/testing/sysfs-class-devfreq
-@@ -36,6 +36,14 @@
- Description:
+@@ -37,6 +37,14 @@
  		The /sys/class/devfreq/.../target_freq shows the next governor
  		predicted target frequency of the corresponding devfreq object.
-+
+ 
 +		Reading this attribute returns -EINVAL when the active
 +		governor does not advertise DEVFREQ_GOV_ATTR_TARGET_FREQ.
 +		All in-tree governors that drive frequency transitions tag
@@ -1434,14 +1418,14 @@ index df8ba88b9f6a..5be9940a5853 100644
 +		Out-of-tree governors that previously relied on the
 +		unconditional read of df->previous_freq must opt in by
 +		setting DEVFREQ_GOV_ATTR_TARGET_FREQ in their attrs field.
- 
++
  What:		/sys/class/devfreq/.../trans_stat
  Date:		October 2012
+ Contact:	MyungJoo Ham <myungjoo.ham@samsung.com>
 diff --git a/drivers/devfreq/devfreq.c b/drivers/devfreq/devfreq.c
-index 82dd9a43dc62..216c126004d2 100644
 --- a/drivers/devfreq/devfreq.c
 +++ b/drivers/devfreq/devfreq.c
-@@ -348,6 +348,26 @@
+@@ -347,6 +347,26 @@
  	unsigned long cur_freq;
  	int err = 0;
  
@@ -1468,7 +1452,7 @@ index 82dd9a43dc62..216c126004d2 100644
  	if (devfreq->profile->get_cur_freq)
  		devfreq->profile->get_cur_freq(devfreq->dev.parent, &cur_freq);
  	else
-@@ -375,6 +395,7 @@
+@@ -374,6 +394,7 @@
  	freqs.new = new_freq;
  	devfreq_notify_transition(devfreq, &freqs, DEVFREQ_POSTCHANGE);
  
@@ -1476,7 +1460,7 @@ index 82dd9a43dc62..216c126004d2 100644
  	if (devfreq_update_status(devfreq, new_freq))
  		dev_warn(&devfreq->dev,
  			 "Couldn't update frequency transition information.\n");
-@@ -1562,6 +1583,12 @@
+@@ -1560,6 +1581,12 @@
  {
  	struct devfreq *df = to_devfreq(dev);
  
@@ -1490,7 +1474,6 @@ index 82dd9a43dc62..216c126004d2 100644
  }
  static DEVICE_ATTR_RO(target_freq);
 diff --git a/drivers/devfreq/governor_passive.c b/drivers/devfreq/governor_passive.c
-index d7feecd900f1..b75e4bbee4b1 100644
 --- a/drivers/devfreq/governor_passive.c
 +++ b/drivers/devfreq/governor_passive.c
 @@ -448,6 +448,7 @@
@@ -1502,7 +1485,6 @@ index d7feecd900f1..b75e4bbee4b1 100644
  	.get_target_freq = devfreq_passive_get_target_freq,
  	.event_handler = devfreq_passive_event_handler,
 diff --git a/drivers/devfreq/governor_performance.c b/drivers/devfreq/governor_performance.c
-index fdb22bf512cf..b9ec587f582c 100644
 --- a/drivers/devfreq/governor_performance.c
 +++ b/drivers/devfreq/governor_performance.c
 @@ -37,6 +37,7 @@
@@ -1514,7 +1496,6 @@ index fdb22bf512cf..b9ec587f582c 100644
  	.event_handler = devfreq_performance_handler,
  };
 diff --git a/drivers/devfreq/governor_powersave.c b/drivers/devfreq/governor_powersave.c
-index ee2d6ec8a512..69eab1d0a7fc 100644
 --- a/drivers/devfreq/governor_powersave.c
 +++ b/drivers/devfreq/governor_powersave.c
 @@ -37,6 +37,7 @@
@@ -1526,7 +1507,6 @@ index ee2d6ec8a512..69eab1d0a7fc 100644
  	.event_handler = devfreq_powersave_handler,
  };
 diff --git a/drivers/devfreq/governor_simpleondemand.c b/drivers/devfreq/governor_simpleondemand.c
-index ac9c5e9e51a4..65ff9d912ef9 100644
 --- a/drivers/devfreq/governor_simpleondemand.c
 +++ b/drivers/devfreq/governor_simpleondemand.c
 @@ -118,6 +118,7 @@
@@ -1538,7 +1518,6 @@ index ac9c5e9e51a4..65ff9d912ef9 100644
  	.get_target_freq = devfreq_simple_ondemand_func,
  	.event_handler = devfreq_simple_ondemand_handler,
 diff --git a/drivers/devfreq/governor_userspace.c b/drivers/devfreq/governor_userspace.c
-index 3906ebedbae8..d1b765a7b8e5 100644
 --- a/drivers/devfreq/governor_userspace.c
 +++ b/drivers/devfreq/governor_userspace.c
 @@ -135,6 +135,7 @@
@@ -1550,7 +1529,6 @@ index 3906ebedbae8..d1b765a7b8e5 100644
  	.event_handler = devfreq_userspace_handler,
  };
 diff --git a/drivers/devfreq/hisi_uncore_freq.c b/drivers/devfreq/hisi_uncore_freq.c
-index bef718d6ae35..f1b901f1cdc5 100644
 --- a/drivers/devfreq/hisi_uncore_freq.c
 +++ b/drivers/devfreq/hisi_uncore_freq.c
 @@ -398,6 +398,7 @@
@@ -1562,7 +1540,6 @@ index bef718d6ae35..f1b901f1cdc5 100644
  	.get_target_freq = hisi_platform_gov_func,
  	.event_handler = hisi_platform_gov_handler,
 diff --git a/drivers/devfreq/tegra30-devfreq.c b/drivers/devfreq/tegra30-devfreq.c
-index 401aac6a9f07..fcb278c4a74c 100644
 --- a/drivers/devfreq/tegra30-devfreq.c
 +++ b/drivers/devfreq/tegra30-devfreq.c
 @@ -776,7 +776,8 @@
@@ -1576,7 +1553,6 @@ index 401aac6a9f07..fcb278c4a74c 100644
  		| DEVFREQ_GOV_FLAG_IRQ_DRIVEN,
  	.get_target_freq = tegra_governor_get_target,
 diff --git a/include/linux/devfreq-governor.h b/include/linux/devfreq-governor.h
-index dfdd0160a29f..e4f7b6cb07bc 100644
 --- a/include/linux/devfreq-governor.h
 +++ b/include/linux/devfreq-governor.h
 @@ -33,9 +33,14 @@
@@ -1608,14 +1584,12 @@ index dfdd0160a29f..e4f7b6cb07bc 100644
  /**
   * struct devfreq_governor - Devfreq policy governor
 diff --git a/drivers/devfreq/Kconfig b/drivers/devfreq/Kconfig
-index c999c4a1e567..fdf6484fc72c 100644
 --- a/drivers/devfreq/Kconfig
 +++ b/drivers/devfreq/Kconfig
-@@ -55,6 +55,14 @@
- 	  This governor always returns 0 as frequency so that
+@@ -56,6 +56,14 @@
  	  the DEVFREQ framework returns the lowest frequency available
  	  at any time.
-+
+ 
 +config DEVFREQ_GOV_REMOTE
 +	tristate "Remote"
 +	help
@@ -1623,9 +1597,10 @@ index c999c4a1e567..fdf6484fc72c 100644
 +	  dvfs control lies outside the kernel. This governor acts
 +	  as an observer and provides for ways to track frequency and
 +	  set/get information related to the remote dvfs device.
- 
++
  config DEVFREQ_GOV_USERSPACE
  	tristate "Userspace"
+ 	help
 @@ -161,6 +169,21 @@
  	  This adds the DEVFREQ driver for the MBUS controller in some
  	  Allwinner sun8i (A33 through H3) and sun50i (A64 and H5) SoCs.
@@ -1649,7 +1624,6 @@ index c999c4a1e567..fdf6484fc72c 100644
  
  endif # PM_DEVFREQ
 diff --git a/drivers/devfreq/Makefile b/drivers/devfreq/Makefile
-index 404179d79a9d..b11f94e2f485 100644
 --- a/drivers/devfreq/Makefile
 +++ b/drivers/devfreq/Makefile
 @@ -4,6 +4,7 @@
@@ -1670,7 +1644,6 @@ index 404179d79a9d..b11f94e2f485 100644
  obj-$(CONFIG_PM_DEVFREQ_EVENT)		+= event/
 diff --git a/drivers/devfreq/governor_remote.c b/drivers/devfreq/governor_remote.c
 new file mode 100644
-index 000000000000..df3819757e56 100644
 --- /dev/null
 +++ b/drivers/devfreq/governor_remote.c
 @@ -0,0 +1,73 @@
@@ -1748,7 +1721,6 @@ index 000000000000..df3819757e56 100644
 +MODULE_DESCRIPTION("DEVFREQ Remote Tracking governor");
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/devfreq.h b/include/linux/devfreq.h
-index dc1075dc3446..4d50cf230950 100644
 --- a/include/linux/devfreq.h
 +++ b/include/linux/devfreq.h
 @@ -21,6 +21,7 @@
@@ -1761,7 +1733,6 @@ index dc1075dc3446..4d50cf230950 100644
  #define DEVFREQ_TRANSITION_NOTIFIER	(0)
 diff --git a/drivers/devfreq/scmi-qcom-memlat-devfreq.c b/drivers/devfreq/scmi-qcom-memlat-devfreq.c
 new file mode 100644
-index 000000000000..9ca85b2f4c1a 100644
 --- /dev/null
 +++ b/drivers/devfreq/scmi-qcom-memlat-devfreq.c
 @@ -0,0 +1,1331 @@
@@ -3097,15 +3068,12 @@ index 000000000000..9ca85b2f4c1a 100644
 +MODULE_DESCRIPTION("Qualcomm SCMI memlat devfreq driver");
 +MODULE_LICENSE("GPL");
 diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
-index a13e1afbc400..8b3cad0e2ea2 100644
 --- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
 +++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
-@@ -247,6 +247,20 @@
- 			pdp_scmi_perf: protocol@13 {
- 				reg = <0x13>;
- 				#clock-cells = <1>;
-+			};
-+		};
+@@ -250,6 +250,20 @@
+ 				#power-domain-cells = <1>;
+ 			};
+ 		};
 +
 +		cpucp_scmi: scmi-1 {
 +			compatible = "arm,scmi";
@@ -3118,10 +3086,12 @@ index a13e1afbc400..8b3cad0e2ea2 100644
 +
 +			scmi_vendor: protocol@80 {
 +				reg = <0x80>;
- 			};
- 		};
++			};
++		};
  	};
-@@ -6006,6 +6020,13 @@
+ 
+ 	clk_virt: interconnect-0 {
+@@ -6285,6 +6299,13 @@
  			#mbox-cells = <1>;
  		};
  
@@ -3135,13 +3105,10 @@ index a13e1afbc400..8b3cad0e2ea2 100644
  		timer@17810000 {
  			compatible = "arm,armv7-timer-mem";
  			reg = <0x0 0x17810000 0x0 0x1000>;
-@@ -6224,6 +6245,26 @@
- 			gpu_speed_bin: gpu-speed-bin@142 {
- 				reg = <0x142 0x2>;
- 				bits = <3 9>;
-+			};
-+		};
-+
+@@ -6506,6 +6527,26 @@
+ 			};
+ 		};
+ 
 +		cpucp_sram: sram@1d838000 {
 +			compatible = "mmio-sram";
 +			reg = <0x0 0x1d838000 0x0 0x400>;
@@ -3159,6 +3126,9 @@ index a13e1afbc400..8b3cad0e2ea2 100644
 +			cpucp_scp_lpri1: scp-sram-section@200 {
 +				compatible = "arm,scmi-shmem";
 +				reg = <0x200 0x200>;
- 			};
- 		};
- 
++			};
++		};
++
+ 		nsp_noc: interconnect@260c0000 {
+ 			compatible = "qcom,kaanapali-nsp-noc";
+ 			reg = <0x0 0x260c0000 0x0 0x21280>;

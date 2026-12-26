@@ -1,18 +1,19 @@
 Subject: [PATCH] clk: restore Elden display clock and power dependencies
 
 Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
-
+---
+diff --git a/drivers/clk/clk.c b/drivers/clk/clk.c
 --- a/drivers/clk/clk.c
 +++ b/drivers/clk/clk.c
-@@ -64,6 +64,7 @@
- };
- 
+@@ -116,6 +116,7 @@
+  *
+  */
  struct clk_core {
 +	bool orphan_reparent_failed;
  	const char		*name;
  	const struct clk_ops	*ops;
  	struct clk_hw		*hw;
-@@ -3826,6 +3827,55 @@
+@@ -3938,6 +3939,55 @@
  }
  #endif
  
@@ -68,7 +69,7 @@ Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155
  static void clk_core_reparent_orphans_nolock(void)
  {
  	struct clk_core *orphan;
-@@ -3839,15 +3889,24 @@
+@@ -3951,15 +4001,24 @@
  		struct clk_core *parent = __clk_init_parent(orphan);
  
  		/*
@@ -98,6 +99,7 @@ Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155
  			__clk_recalc_accuracies(orphan);
  			__clk_recalc_rates(orphan, true, 0);
  
+diff --git a/drivers/clk/qcom/gdsc.c b/drivers/clk/qcom/gdsc.c
 --- a/drivers/clk/qcom/gdsc.c
 +++ b/drivers/clk/qcom/gdsc.c
 @@ -147,6 +147,7 @@
@@ -147,6 +149,7 @@ Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155
  		ret = gdsc_hwctrl(sc, false);
  		if (ret < 0)
  			return ret;
+diff --git a/drivers/clk/qcom/gdsc.h b/drivers/clk/qcom/gdsc.h
 --- a/drivers/clk/qcom/gdsc.h
 +++ b/drivers/clk/qcom/gdsc.h
 @@ -69,6 +69,8 @@
@@ -158,6 +161,7 @@ Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155
  	struct reset_controller_dev	*rcdev;
  	unsigned int			*resets;
  	unsigned int			reset_count;
+diff --git a/drivers/clk/qcom/dispcc-sm8750.c b/drivers/clk/qcom/dispcc-sm8750.c
 --- a/drivers/clk/qcom/dispcc-sm8750.c
 +++ b/drivers/clk/qcom/dispcc-sm8750.c
 @@ -1759,7 +1759,7 @@
@@ -178,6 +182,7 @@ Reference: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155
  };
  
  static struct clk_regmap *disp_cc_sm8750_clocks[] = {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 @@ -12,6 +12,7 @@

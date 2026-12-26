@@ -9,6 +9,7 @@ on the other SM8750 boards.
 
 Based on https://github.com/armada-os/armada/pull/723
 ---
+diff --git a/drivers/clk/qcom/gcc-sm8750.c b/drivers/clk/qcom/gcc-sm8750.c
 --- a/drivers/clk/qcom/gcc-sm8750.c
 +++ b/drivers/clk/qcom/gcc-sm8750.c
 @@ -5,6 +5,7 @@
@@ -76,10 +77,10 @@ Based on https://github.com/armada-os/armada/pull/723
  
  static struct gdsc gcc_ufs_mem_phy_gdsc = {
  	.gdscr = 0x9e000,
-@@ -3248,6 +3246,15 @@
- 	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_ice_core_clk, true);
- 	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_axi_clk, true);
+@@ -3239,6 +3237,15 @@
  
+ static int gcc_sm8750_probe(struct platform_device *pdev)
+ {
 +	/*
 +	 * Elden powers the WLAN link down in s2idle. Leaving the PCIe
 +	 * domains in retention requires a NoC vote even with SoCCP in D3.
@@ -89,6 +90,6 @@ Based on https://github.com/armada-os/armada/pull/723
 +		gcc_sm8750_gdscs[GCC_PCIE_0_PHY_GDSC] = &elden_pcie_0_phy_gdsc;
 +	}
 +
- 	return qcom_cc_really_probe(&pdev->dev, &gcc_sm8750_desc, regmap);
+ 	return qcom_cc_probe(pdev, &gcc_sm8750_desc);
  }
  

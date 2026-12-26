@@ -11,17 +11,12 @@ direction and DSP_A/DSP_B framing are handled.
 The TDM interface comes from the DAI (stored by set_tdm_slot()), as the
 topology may not carry it.
 ---
- sound/soc/qcom/qdsp6/audioreach.c | 103 ++++++++++++++++++++++++++++++
- sound/soc/qcom/qdsp6/audioreach.h |  22 +++++++
- 2 files changed, 125 insertions(+)
-
 diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
-index 00550dd90..5f31cd93d 100644
 --- a/sound/soc/qcom/qdsp6/audioreach.c
 +++ b/sound/soc/qcom/qdsp6/audioreach.c
-@@ -153,6 +153,13 @@ struct apm_i2s_module_intf_cfg {
+@@ -160,6 +160,13 @@
  
- #define APM_I2S_INTF_CFG_PSIZE ALIGN(sizeof(struct apm_i2s_module_intf_cfg), 8)
+ #define APM_AUDIO_IF_INTF_CFG_PSIZE ALIGN(sizeof(struct apm_audio_if_module_intf_cfg), 8)
  
 +struct apm_tdm_module_intf_cfg {
 +	struct apm_module_param_data param_data;
@@ -33,7 +28,7 @@ index 00550dd90..5f31cd93d 100644
  struct apm_module_hw_ep_mf_cfg {
  	struct apm_module_param_data param_data;
  	struct param_id_hw_ep_mf mf;
-@@ -1384,6 +1391,99 @@ static int audioreach_speaker_protection_vi(struct q6apm_graph *graph,
+@@ -1483,6 +1490,99 @@
  	return rc;
  }
  
@@ -133,7 +128,7 @@ index 00550dd90..5f31cd93d 100644
  int audioreach_set_media_format(struct q6apm_graph *graph,
  				const struct audioreach_module *module,
  				const struct audioreach_module_config *cfg)
-@@ -1413,6 +1513,9 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+@@ -1512,6 +1612,9 @@
  	case MODULE_ID_I2S_SINK:
  		rc = audioreach_i2s_set_media_format(graph, module, cfg);
  		break;
@@ -144,10 +139,9 @@ index 00550dd90..5f31cd93d 100644
  	case MODULE_ID_SH_MEM_PULL_MODE:
  		rc = audioreach_shmem_set_media_format(graph, module, cfg);
 diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
-index 0864d23c6..3b6d0833e 100644
 --- a/sound/soc/qcom/qdsp6/audioreach.h
 +++ b/sound/soc/qcom/qdsp6/audioreach.h
-@@ -22,6 +22,7 @@ struct q6apm_graph;
+@@ -22,6 +22,7 @@
  #define MODULE_ID_PLACEHOLDER_DECODER	0x07001009
  #define MODULE_ID_I2S_SINK		0x0700100A
  #define MODULE_ID_I2S_SOURCE		0x0700100B
@@ -155,7 +149,7 @@ index 0864d23c6..3b6d0833e 100644
  #define MODULE_ID_SAL			0x07001010
  #define MODULE_ID_MFC			0x07001015
  #define MODULE_ID_DATA_LOGGING		0x0700101A
-@@ -530,6 +531,27 @@ struct param_id_i2s_intf_cfg {
+@@ -532,6 +533,27 @@
  	uint16_t ws_src;
  } __packed;
  

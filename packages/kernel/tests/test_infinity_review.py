@@ -2,8 +2,8 @@
 """Execute production Infinity code with minimal host shims.
 
 KERNEL_TREE must point to a kernel with the Infinity overlay applied.
-The tests cover cgroup yield, cpumask bounds, capacity-aware idle selection,
-and debugfs reader/removal/replacement ordering under ASan/UBSan.
+The tests cover admission, hrtick, cgroup yield, cpumask bounds, capacity-aware
+idle selection and debugfs reader/removal/replacement ordering under ASan/UBSan.
 """
 import os
 from pathlib import Path
@@ -60,6 +60,121 @@ class InfinityReviewTests(unittest.TestCase):
             run = subprocess.run([str(path / "test")], capture_output=True,
                                  text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_hrtick_uses_remaining_quantum(self):
+        src = (TREE / "kernel/sched/fair.c").read_text()
+        body = function(src, "static void hrtick_start_fair(")
+        self.run_c(r"""
+#define NICE_0_LOAD 1024
+#define WARN_ON_ONCE(x) assert(!(x))
+typedef int64_t s64;
+struct sched_entity {
+    u64 deadline, vruntime, inf_slice_rem;
+    struct { unsigned long weight; } h_load;
+};
+struct task_struct { struct sched_entity se; };
+struct rq { struct { int h_nr_queued; } cfs; };
+static struct rq cpu;
+static u64 delay;
+static int resched, irq_util;
+static struct rq *task_rq(struct task_struct *p) { return &cpu; }
+static int cpu_util_irq(struct rq *rq) { return irq_util; }
+static bool task_current_donor(struct rq *rq, struct task_struct *p) { return true; }
+static void resched_curr(struct rq *rq) { resched++; }
+static void hrtick_start(struct rq *rq, u64 ns) { delay = ns; }
+""" + body + r"""
+int main(void) {
+    struct task_struct task = { .se.inf_slice_rem = 250000 };
+    cpu.cfs.h_nr_queued = 1;
+    hrtick_start_fair(&cpu, &task);
+    assert(!delay && !resched);
+    cpu.cfs.h_nr_queued = 2;
+    hrtick_start_fair(&cpu, &task);
+    assert(delay == 250000 && !resched);
+    irq_util = 512;
+    hrtick_start_fair(&cpu, &task);
+    assert(delay == 500000 && !resched);
+    delay = task.se.inf_slice_rem = 0;
+    hrtick_start_fair(&cpu, &task);
+    assert(!delay && resched == 1);
+    return 0;
+}
+""")
+
+    def test_admission_uses_final_task_weight_once(self):
+        src = (TREE / "kernel/sched/fair.c").read_text()
+        admit = function(src, "static void set_next_task_fair(")
+        # Compile the hierarchy walk and the real admission calculation. A
+        # group entity must not replace its task's quantum in the root stats.
+        level = function(src, "static void\nset_next_entity(")
+        quantum = function(src, "static void infinity_set_quantum(")
+        self.run_c(r"""
+#define CONFIG_FAIR_GROUP_SCHED 1
+#define IS_ENABLED(x) (x)
+#define INFINITY_Q_BASE_NS 1000000ULL
+#define NICE_0_LOAD 1024
+#define WARN_ON_ONCE(x) assert(!(x))
+#define div64_u64(n, d) ((n) / (d))
+#define for_each_sched_entity(se) for (; se; se = se->parent)
+#define cfs_rq_of(se) ((se)->queue)
+#define rq_of(cfs) (&cpu)
+#define update_stats_wait_end_fair(...) ((void)0)
+#define update_load_avg(...) ((void)0)
+#define update_stats_curr_start(...) ((void)0)
+#define schedstat_enabled() false
+#define __schedstats_from_se(se) NULL
+#define __schedstat_set(...) ((void)0)
+#define clear_buddies(...) ((void)0)
+#define __dequeue_entity(...) ((void)0)
+#define account_cfs_rq_runtime(...) false
+#define task_throttle_setup_work(...) assert(0)
+#define set_protect_slice(...) ((void)0)
+#define task_on_rq_queued(p) false
+#define list_move(...) ((void)0)
+#define update_misfit_status(...) ((void)0)
+#define sched_fair_update_stop_tick(...) ((void)0)
+#define hrtick_enabled_fair(rq) false
+#define hrtick_start_fair(...) ((void)0)
+struct load_weight { unsigned long weight; };
+struct sched_entity {
+    struct cfs_rq *queue;
+    struct sched_entity *parent;
+    struct load_weight load, h_load;
+    bool on_rq, sched_delayed;
+    u64 sum_exec_runtime, prev_sum_exec_runtime, inf_slice_rem;
+};
+struct cfs_rq {
+    struct sched_entity *curr, *h_curr;
+    struct load_weight load;
+    u64 inf_w_sum, inf_quantum_min, inf_quantum_max, inf_quantum_last;
+};
+struct rq { struct cfs_rq cfs; };
+struct task_struct { struct sched_entity se; };
+static struct rq cpu;
+enum snt_e { SNT_PICK, SNT_REPICK };
+static unsigned long __calc_prop_weight(struct cfs_rq *q, struct sched_entity *se,
+                                        unsigned long w) { return w * 1024; }
+static void reweight_eevdf(struct cfs_rq *q, struct sched_entity *se,
+                           unsigned long w, bool on_rq) { se->h_load.weight = w; }
+""" + level + "\n" + quantum + "\n" + admit + r"""
+int main(void) {
+    struct cfs_rq child = {0};
+    struct sched_entity parent = { .queue = &cpu.cfs, .on_rq = true };
+    struct task_struct p = { .se = { .queue = &child, .parent = &parent,
+                                     .on_rq = true, .h_load.weight = 1 } };
+    cpu.cfs.inf_w_sum = 3ULL << 30;
+    set_next_task_fair(&cpu, &p, SNT_PICK);
+    assert(cpu.cfs.curr == &p.se && cpu.cfs.h_curr == &parent);
+    assert(p.se.h_load.weight == 1ULL << 30);
+    assert(p.se.inf_slice_rem == 250000 && !parent.inf_slice_rem);
+    assert(cpu.cfs.inf_quantum_min == 250000 && cpu.cfs.inf_quantum_max == 250000);
+    assert(cpu.cfs.inf_quantum_last == 250000);
+    p.se.inf_slice_rem = 9000;
+    set_next_task_fair(&cpu, &p, SNT_REPICK);
+    assert(p.se.inf_slice_rem == 9000);
+    return 0;
+}
+""")
 
     def test_yield_keeps_cgroup_task_on_cpu_root(self):
         src = (TREE / "kernel/sched/fair.c").read_text()

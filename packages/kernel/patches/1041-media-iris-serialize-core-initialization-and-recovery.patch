@@ -15,9 +15,9 @@ Link: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc
 diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
 --- a/drivers/media/platform/qcom/iris/iris_core.c
 +++ b/drivers/media/platform/qcom/iris/iris_core.c
-@@ -7,10 +7,11 @@
- 
+@@ -8,10 +8,11 @@
  #include "iris_core.h"
+ #include "iris_ctrls.h"
  #include "iris_firmware.h"
 +#include "iris_instance.h"
  #include "iris_state.h"
@@ -28,7 +28,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
  {
  	int ret;
  
-@@ -20,7 +21,7 @@
+@@ -21,7 +22,7 @@
  	if (core->state != IRIS_CORE_DEINIT) {
  		iris_fw_unload(core);
  
@@ -37,7 +37,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
  			iris_vpu_power_off(core);
  
  		iris_hfi_queues_deinit(core);
-@@ -35,25 +36,46 @@
+@@ -36,26 +37,47 @@
  		pm_runtime_put_sync(core->dev);
  }
  
@@ -45,13 +45,13 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
 +void iris_core_init_response(struct iris_core *core, bool success)
  {
 -	int ret;
+-
+-	if (core->state == IRIS_CORE_ERROR)
+-		return -EIO;
 +	mutex_lock(&core->lock);
 +	if (core->removing || !core->hw_powered || core->state != IRIS_CORE_INIT)
 +		goto unlock;
  
--	if (core->state == IRIS_CORE_ERROR)
--		return -EIO;
--
 -	ret = wait_for_completion_timeout(&core->core_init_done,
 -					  msecs_to_jiffies(HW_RESPONSE_TIMEOUT_VALUE));
 -	if (!ret) {
@@ -62,21 +62,19 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
 +		core->init_pending = false;
 +		complete(&core->core_init_done);
  	}
--
--	return 0;
 +unlock:
 +	mutex_unlock(&core->lock);
- }
- 
--int iris_core_init(struct iris_core *core)
++}
++
 +void iris_core_report_error(struct iris_core *core)
- {
++{
 +	struct iris_inst *instance;
 +
 +	mutex_lock(&core->lock);
 +	if (core->removing || !core->hw_powered || core->state == IRIS_CORE_DEINIT)
 +		goto unlock;
-+
+ 
+-	return 0;
 +	core->state = IRIS_CORE_ERROR;
 +	list_for_each_entry(instance, &core->instances, list)
 +		iris_inst_change_state(instance, IRIS_INST_ERROR);
@@ -88,15 +86,17 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
 +	schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
 +unlock:
 +	mutex_unlock(&core->lock);
-+}
-+
+ }
+ 
+-int iris_core_init(struct iris_core *core)
 +static int iris_core_init_locked(struct iris_core *core)
-+{
+ {
+ 	const struct vpu_ops *vpu_ops = core->iris_platform_data->vpu_ops;
 +	bool completed, drain_irq = false;
  	int ret;
  
  	mutex_lock(&core->lock);
-@@ -62,6 +84,8 @@
+@@ -64,6 +86,8 @@
  		goto exit;
  	} else if (core->state == IRIS_CORE_ERROR) {
  		ret = -EINVAL;
@@ -105,9 +105,9 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
  		goto error;
  	}
  
-@@ -89,24 +113,81 @@
- 
+@@ -95,24 +119,81 @@
  	core->iris_firmware_data->init_hfi_ops(core);
+ 	iris_session_init_caps(core);
  
 +	reinit_completion(&core->core_init_done);
 +	core->init_pending = true;
@@ -191,7 +191,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platfo
 diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platform/qcom/iris/iris_core.h
 --- a/drivers/media/platform/qcom/iris/iris_core.h
 +++ b/drivers/media/platform/qcom/iris/iris_core.h
-@@ -117,6 +117,10 @@
+@@ -122,6 +122,10 @@
  	u32					packet_id;
  	struct iris_core_power			power;
  	const struct iris_hfi_sys_ops		*hfi_sys_ops;
@@ -202,7 +202,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platfo
  	struct completion			core_init_done;
  	u32					intr_status;
  	struct delayed_work			sys_error_handler;
-@@ -128,5 +132,8 @@
+@@ -134,5 +138,8 @@
  
  int iris_core_init(struct iris_core *core);
  void iris_core_deinit(struct iris_core *core);
@@ -214,15 +214,15 @@ diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platfo
 diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platform/qcom/iris/iris_probe.c
 --- a/drivers/media/platform/qcom/iris/iris_probe.c
 +++ b/drivers/media/platform/qcom/iris/iris_probe.c
-@@ -207,6 +207,7 @@
+@@ -262,6 +262,7 @@
  
- 	v4l2_device_unregister(&core->v4l2_dev);
+ 	iris_unreserve_iova_region(core->dev, core->iova_state);
  
 +	mutex_destroy(&core->lifecycle_lock);
  	mutex_destroy(&core->lock);
  }
  
-@@ -215,8 +216,7 @@
+@@ -270,8 +271,7 @@
  	struct iris_core *core =
  			container_of(work, struct iris_core, sys_error_handler.work);
  
@@ -232,7 +232,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platf
  }
  
  static int iris_probe(struct platform_device *pdev)
-@@ -233,6 +233,7 @@
+@@ -288,6 +288,7 @@
  
  	core->state = IRIS_CORE_DEINIT;
  	mutex_init(&core->lock);
@@ -318,7 +318,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c b/drivers
  
  	return 0;
  }
-@@ -1012,7 +999,6 @@
+@@ -1018,7 +1005,6 @@
  		struct iris_hfi_packet pkt = {.type = HFI_SYS_ERROR_WD_TIMEOUT};
  
  		dev_err(core->dev, "cpu watchdog error received\n");

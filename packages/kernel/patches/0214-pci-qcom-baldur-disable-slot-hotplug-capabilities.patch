@@ -20,17 +20,13 @@ retrain on resume) and 5/5 s2idle cycles resume with Wi-Fi back.
  of_machine_is_compatible() so every other board keeps the hot-plug slot
  advertisement. linux/of.h is already included, so no include change.]
 ---
- drivers/pci/controller/dwc/pcie-qcom.c | 2 ++
- 1 file changed, 2 insertions(+)
-
 diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
-index b58a607b7..f1ab817e6 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom.c
-@@ -371,6 +371,8 @@ static void qcom_pcie_set_slot_nccs(struct dw_pcie *pci)
+@@ -416,6 +416,8 @@
+ 	 * Attention Button Present in Slot Capabilities.
  	 */
- 	val = readl(pci->dbi_base + offset + PCI_EXP_SLTCAP);
- 	val |= PCI_EXP_SLTCAP_NCCS;
+ 	val &= ~PCI_EXP_SLTCAP_ABP;
 +	if (of_machine_is_compatible("lenovo,baldur"))
 +		val &= ~(PCI_EXP_SLTCAP_HPC | PCI_EXP_SLTCAP_HPS);
  	writel(val, pci->dbi_base + offset + PCI_EXP_SLTCAP);

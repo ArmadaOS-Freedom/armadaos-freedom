@@ -23,22 +23,10 @@ TB710FU entry under the name the driver builds by itself); the regdb
 lookup falls back to the bus name as before.  The periodic CE/DP poller and the tuning knobs of the
 original port are left out: they are off on the running device.
 ---
- drivers/net/wireless/ath/ath12k/core.c        | 17 +++++++
- drivers/net/wireless/ath/ath12k/core.h        |  2 +
- drivers/net/wireless/ath/ath12k/dp_htt.c      |  4 +-
- drivers/net/wireless/ath/ath12k/htc.c         | 43 +++++++++++++++++-
- drivers/net/wireless/ath/ath12k/htc.h         |  4 ++
- drivers/net/wireless/ath/ath12k/mac.c         | 28 ++++++++++++
- drivers/net/wireless/ath/ath12k/qmi.c         |  6 ++-
- drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c | 12 +++++
- drivers/net/wireless/ath/ath12k/wmi.c         | 45 ++++++++++++++-----
- 9 files changed, 146 insertions(+), 15 deletions(-)
-
 diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/ath12k/core.c
-index 32d422ae2..d8c2628fb 100644
 --- a/drivers/net/wireless/ath/ath12k/core.c
 +++ b/drivers/net/wireless/ath/ath12k/core.c
-@@ -215,10 +215,25 @@ int ath12k_core_resume(struct ath12k_base *ab)
+@@ -252,10 +252,25 @@
  }
  EXPORT_SYMBOL(ath12k_core_resume);
  
@@ -64,7 +52,7 @@ index 32d422ae2..d8c2628fb 100644
  	/* strlen(',variant=') + strlen(ab->qmi.target.bdf_ext) */
  	char variant[9 + ATH12K_QMI_BDF_EXT_STR_LENGTH] = {};
  
-@@ -2289,6 +2304,8 @@ struct ath12k_base *ath12k_core_alloc(struct device *dev, size_t priv_size,
+@@ -2321,6 +2336,8 @@
  	if (!ab)
  		return NULL;
  
@@ -74,10 +62,9 @@ index 32d422ae2..d8c2628fb 100644
  
  	ab->workqueue = create_singlethread_workqueue("ath12k_wq");
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
-index 06a963749..d0fbf14c3 100644
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
-@@ -967,6 +967,8 @@ enum ath12k_device_family {
+@@ -950,6 +950,8 @@
  /* Master structure to hold the hw data which may be used in core module */
  struct ath12k_base {
  	enum ath12k_hw_rev hw_rev;
@@ -87,10 +74,9 @@ index 06a963749..d0fbf14c3 100644
  	struct device *dev;
  	struct ath12k_qmi qmi;
 diff --git a/drivers/net/wireless/ath/ath12k/dp_htt.c b/drivers/net/wireless/ath/ath12k/dp_htt.c
-index 68968f96b..677f0f601 100644
 --- a/drivers/net/wireless/ath/ath12k/dp_htt.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_htt.c
-@@ -928,8 +928,8 @@ int ath12k_dp_tx_htt_h2t_ver_req_msg(struct ath12k_base *ab)
+@@ -928,8 +928,8 @@
  		return ret;
  	}
  
@@ -102,10 +88,9 @@ index 68968f96b..677f0f601 100644
  		ath12k_warn(ab, "htt target version request timed out\n");
  		return -ETIMEDOUT;
 diff --git a/drivers/net/wireless/ath/ath12k/htc.c b/drivers/net/wireless/ath/ath12k/htc.c
-index 92138caa2..7ace11a90 100644
 --- a/drivers/net/wireless/ath/ath12k/htc.c
 +++ b/drivers/net/wireless/ath/ath12k/htc.c
-@@ -555,6 +555,45 @@ int ath12k_htc_wait_target(struct ath12k_htc *htc)
+@@ -552,6 +552,45 @@
  	return 0;
  }
  
@@ -151,7 +136,7 @@ index 92138caa2..7ace11a90 100644
  int ath12k_htc_connect_service(struct ath12k_htc *htc,
  			       struct ath12k_htc_svc_conn_req *conn_req,
  			       struct ath12k_htc_svc_conn_resp *conn_resp)
-@@ -626,8 +665,8 @@ int ath12k_htc_connect_service(struct ath12k_htc *htc,
+@@ -623,8 +662,8 @@
  	}
  
  	/* wait for response */
@@ -163,10 +148,9 @@ index 92138caa2..7ace11a90 100644
  		ath12k_err(ab, "Service connect timeout\n");
  		return -ETIMEDOUT;
 diff --git a/drivers/net/wireless/ath/ath12k/htc.h b/drivers/net/wireless/ath/ath12k/htc.h
-index 05b3e5935..9d6f240a3 100644
 --- a/drivers/net/wireless/ath/ath12k/htc.h
 +++ b/drivers/net/wireless/ath/ath12k/htc.h
-@@ -304,6 +304,10 @@ struct ath12k_htc {
+@@ -304,6 +304,10 @@
  int ath12k_htc_init(struct ath12k_base *ab);
  int ath12k_htc_wait_target(struct ath12k_htc *htc);
  int ath12k_htc_start(struct ath12k_htc *htc);
@@ -178,12 +162,11 @@ index 05b3e5935..9d6f240a3 100644
  			       struct ath12k_htc_svc_conn_req  *conn_req,
  			       struct ath12k_htc_svc_conn_resp *conn_resp);
 diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
-index 5d1897d50..d27eb7bae 100644
 --- a/drivers/net/wireless/ath/ath12k/mac.c
 +++ b/drivers/net/wireless/ath/ath12k/mac.c
-@@ -4134,6 +4134,34 @@ static void ath12k_bss_assoc(struct ath12k *ar,
- 		ath12k_warn(ar->ab, "failed to set vdev %i OBSS PD parameters: %d\n",
- 			    arvif->vdev_id, ret);
+@@ -4163,6 +4163,34 @@
+ 				    arvif->vdev_id, ret);
+ 	}
  
 +	/*
 +	 * TB710FU: the host power-save setting never reaches the firmware on
@@ -217,10 +200,9 @@ index 5d1897d50..d27eb7bae 100644
  	    ahvif->vdev_type == WMI_VDEV_TYPE_STA &&
  	    ahvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE)
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/ath12k/qmi.c
-index 8634935d4..1349ddd68 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
-@@ -3726,7 +3726,11 @@ static int ath12k_qmi_wlanfw_wlan_ini_send(struct ath12k_base *ab)
+@@ -3829,7 +3829,11 @@
  	int ret;
  
  	req.enable_fwlog_valid = true;
@@ -234,10 +216,9 @@ index 8634935d4..1349ddd68 100644
  	ret = qmi_txn_init(&ab->qmi.handle, &txn,
  			   qmi_wlanfw_wlan_ini_resp_msg_v01_ei, &resp);
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
-index 587d58eec..6f680c964 100644
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
-@@ -222,6 +222,18 @@ tcl_ring_sel:
+@@ -224,6 +224,18 @@
  	}
  
  	ti.encap_type = ath12k_dp_tx_get_encap_type(ab, skb);
@@ -257,10 +238,9 @@ index 587d58eec..6f680c964 100644
  	ti.search_type = dp_link_vif->search_type;
  	ti.type = HAL_TCL_DESC_TYPE_BUFFER;
 diff --git a/drivers/net/wireless/ath/ath12k/wmi.c b/drivers/net/wireless/ath/ath12k/wmi.c
-index 9493260a4..63c069600 100644
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
-@@ -418,14 +418,39 @@ int ath12k_wmi_cmd_send(struct ath12k_wmi_pdev *wmi, struct sk_buff *skb,
+@@ -418,14 +418,39 @@
  
  	might_sleep();
  
@@ -287,16 +267,16 @@ index 9493260a4..63c069600 100644
 -			ret = -ESHUTDOWN;
 +			if (ret != -EAGAIN)
 +				break;
-+
+ 
+-		(ret != -EAGAIN);
+-	}), WMI_SEND_TIMEOUT_HZ);
 +			ath12k_htc_poll_ce_all(wmi_ab->ab);
 +			usleep_range(1000, 2000);
 +		} while (time_before(jiffies, deadline));
 +	} else {
 +		wait_event_timeout(wmi_ab->tx_credits_wq, ({
 +			ret = ath12k_wmi_cmd_send_nowait(wmi, skb, cmd_id);
- 
--		(ret != -EAGAIN);
--	}), WMI_SEND_TIMEOUT_HZ);
++
 +			if (ret && test_bit(ATH12K_FLAG_CRASH_FLUSH, &wmi_ab->ab->dev_flags))
 +				ret = -ESHUTDOWN;
 +
@@ -306,7 +286,7 @@ index 9493260a4..63c069600 100644
  
  	if (ret == -EAGAIN)
  		ath12k_warn(wmi_ab->ab, "wmi command %d timeout\n", cmd_id);
-@@ -4365,8 +4390,8 @@ int ath12k_wmi_wait_for_service_ready(struct ath12k_base *ab)
+@@ -4369,8 +4394,8 @@
  {
  	unsigned long time_left;
  
@@ -317,7 +297,7 @@ index 9493260a4..63c069600 100644
  	if (!time_left)
  		return -ETIMEDOUT;
  
-@@ -4377,8 +4402,8 @@ int ath12k_wmi_wait_for_unified_ready(struct ath12k_base *ab)
+@@ -4381,8 +4406,8 @@
  {
  	unsigned long time_left;
  

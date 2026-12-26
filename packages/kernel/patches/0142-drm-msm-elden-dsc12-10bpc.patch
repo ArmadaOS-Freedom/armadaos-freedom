@@ -18,22 +18,11 @@ from the tb322fc-linux-kernel driver. Provenance:
   https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
 
 This is patch 0142; it is meant to be applied on top of 0141.
-
 ---
- drivers/gpu/drm/msm/dsi/dsi_host.c | 56 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c | 64 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c | 34 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h | 2 +
- drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h | 24 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c | 12 +
- 6 files changed, 174 insertions(+), 18 deletions(-)
----
-
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
-index 1b8b7ab18f50..b9b571ba316d 100644
 --- a/drivers/gpu/drm/msm/dsi/dsi_host.c
 +++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
-@@ -1887,8 +1887,37 @@
+@@ -1889,8 +1889,37 @@
  	return -EINVAL;
  }
  
@@ -71,7 +60,7 @@ index 1b8b7ab18f50..b9b571ba316d 100644
  	int ret;
  
  	if (dsc->bits_per_pixel & 0xf) {
-@@ -1920,12 +1949,35 @@
+@@ -1922,13 +1951,36 @@
  	drm_dsc_set_const_params(dsc);
  	drm_dsc_set_rc_buf_thresh(dsc);
  
@@ -102,15 +91,15 @@ index 1b8b7ab18f50..b9b571ba316d 100644
  		DRM_DEV_ERROR(&msm_host->pdev->dev, "could not find DSC RC parameters\n");
  		return ret;
  	}
-+
+ 
 +	if (elden_dsc_1_2)
 +		dsc->first_line_bpg_offset =
 +			dsi_dsc_1_2_first_line_bpg_offset(dsc);
- 
++
  	dsc->initial_scale_value = drm_dsc_initial_scale_value(dsc);
  	dsc->line_buf_depth = dsc->bits_per_component + 1;
+ 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-index de6b49944486..0ff0e093693b 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 @@ -19,6 +19,7 @@
@@ -121,7 +110,7 @@ index de6b49944486..0ff0e093693b 100644
  
  #include "msm_drv.h"
  #include "dpu_kms.h"
-@@ -2042,6 +2043,62 @@
+@@ -2040,6 +2041,62 @@
  	return DIV_ROUND_UP(total_pixels, dsc->slice_width);
  }
  
@@ -184,7 +173,7 @@ index de6b49944486..0ff0e093693b 100644
  static void dpu_encoder_dsc_pipe_cfg(struct dpu_hw_ctl *ctl,
  				     struct dpu_hw_dsc *hw_dsc,
  				     struct dpu_hw_pingpong *hw_pp,
-@@ -2107,7 +2164,12 @@
+@@ -2105,7 +2162,12 @@
  	intf_ip_w = this_frame_slices * dsc->slice_width;
  
  	enc_ip_w = intf_ip_w / num_dsc;
@@ -199,18 +188,17 @@ index de6b49944486..0ff0e093693b 100644
  	for (i = 0; i < num_dsc; i++)
  		dpu_encoder_dsc_pipe_cfg(ctl, hw_dsc[i], hw_pp[i],
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-index ba810f26ea30..91fff3c9f3eb 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-@@ -11,6 +11,8 @@
- #include "dpu_trace.h"
+@@ -12,6 +12,8 @@
  #include "disp/msm_disp_snapshot.h"
  #include "msm_dsc_helper.h"
-+
-+#include <linux/of.h>
  
++#include <linux/of.h>
++
  #include <drm/display/drm_dsc_helper.h>
  #include <drm/drm_managed.h>
+ 
 @@ -130,14 +132,32 @@
  	if (phys_enc->hw_intf->cap->type != INTF_DP && timing->compression_en) {
  		struct drm_dsc_config *dsc =
@@ -219,8 +207,7 @@ index ba810f26ea30..91fff3c9f3eb 100644
 -		 * TODO: replace drm_dsc_get_bpp_int with logic to handle
 -		 * fractional part if there is fraction
 -		 */
--		timing->width = timing->width * drm_dsc_get_bpp_int(dsc) /
--				(dsc->bits_per_component * 3);
+-		timing->width = DIV_ROUND_UP(timing->width * drm_dsc_get_bpp_int(dsc),
 +
 +		timing->dce_bytes_per_line = msm_dsc_get_bytes_per_line(dsc);
 +
@@ -237,14 +224,14 @@ index ba810f26ea30..91fff3c9f3eb 100644
 +			 */
 +			timing->width =
 +				DIV_ROUND_UP(timing->dce_bytes_per_line * 8,
-+					     dsc->bits_per_component * 3);
+ 					     dsc->bits_per_component * 3);
 +		} else {
 +			/*
 +			 * TODO: replace drm_dsc_get_bpp_int with logic to handle
 +			 * fractional part if there is fraction
 +			 */
-+			timing->width = timing->width * drm_dsc_get_bpp_int(dsc) /
-+					(dsc->bits_per_component * 3);
++			timing->width = DIV_ROUND_UP(timing->width * drm_dsc_get_bpp_int(dsc),
++						     dsc->bits_per_component * 3);
 +		}
  		timing->xres = timing->width;
 -		timing->dce_bytes_per_line = msm_dsc_get_bytes_per_line(dsc);
@@ -252,7 +239,6 @@ index ba810f26ea30..91fff3c9f3eb 100644
  }
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
-index 8d1a18b0bfd2..b411541fb2f8 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 @@ -146,10 +146,12 @@
@@ -269,7 +255,6 @@ index 8d1a18b0bfd2..b411541fb2f8 100644
  };
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
-index eaf4423f2968..6acb76f7c472 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
 @@ -316,42 +316,50 @@
@@ -332,7 +317,6 @@ index eaf4423f2968..6acb76f7c472 100644
  	},
  };
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
-index b8a330d813e6..b3ce432931f4 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
 @@ -4,6 +4,7 @@

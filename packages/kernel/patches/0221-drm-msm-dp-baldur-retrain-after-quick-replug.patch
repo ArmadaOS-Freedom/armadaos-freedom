@@ -21,10 +21,8 @@ only on the machine it was validated on,
 of_machine_is_compatible("lenovo,baldur"): link_lost is set only there,
 and the unplug path keeps its existing locks and state.
 
-Rebased onto the current tree (#9): msm_dp_ctrl_link_maintenance() takes
-only the controller (the panel is in the controller private data), so
-the public wrapper added here takes a single ctrl argument and calls the
-existing helper. No two-argument 7.3 style API is reintroduced.
+Pass both the controller and panel to the Linux 7.4 link maintenance
+helper when retraining the existing stream.
 
 Seen on the Lenovo TB323FU (kaanapali) with an LG TV through a USB-C to
 HDMI cable: replug within ~2 s gave "no signal"; with this the picture
@@ -32,24 +30,19 @@ comes back (retrain rc=0, once).
 
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---
- drivers/gpu/drm/msm/dp/dp_ctrl.c    |  8 ++++++++
- drivers/gpu/drm/msm/dp/dp_ctrl.h    |  1 +
- drivers/gpu/drm/msm/dp/dp_display.c | 17 +++++++++++++++++
- 3 files changed, 26 insertions(+)
-
 diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
 --- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
 +++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-@@ -2015,6 +2015,14 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl)
+@@ -2106,6 +2106,14 @@
  	return ret;
  }
  
-+int msm_dp_ctrl_retrain_link(struct msm_dp_ctrl *msm_dp_ctrl)
++int msm_dp_ctrl_retrain_link(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *panel)
 +{
 +	struct msm_dp_ctrl_private *ctrl =
 +		container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
 +
-+	return msm_dp_ctrl_link_maintenance(ctrl);
++	return msm_dp_ctrl_link_maintenance(ctrl, panel);
 +}
 +
  #define SCRAMBLER_RESET_COUNT_VALUE		0xFC
@@ -58,17 +51,18 @@ diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
 diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.h b/drivers/gpu/drm/msm/dp/dp_ctrl.h
 --- a/drivers/gpu/drm/msm/dp/dp_ctrl.h
 +++ b/drivers/gpu/drm/msm/dp/dp_ctrl.h
-@@ -24,5 +24,6 @@
- irqreturn_t msm_dp_ctrl_isr(struct msm_dp_ctrl *msm_dp_ctrl);
- void msm_dp_ctrl_handle_sink_request(struct msm_dp_ctrl *msm_dp_ctrl);
-+int msm_dp_ctrl_retrain_link(struct msm_dp_ctrl *msm_dp_ctrl);
+@@ -30,6 +30,7 @@
+ 			    struct msm_dp_panel *panel);
+ void msm_dp_ctrl_handle_sink_request(struct msm_dp_ctrl *msm_dp_ctrl,
+ 				     struct msm_dp_panel *panel);
++int msm_dp_ctrl_retrain_link(struct msm_dp_ctrl *msm_dp_ctrl, struct msm_dp_panel *panel);
  struct msm_dp_ctrl *msm_dp_ctrl_get(struct device *dev,
  				    struct msm_dp_link *link,
- 				    struct msm_dp_panel *panel,
+ 				    struct drm_dp_aux *aux,
 diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
 --- a/drivers/gpu/drm/msm/dp/dp_display.c
 +++ b/drivers/gpu/drm/msm/dp/dp_display.c
-@@ -56,6 +56,8 @@ struct msm_dp_display_private {
+@@ -57,6 +57,8 @@
  
  	struct mutex plugged_lock;
  	bool plugged;
@@ -77,7 +71,7 @@ diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_dis
  
  	struct drm_device *drm_dev;
  
-@@ -418,6 +420,17 @@ static int msm_dp_hpd_plug_handle(struct msm_dp_display_private *dp)
+@@ -445,6 +447,17 @@
  
  	ret = msm_dp_display_process_hpd_high(dp);
  
@@ -86,7 +80,7 @@ diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_dis
 +	 * atomic_enable to follow: retrain here, once per unplug.
 +	 */
 +	if (!ret && dp->link_lost && dp->msm_dp_display.power_on) {
-+		int rc = msm_dp_ctrl_retrain_link(dp->ctrl);
++		int rc = msm_dp_ctrl_retrain_link(dp->ctrl, dp->panel);
 +
 +		drm_dbg_dp(dp->drm_dev, "replug while streaming: retrain rc=%d\n", rc);
 +	}
@@ -95,7 +89,7 @@ diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_dis
  	drm_dbg_dp(dp->drm_dev, "After, type=%d sink_count=%d\n",
  			dp->msm_dp_display.connector_type,
  			dp->link->sink_count);
-@@ -456,6 +469,10 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
+@@ -485,6 +498,10 @@
  	if (!dp->plugged)
  		return 0;
  
@@ -105,6 +99,6 @@ diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_dis
 +
  	/* Don't forget modes for eDP */
  	if (!dp->msm_dp_display.is_edp)
- 		msm_dp_panel_unplugged(dp->panel, dp->msm_dp_display.connector);
+ 		drm_edid_connector_update(dp->msm_dp_display.connector, NULL);
 -- 
 2.43.0

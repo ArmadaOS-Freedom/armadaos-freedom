@@ -22,30 +22,27 @@ command line (or via modprobe) to revert to FIFO. The RR/FIFO/FAIR
 branches are left byte-identical, and the rb-tree stays empty on the
 Infinity path.
 
-Backport note (7.2.6): extends the in-tree policy switch in
-drivers/gpu/drm/scheduler (sched_rq.c, sched_main.c, sched_internal.h,
-sched_entity.c) and include/drm/gpu_scheduler.h. Debugfs-only stats,
-no sysfs, Kconfig or .inc changes.
+On Linux 7.4, initialize the list node alongside the entity list after
+stats allocation. Drop the debugfs reference before freeing run queues
+in drm_sched_fini().
 
 Signed-off-by: Galih Tama <galpt@v.recipes>
 ---
 diff --git a/drivers/gpu/drm/scheduler/sched_entity.c b/drivers/gpu/drm/scheduler/sched_entity.c
-index 672b5c5..96686c0 100644
 --- a/drivers/gpu/drm/scheduler/sched_entity.c
 +++ b/drivers/gpu/drm/scheduler/sched_entity.c
-@@ -129,6 +129,7 @@ int drm_sched_entity_init(struct drm_sched_entity *entity,
+@@ -129,6 +129,7 @@
  		return -ENOMEM;
  
  	INIT_LIST_HEAD(&entity->list);
 +	INIT_LIST_HEAD(&entity->inf_node);
- 	entity->rq = NULL;
  	entity->guilty = guilty;
- 	entity->priority = priority;
+ 	entity->last_user = current->group_leader;
+ 	entity->num_sched_list = num_sched_list;
 diff --git a/drivers/gpu/drm/scheduler/sched_internal.h b/drivers/gpu/drm/scheduler/sched_internal.h
-index a901801..6dd5081 100644
 --- a/drivers/gpu/drm/scheduler/sched_internal.h
 +++ b/drivers/gpu/drm/scheduler/sched_internal.h
-@@ -37,6 +37,7 @@ extern int drm_sched_policy;
+@@ -37,6 +37,7 @@
  #define DRM_SCHED_POLICY_RR    0
  #define DRM_SCHED_POLICY_FIFO  1
  #define DRM_SCHED_POLICY_FAIR  2
@@ -53,7 +50,7 @@ index a901801..6dd5081 100644
  
  bool drm_sched_can_queue(struct drm_gpu_scheduler *sched,
  			 struct drm_sched_entity *entity);
-@@ -45,6 +46,9 @@ void drm_sched_wakeup(struct drm_gpu_scheduler *sched);
+@@ -45,6 +46,9 @@
  void drm_sched_rq_init(struct drm_gpu_scheduler *sched,
  		       struct drm_sched_rq *rq);
  
@@ -64,10 +61,9 @@ index a901801..6dd5081 100644
  drm_sched_rq_add_entity(struct drm_sched_entity *entity, ktime_t ts);
  void drm_sched_rq_remove_entity(struct drm_sched_rq *rq,
 diff --git a/drivers/gpu/drm/scheduler/sched_main.c b/drivers/gpu/drm/scheduler/sched_main.c
-index 214ed02..19f5c58 100644
 --- a/drivers/gpu/drm/scheduler/sched_main.c
 +++ b/drivers/gpu/drm/scheduler/sched_main.c
-@@ -84,13 +84,19 @@
+@@ -83,13 +83,19 @@
  #define CREATE_TRACE_POINTS
  #include "gpu_scheduler_trace.h"
  
@@ -89,7 +85,7 @@ index 214ed02..19f5c58 100644
  module_param_named(sched_policy, drm_sched_policy, int, 0444);
  
  static u32 drm_sched_available_credits(struct drm_gpu_scheduler *sched)
-@@ -1173,6 +1179,7 @@ int drm_sched_init(struct drm_gpu_scheduler *sched, const struct drm_sched_init_
+@@ -1174,6 +1180,7 @@
  	ewma_drm_sched_avgtime_init(&sched->avg_job_us);
  
  	sched->ready = true;
@@ -97,16 +93,15 @@ index 214ed02..19f5c58 100644
  	return 0;
  Out_unroll:
  	for (--i ; i >= DRM_SCHED_PRIORITY_KERNEL; i--)
-@@ -1219,6 +1226,7 @@ void drm_sched_fini(struct drm_gpu_scheduler *sched)
- 
- 	drm_sched_wqueue_stop(sched);
- 
+@@ -1238,6 +1245,7 @@
+ 	if (sched->own_submit_wq)
+ 		destroy_workqueue(sched->submit_wq);
+ 	sched->ready = false;
 +	drm_sched_inf_untrack(sched);
+ 
  	for (i = DRM_SCHED_PRIORITY_KERNEL; i < sched->num_rqs; i++)
  		kfree(sched->sched_rq[i]);
- 
 diff --git a/drivers/gpu/drm/scheduler/sched_rq.c b/drivers/gpu/drm/scheduler/sched_rq.c
-index 0464d32..b7deca5 100644
 --- a/drivers/gpu/drm/scheduler/sched_rq.c
 +++ b/drivers/gpu/drm/scheduler/sched_rq.c
 @@ -2,7 +2,16 @@
@@ -126,7 +121,7 @@ index 0464d32..b7deca5 100644
  
  #include <drm/drm_print.h>
  #include <drm/gpu_scheduler.h>
-@@ -83,6 +92,50 @@ static void drm_sched_rq_update_fifo_locked(struct drm_sched_entity *entity,
+@@ -83,6 +92,50 @@
  	drm_sched_rq_update_prio(rq);
  }
  
@@ -177,7 +172,7 @@ index 0464d32..b7deca5 100644
  /**
   * drm_sched_rq_init - initialize a given run queue struct
   * @sched: scheduler instance to associate with this run queue
-@@ -95,6 +148,13 @@ void drm_sched_rq_init(struct drm_gpu_scheduler *sched,
+@@ -95,6 +148,13 @@
  {
  	spin_lock_init(&rq->lock);
  	INIT_LIST_HEAD(&rq->entities);
@@ -191,7 +186,7 @@ index 0464d32..b7deca5 100644
  	rq->rb_tree_root = RB_ROOT_CACHED;
  	rq->sched = sched;
  	rq->head_prio = DRM_SCHED_PRIORITY_INVALID;
-@@ -278,6 +338,12 @@ drm_sched_rq_add_entity(struct drm_sched_entity *entity, ktime_t ts)
+@@ -276,6 +336,12 @@
  		list_add_tail(&entity->list, &rq->entities);
  	}
  
@@ -204,15 +199,15 @@ index 0464d32..b7deca5 100644
  	if (drm_sched_policy == DRM_SCHED_POLICY_FAIR) {
  		ts = drm_sched_rq_get_min_vruntime(rq);
  		ts = drm_sched_entity_restore_vruntime(entity, ts,
-@@ -288,6 +354,7 @@ drm_sched_rq_add_entity(struct drm_sched_entity *entity, ktime_t ts)
+@@ -286,6 +352,7 @@
  
  	drm_sched_rq_update_fifo_locked(entity, rq, ts);
  
 +inf_added:
  	spin_unlock(&rq->lock);
- 	spin_unlock(&entity->lock);
  
-@@ -315,6 +382,7 @@ void drm_sched_rq_remove_entity(struct drm_sched_rq *rq,
+ 	return sched;
+@@ -312,6 +379,7 @@
  	list_del_init(&entity->list);
  
  	drm_sched_rq_remove_fifo_locked(entity, rq);
@@ -220,9 +215,9 @@ index 0464d32..b7deca5 100644
  
  	spin_unlock(&rq->lock);
  }
-@@ -354,6 +422,16 @@ void drm_sched_rq_pop_entity(struct drm_sched_entity *entity)
- 	rq = entity->rq;
- 	spin_lock(&rq->lock);
+@@ -359,6 +427,16 @@
+ 	 * the timestamp of the next job, if any.
+ 	 */
  	next_job = drm_sched_entity_queue_peek(entity);
 +	if (drm_sched_policy == DRM_SCHED_POLICY_INFINITY) {
 +		/* Positional order; preserve ts, no ktime_get. */
@@ -237,15 +232,15 @@ index 0464d32..b7deca5 100644
  	if (next_job) {
  		ktime_t ts;
  
-@@ -375,6 +453,7 @@ void drm_sched_rq_pop_entity(struct drm_sched_entity *entity)
- 			drm_sched_entity_save_vruntime(entity, min_vruntime);
+@@ -381,6 +459,7 @@
  		}
  	}
+ 
 +inf_done:
  	spin_unlock(&rq->lock);
- 	spin_unlock(&entity->lock);
  }
-@@ -397,6 +476,32 @@ drm_sched_rq_select_entity(struct drm_gpu_scheduler *sched,
+ 
+@@ -402,6 +481,32 @@
  	struct rb_node *rb;
  
  	spin_lock(&rq->lock);
@@ -278,7 +273,7 @@ index 0464d32..b7deca5 100644
  	for (rb = rb_first_cached(&rq->rb_tree_root); rb; rb = rb_next(rb)) {
  		struct drm_sched_entity *entity;
  
-@@ -418,3 +523,261 @@ drm_sched_rq_select_entity(struct drm_gpu_scheduler *sched,
+@@ -423,3 +528,261 @@
  
  	return rb ? rb_entry(rb, struct drm_sched_entity, rb_tree_node) : NULL;
  }
@@ -541,10 +536,9 @@ index 0464d32..b7deca5 100644
 +	mutex_unlock(&inf_tracked_lock);
 +}
 diff --git a/include/drm/gpu_scheduler.h b/include/drm/gpu_scheduler.h
-index 790f7ec..2b66538 100644
 --- a/include/drm/gpu_scheduler.h
 +++ b/include/drm/gpu_scheduler.h
-@@ -257,17 +257,35 @@ struct drm_sched_entity {
+@@ -254,17 +254,35 @@
  	 */
  	struct rb_node			rb_tree_node;
  
@@ -581,7 +575,7 @@ index 790f7ec..2b66538 100644
   *
   * Run queue is a set of entities scheduling command submissions for
   * one specific ring. It implements the scheduling policy that selects
-@@ -282,6 +300,13 @@ struct drm_sched_rq {
+@@ -279,6 +297,13 @@
  	struct list_head		entities;
  	struct rb_root_cached		rb_tree_root;
  	enum drm_sched_priority		head_prio;

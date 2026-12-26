@@ -4,20 +4,15 @@
 
 This is a narrow host test.  It extracts the real ``struct msm_dp_desc``, the
 real descriptor arrays, the real ``msm_dp_dt_match`` table and the real
-``msm_dp_bridge_atomic_disable()`` body from a live ``dp_display.c``, then
+``msm_dp_display_atomic_disable()`` body from a live ``dp_display.c``, then
 compiles them into a small C harness with stubs for types and helpers only.
 
 Usage:
     python3 -B tests/test_kaanapali_dp_backport.py \
         --source /path/to/dp_display.c --work-dir /work/dp-backport-check
 
-Baseline (current 7.2.6 without the backport) is expected to report:
-
-    descriptor: FAIL
-    idle_off:   FAIL (one PUSH_IDLE MMIO call)
-    idle_on:    PASS
-
-With the backport applied all three checks must pass.  The C file and compiler
+Linux 7.4 supplies the idle guard; the Kaanapali descriptor is local.
+The descriptor and both power states must pass. The C file and compiler
 output stay in the required work directory; there is no tempfile fallback.
 """
 
@@ -157,17 +152,17 @@ def extract_dt_match(text):
 
 
 def extract_atomic_disable(text):
-    """Extract the whole actual ``msm_dp_bridge_atomic_disable()`` function."""
+    """Extract the whole actual ``msm_dp_display_atomic_disable()`` function."""
     pattern = re.compile(
-        r"(?m)^void\s+msm_dp_bridge_atomic_disable\s*\(")
+        r"(?m)^void\s+msm_dp_display_atomic_disable\s*\(")
     match = pattern.search(text)
     if not match:
-        raise ExtractionError("could not find msm_dp_bridge_atomic_disable")
+        raise ExtractionError("could not find msm_dp_display_atomic_disable")
     brace = text.find("{", match.end())
     if brace < 0:
         raise ExtractionError("callback has no body")
     if ";" in text[match.end():brace]:
-        raise ExtractionError("msm_dp_bridge_atomic_disable is only a prototype")
+        raise ExtractionError("msm_dp_display_atomic_disable is only a prototype")
     end = _brace_end(text, brace)
     return text[match.start():end]
 
@@ -181,9 +176,6 @@ STUBS = r"""
 typedef unsigned long long phys_addr_t;
 
 /* Missing kernel types.  Only fields touched by the extracted code exist. */
-struct drm_bridge { int unused; };
-struct drm_atomic_commit { int unused; };
-
 struct msm_dp {
 	bool power_on;
 };
@@ -197,18 +189,8 @@ struct msm_dp_display_private {
 	struct msm_dp_ctrl *ctrl;
 };
 
-struct msm_dp_bridge {
-	struct drm_bridge base;
-	struct msm_dp *msm_dp_display;
-};
-
 #define container_of(ptr, type, member) \
 	((type *)((char *)(ptr) - offsetof(type, member)))
-
-static inline struct msm_dp_bridge *to_dp_bridge(struct drm_bridge *bridge)
-{
-	return container_of(bridge, struct msm_dp_bridge, base);
-}
 
 static int g_push_idle_calls;
 static struct msm_dp_ctrl *g_last_push_idle_ctrl;
@@ -240,13 +222,11 @@ int main(void)
 	const struct msm_dp_desc *desc = NULL;
 	struct msm_dp_ctrl ctrl;
 	struct msm_dp_display_private priv;
-	struct msm_dp_bridge bridge;
 	size_t i;
 	int failures = 0;
 
 	memset(&ctrl, 0, sizeof(ctrl));
 	memset(&priv, 0, sizeof(priv));
-	memset(&bridge, 0, sizeof(bridge));
 
 	for (i = 0; msm_dp_dt_match[i].compatible; i++) {
 		if (strcmp(msm_dp_dt_match[i].compatible,
@@ -273,12 +253,11 @@ int main(void)
 	}
 
 	priv.ctrl = &ctrl;
-	bridge.msm_dp_display = &priv.msm_dp_display;
 
 	priv.msm_dp_display.power_on = false;
 	g_push_idle_calls = 0;
 	g_last_push_idle_ctrl = NULL;
-	msm_dp_bridge_atomic_disable(&bridge.base, NULL);
+	msm_dp_display_atomic_disable(&priv.msm_dp_display);
 	if (g_push_idle_calls == 0) {
 		printf("idle_off: PASS (push_idle calls=0)\n");
 	} else {
@@ -290,7 +269,7 @@ int main(void)
 	priv.msm_dp_display.power_on = true;
 	g_push_idle_calls = 0;
 	g_last_push_idle_ctrl = NULL;
-	msm_dp_bridge_atomic_disable(&bridge.base, NULL);
+	msm_dp_display_atomic_disable(&priv.msm_dp_display);
 	if (g_push_idle_calls == 1 && g_last_push_idle_ctrl == priv.ctrl) {
 		printf("idle_on: PASS (push_idle calls=1, ctrl=%p)\n",
 		       (void *)g_last_push_idle_ctrl);

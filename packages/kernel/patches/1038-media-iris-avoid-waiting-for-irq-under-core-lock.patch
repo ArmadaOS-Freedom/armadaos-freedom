@@ -36,9 +36,10 @@ Fixes: b9c2215bdedc ("media: qcom: iris: use disable_irq() during power-off")
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 Link: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284ae53bfd24541074/kernel/patches/0112-media-iris-don-t-wait-for-the-threaded-IRQ-handler-under-co.patch
 ---
+diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platform/qcom/iris/iris_core.h
 --- a/drivers/media/platform/qcom/iris/iris_core.h
 +++ b/drivers/media/platform/qcom/iris/iris_core.h
-@@ -83,6 +83,7 @@
+@@ -88,6 +88,7 @@
  	struct device				*dev;
  	void __iomem				*reg_base;
  	int					irq;
@@ -46,12 +47,13 @@ Link: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284
  	struct v4l2_device			v4l2_dev;
  	struct video_device			*vdev_dec;
  	struct video_device			*vdev_enc;
+diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/platform/qcom/iris/iris_vpu_common.c
 --- a/drivers/media/platform/qcom/iris/iris_vpu_common.c
 +++ b/drivers/media/platform/qcom/iris/iris_vpu_common.c
-@@ -236,8 +236,14 @@
+@@ -239,8 +239,14 @@
  	core->iris_platform_data->vpu_ops->power_off_controller(core);
  	iris_unset_icc_bw(core);
-
+ 
 +	/*
 +	 * Callers hold core->lock, which the threaded handler takes too:
 +	 * don't wait for it here. It sees hw_powered == false and leaves the
@@ -62,21 +64,22 @@ Link: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284
 -		disable_irq(core->irq);
 +		disable_irq_nosync(core->irq);
  }
-
+ 
  int iris_vpu_power_on_controller(struct iris_core *core)
-@@ -487,6 +493,7 @@
-
- 	iris_vpu_interrupt_init(core);
+@@ -521,6 +527,7 @@
+ 
+ 	core->iris_platform_data->vpu_ops->interrupt_init(core);
  	core->intr_status = 0;
 +	core->hw_powered = true;
  	enable_irq(core->irq);
-
+ 
  	return 0;
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_common.c b/drivers/media/platform/qcom/iris/iris_hfi_common.c
 --- a/drivers/media/platform/qcom/iris/iris_hfi_common.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_common.c
 @@ -105,6 +105,12 @@
  		return IRQ_NONE;
-
+ 
  	mutex_lock(&core->lock);
 +	if (!core->hw_powered) {
 +		/* powered off meanwhile: undo iris_hfi_isr()'s disable only */
@@ -87,12 +90,13 @@ Link: https://github.com/joonhoekim/tb323fu-linux/blob/831de8623889f43d772f9d284
  	pm_runtime_mark_last_busy(core->dev);
  	iris_vpu_clear_interrupt(core);
  	mutex_unlock(&core->lock);
+diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
 --- a/drivers/media/platform/qcom/iris/iris_core.c
 +++ b/drivers/media/platform/qcom/iris/iris_core.c
-@@ -28,6 +28,9 @@
+@@ -29,6 +29,9 @@
  	}
  	mutex_unlock(&core->lock);
-
+ 
 +	/* let a handler that was waiting for core->lock finish */
 +	synchronize_irq(core->irq);
 +

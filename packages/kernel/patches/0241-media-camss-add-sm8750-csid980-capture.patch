@@ -7,12 +7,11 @@ offsets, the paired CSID/VFE routing restriction, SOF accounting and
 the original PHY delay values (including five 209-us delays).
 The additional h0 SG contiguity check is intentionally omitted.
 This is an opt-in bring-up port, not the newer standalone PHY ABI.
-
+---
 diff --git a/drivers/media/platform/qcom/camss/Makefile b/drivers/media/platform/qcom/camss/Makefile
-index 27898b3..1ac7871 100644
 --- a/drivers/media/platform/qcom/camss/Makefile
 +++ b/drivers/media/platform/qcom/camss/Makefile
-@@ -8,6 +8,7 @@ qcom-camss-objs += \
+@@ -8,6 +8,7 @@
  		camss-csid-4-7.o \
  		camss-csid-340.o \
  		camss-csid-680.o \
@@ -20,7 +19,7 @@ index 27898b3..1ac7871 100644
  		camss-csid-gen2.o \
  		camss-csid-gen3.o \
  		camss-csiphy.o \
-@@ -27,6 +28,7 @@ qcom-camss-objs += \
+@@ -27,6 +28,7 @@
  		camss-vfe-680.o \
  		camss-vfe-gen1.o \
  		camss-vfe-gen3.o \
@@ -30,7 +29,6 @@ index 27898b3..1ac7871 100644
  
 diff --git a/drivers/media/platform/qcom/camss/camss-csid-980.c b/drivers/media/platform/qcom/camss/camss-csid-980.c
 new file mode 100644
-index 0000000..8acc1ef
 --- /dev/null
 +++ b/drivers/media/platform/qcom/camss/camss-csid-980.c
 @@ -0,0 +1,468 @@
@@ -503,10 +501,9 @@ index 0000000..8acc1ef
 +	.reg_update = csid_subdev_reg_update,
 +};
 diff --git a/drivers/media/platform/qcom/camss/camss-csid.h b/drivers/media/platform/qcom/camss/camss-csid.h
-index 5296b10..2015da5 100644
 --- a/drivers/media/platform/qcom/camss/camss-csid.h
 +++ b/drivers/media/platform/qcom/camss/camss-csid.h
-@@ -154,7 +154,13 @@ struct csid_device {
+@@ -154,7 +154,13 @@
  	void __iomem *base;
  	u32 irq;
  	char irq_name[30];
@@ -521,7 +518,7 @@ index 5296b10..2015da5 100644
  	struct camss_clock *clock;
  	int nclocks;
  	struct regulator_bulk_data *supplies;
-@@ -216,6 +222,7 @@ extern const struct csid_hw_ops csid_ops_4_1;
+@@ -216,6 +222,7 @@
  extern const struct csid_hw_ops csid_ops_4_7;
  extern const struct csid_hw_ops csid_ops_340;
  extern const struct csid_hw_ops csid_ops_680;
@@ -530,10 +527,9 @@ index 5296b10..2015da5 100644
  extern const struct csid_hw_ops csid_ops_gen3;
  
 diff --git a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
-index dac8d2e..11d9b94 100644
 --- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
 +++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
-@@ -804,6 +804,123 @@ csiphy_lane_regs lane_regs_sm8650[] = {
+@@ -804,6 +804,123 @@
  	{0x0c10, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
  };
  
@@ -657,7 +653,7 @@ index dac8d2e..11d9b94 100644
  /* 4nm 2PH v 2.1.2 2p5Gbps 4 lane DPHY mode */
  static const struct
  csiphy_lane_regs lane_regs_x1e80100[] = {
-@@ -1139,6 +1256,7 @@ static bool csiphy_is_gen2(u32 version)
+@@ -1139,6 +1256,7 @@
  	case CAMSS_845:
  	case CAMSS_8550:
  	case CAMSS_8650:
@@ -665,7 +661,7 @@ index dac8d2e..11d9b94 100644
  	case CAMSS_8775P:
  	case CAMSS_X1E80100:
  		ret = true;
-@@ -1259,6 +1377,13 @@ static int csiphy_init(struct csiphy_device *csiphy)
+@@ -1259,6 +1377,13 @@
  		regs->lane_regs = &lane_regs_sa8775p[0];
  		regs->lane_array_size = ARRAY_SIZE(lane_regs_sa8775p);
  		break;
@@ -681,7 +677,6 @@ index dac8d2e..11d9b94 100644
  	}
 diff --git a/drivers/media/platform/qcom/camss/camss-vfe-gen4.c b/drivers/media/platform/qcom/camss/camss-vfe-gen4.c
 new file mode 100644
-index 0000000..2ee8289
 --- /dev/null
 +++ b/drivers/media/platform/qcom/camss/camss-vfe-gen4.c
 @@ -0,0 +1,212 @@
@@ -898,7 +893,6 @@ index 0000000..2ee8289
 +	.vfe_wm_update = vfe_wm_update,
 +};
 diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
-index 319d191..f42fc56 100644
 --- a/drivers/media/platform/qcom/camss/camss-vfe.c
 +++ b/drivers/media/platform/qcom/camss/camss-vfe.c
 @@ -20,6 +20,7 @@
@@ -909,7 +903,7 @@ index 319d191..f42fc56 100644
  #include <media/v4l2-subdev.h>
  
  #include "camss-vfe.h"
-@@ -352,6 +353,7 @@ static u32 vfe_src_pad_code(struct vfe_line *line, u32 sink_code,
+@@ -352,6 +353,7 @@
  	case CAMSS_845:
  	case CAMSS_8550:
  	case CAMSS_8650:
@@ -917,7 +911,7 @@ index 319d191..f42fc56 100644
  	case CAMSS_8775P:
  	case CAMSS_X1E80100:
  		switch (sink_code) {
-@@ -442,6 +444,34 @@ u32 vfe_hw_version(struct vfe_device *vfe)
+@@ -442,6 +444,34 @@
  	return hw_version;
  }
  
@@ -952,7 +946,7 @@ index 319d191..f42fc56 100644
  /*
   * vfe_buf_done - Process write master done interrupt
   * @vfe: VFE Device
-@@ -449,13 +479,14 @@ u32 vfe_hw_version(struct vfe_device *vfe)
+@@ -449,13 +479,14 @@
   */
  void vfe_buf_done(struct vfe_device *vfe, int wm)
  {
@@ -968,7 +962,7 @@ index 319d191..f42fc56 100644
  
  	spin_lock_irqsave(&vfe->output_lock, flags);
  
-@@ -464,7 +495,8 @@ void vfe_buf_done(struct vfe_device *vfe, int wm)
+@@ -464,7 +495,8 @@
  				    "Received wm done for unmapped index\n");
  		goto out_unlock;
  	}
@@ -978,7 +972,7 @@ index 319d191..f42fc56 100644
  
  	ready_buf = output->buf[0];
  	if (!ready_buf) {
-@@ -474,7 +506,13 @@ void vfe_buf_done(struct vfe_device *vfe, int wm)
+@@ -474,7 +506,13 @@
  	}
  
  	ready_buf->vb.vb2_buf.timestamp = ts;
@@ -993,7 +987,7 @@ index 319d191..f42fc56 100644
  
  	index = 0;
  	output->buf[0] = output->buf[1];
-@@ -494,7 +532,7 @@ void vfe_buf_done(struct vfe_device *vfe, int wm)
+@@ -494,7 +532,7 @@
  
  	spin_unlock_irqrestore(&vfe->output_lock, flags);
  
@@ -1002,7 +996,7 @@ index 319d191..f42fc56 100644
  
  	return;
  
-@@ -540,6 +578,7 @@ int vfe_enable_output_v2(struct vfe_line *line)
+@@ -540,6 +578,7 @@
  	output->state = VFE_OUTPUT_ON;
  
  	output->sequence = 0;
@@ -1010,7 +1004,7 @@ index 319d191..f42fc56 100644
  	output->wait_reg_update = 0;
  	reinit_completion(&output->reg_update);
  
-@@ -552,7 +591,9 @@ int vfe_enable_output_v2(struct vfe_line *line)
+@@ -552,7 +591,9 @@
  		output->gen2.active_num++;
  		ops->vfe_wm_update(vfe, output->wm_idx[0],
  				   output->buf[i]->addr[0], line);
@@ -1021,7 +1015,7 @@ index 319d191..f42fc56 100644
  	}
  
  	spin_unlock_irqrestore(&vfe->output_lock, flags);
-@@ -1966,8 +2007,23 @@ static int vfe_link_setup(struct media_entity *entity,
+@@ -1963,8 +2004,23 @@
  	return 0;
  }
  
@@ -1045,7 +1039,7 @@ index 319d191..f42fc56 100644
  };
  
  static const struct v4l2_subdev_video_ops vfe_video_ops = {
-@@ -2012,6 +2068,7 @@ static int vfe_bpl_align_rdi(struct vfe_device *vfe)
+@@ -2009,6 +2065,7 @@
  	case CAMSS_845:
  	case CAMSS_8550:
  	case CAMSS_8650:
@@ -1053,7 +1047,7 @@ index 319d191..f42fc56 100644
  	case CAMSS_8775P:
  	case CAMSS_X1E80100:
  		ret = 16;
-@@ -2073,6 +2130,8 @@ int msm_vfe_register_entities(struct vfe_device *vfe,
+@@ -2070,6 +2127,8 @@
  		v4l2_subdev_init(sd, &vfe_v4l2_ops);
  		sd->internal_ops = &vfe_v4l2_internal_ops;
  		sd->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
@@ -1063,10 +1057,9 @@ index 319d191..f42fc56 100644
  			snprintf(sd->name, ARRAY_SIZE(sd->name), "%s%d_%s",
  				 MSM_VFE_NAME, vfe->id, "pix");
 diff --git a/drivers/media/platform/qcom/camss/camss-vfe.h b/drivers/media/platform/qcom/camss/camss-vfe.h
-index ae9dad3..621eee0 100644
 --- a/drivers/media/platform/qcom/camss/camss-vfe.h
 +++ b/drivers/media/platform/qcom/camss/camss-vfe.h
-@@ -77,6 +77,7 @@ struct vfe_output {
+@@ -77,6 +77,7 @@
  	};
  	enum vfe_output_state state;
  	unsigned int sequence;
@@ -1074,7 +1067,7 @@ index ae9dad3..621eee0 100644
  
  	int wait_reg_update;
  	struct completion sof;
-@@ -118,6 +119,7 @@ struct vfe_hw_ops {
+@@ -118,6 +119,7 @@
  			     struct vfe_line *line);
  	void (*vfe_wm_stop)(struct vfe_device *vfe, u8 wm);
  	void (*vfe_buf_done)(struct vfe_device *vfe, int port_id);
@@ -1082,7 +1075,7 @@ index ae9dad3..621eee0 100644
  	void (*vfe_wm_update)(struct vfe_device *vfe, u8 wm, u32 addr,
  			      struct vfe_line *line);
  };
-@@ -133,6 +135,7 @@ struct vfe_isr_ops {
+@@ -133,6 +135,7 @@
  
  struct vfe_subdev_resources {
  	bool is_lite;
@@ -1090,7 +1083,7 @@ index ae9dad3..621eee0 100644
  	u8 line_num;
  	bool has_pd;
  	char *pd_name;
-@@ -249,6 +252,7 @@ extern const struct vfe_hw_ops vfe_ops_340;
+@@ -249,6 +252,7 @@
  extern const struct vfe_hw_ops vfe_ops_480;
  extern const struct vfe_hw_ops vfe_ops_680;
  extern const struct vfe_hw_ops vfe_ops_gen3;
@@ -1098,7 +1091,7 @@ index ae9dad3..621eee0 100644
  
  int vfe_get(struct vfe_device *vfe);
  void vfe_put(struct vfe_device *vfe);
-@@ -284,6 +288,7 @@ int vfe_enable_v2(struct vfe_line *line);
+@@ -284,6 +288,7 @@
   * @wm: Write master id
   */
  void vfe_buf_done(struct vfe_device *vfe, int wm);
@@ -1107,10 +1100,9 @@ index ae9dad3..621eee0 100644
  /*
   * vfe_get_output_v2 - Get vfe output line
 diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
-index db32959..1b2b372 100644
 --- a/drivers/media/platform/qcom/camss/camss-video.c
 +++ b/drivers/media/platform/qcom/camss/camss-video.c
-@@ -193,6 +193,9 @@ static int video_buf_prepare(struct vb2_buffer *vb)
+@@ -193,6 +193,9 @@
  
  	vbuf->field = V4L2_FIELD_NONE;
  
@@ -1121,10 +1113,9 @@ index db32959..1b2b372 100644
  }
  
 diff --git a/drivers/media/platform/qcom/camss/camss-video.h b/drivers/media/platform/qcom/camss/camss-video.h
-index d3e56e2..af046ec 100644
 --- a/drivers/media/platform/qcom/camss/camss-video.h
 +++ b/drivers/media/platform/qcom/camss/camss-video.h
-@@ -28,6 +28,7 @@ struct camss_buffer {
+@@ -28,6 +28,7 @@
  struct camss_video;
  
  struct camss_video_ops {
@@ -1133,10 +1124,9 @@ index d3e56e2..af046ec 100644
  	int (*flush_buffers)(struct camss_video *vid,
  			     enum vb2_buffer_state state);
 diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
-index 2123f63..b6914fb 100644
 --- a/drivers/media/platform/qcom/camss/camss.c
 +++ b/drivers/media/platform/qcom/camss/camss.c
-@@ -4187,6 +4187,349 @@ static const struct resources_icc icc_res_sa8775p[] = {
+@@ -4103,6 +4103,349 @@
  	},
  };
  
@@ -1486,7 +1476,7 @@ index 2123f63..b6914fb 100644
  static const struct camss_subdev_resources csiphy_res_x1e80100[] = {
  	/* CSIPHY0 */
  	{
-@@ -5005,6 +5348,10 @@ static int camss_link_entities(struct camss *camss)
+@@ -5023,6 +5366,10 @@
  					struct v4l2_subdev *csid = &camss->csid[i].subdev;
  					struct v4l2_subdev *vfe = &camss->vfe[k].line[j].subdev;
  
@@ -1497,7 +1487,7 @@ index 2123f63..b6914fb 100644
  					ret = media_create_pad_link(&csid->entity,
  								    MSM_CSID_PAD_FIRST_SRC + j,
  								    &vfe->entity,
-@@ -5044,6 +5391,18 @@ void camss_buf_done(struct camss *camss, int hw_id, int port_id)
+@@ -5062,6 +5409,18 @@
  	}
  }
  
@@ -1516,7 +1506,7 @@ index 2123f63..b6914fb 100644
  /*
   * camss_register_entities - Register subdev nodes and create links
   * @camss: CAMSS device
-@@ -5208,6 +5567,10 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
+@@ -5233,6 +5592,10 @@
  			return -EINVAL;
  		}
  
@@ -1527,7 +1517,7 @@ index 2123f63..b6914fb 100644
  		ret = media_create_pad_link(sensor, i, input,
  					    MSM_CSIPHY_PAD_SINK,
  					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);
-@@ -5723,6 +6086,19 @@ static const struct camss_resources sm8650_resources = {
+@@ -5789,6 +6152,19 @@
  	.vfe_num = ARRAY_SIZE(vfe_res_sm8650),
  };
  
@@ -1547,19 +1537,18 @@ index 2123f63..b6914fb 100644
  static const struct camss_resources x1e80100_resources = {
  	.version = CAMSS_X1E80100,
  	.pd_name = "top",
-@@ -5757,6 +6133,7 @@ static const struct of_device_id camss_dt_match[] = {
+@@ -5823,6 +6199,7 @@
  	{ .compatible = "qcom,sm8250-camss", .data = &sm8250_resources },
  	{ .compatible = "qcom,sm8550-camss", .data = &sm8550_resources },
  	{ .compatible = "qcom,sm8650-camss", .data = &sm8650_resources },
 +	{ .compatible = "qcom,sm8750-camss", .data = &sm8750_resources },
  	{ .compatible = "qcom,x1e80100-camss", .data = &x1e80100_resources },
+ 	{ .compatible = "qcom,glymur-camss", .data = &x1e80100_resources },
  	{ }
- };
 diff --git a/drivers/media/platform/qcom/camss/camss.h b/drivers/media/platform/qcom/camss/camss.h
-index 93d691c..6a17ec0 100644
 --- a/drivers/media/platform/qcom/camss/camss.h
 +++ b/drivers/media/platform/qcom/camss/camss.h
-@@ -95,6 +95,7 @@ enum camss_version {
+@@ -95,6 +95,7 @@
  	CAMSS_845,
  	CAMSS_8550,
  	CAMSS_8650,
@@ -1567,7 +1556,7 @@ index 93d691c..6a17ec0 100644
  	CAMSS_8775P,
  	CAMSS_X1E80100,
  };
-@@ -177,6 +178,7 @@ int camss_vfe_get(struct camss *camss, int id);
+@@ -180,6 +181,7 @@
  void camss_vfe_put(struct camss *camss, int id);
  void camss_delete(struct camss *camss);
  void camss_buf_done(struct camss *camss, int hw_id, int port_id);

@@ -44,15 +44,15 @@ Signed-off-by: 181981772 <181981772@qq.com>
 diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
 --- a/sound/soc/qcom/qdsp6/q6apm-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
-@@ -4,6 +4,7 @@
+@@ -9,6 +9,7 @@
  #include <linux/init.h>
- #include <linux/err.h>
  #include <linux/module.h>
+ #include <linux/mutex.h>
 +#include <linux/workqueue.h>
  #include <linux/of.h>
+ #include <linux/of_reserved_mem.h>
  #include <linux/platform_device.h>
- #include <linux/slab.h>
-@@ -81,6 +82,11 @@
+@@ -96,6 +97,11 @@
  	struct q6apm_graph *graph;
  	spinlock_t lock;
  	bool notify_on_drain;
@@ -64,7 +64,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  };
  
  struct q6apm_dai_data {
-@@ -127,26 +133,48 @@
+@@ -236,26 +242,48 @@
  	.fifo_size =            0,
  };
  
@@ -122,7 +122,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  
  		break;
  	default:
-@@ -211,19 +239,85 @@
+@@ -320,19 +348,85 @@
  	}
  }
  
@@ -210,7 +210,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  static int q6apm_dai_prepare(struct snd_soc_component *component,
  			     struct snd_pcm_substream *substream)
  {
-@@ -234,6 +328,12 @@
+@@ -343,6 +437,12 @@
  	struct q6apm_dai_data *pdata;
  	int ret;
  
@@ -223,7 +223,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  	pdata = snd_soc_component_get_drvdata(component);
  	if (!pdata)
  		return -EINVAL;
-@@ -249,11 +349,25 @@
+@@ -373,11 +473,25 @@
  	cfg.bit_width = prtd->bits_per_sample;
  	cfg.fmt = SND_AUDIOCODEC_PCM;
  	audioreach_set_default_channel_mapping(cfg.channel_map, runtime->channels);
@@ -253,7 +253,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  	}
  
  	prtd->queue_ptr = 0;
-@@ -311,6 +425,7 @@
+@@ -435,6 +549,7 @@
  		dev_err(dev, "Failed to Start Graph %d\n", ret);
  		return ret;
  	}
@@ -261,7 +261,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  	if (!q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
  		if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
  			int i;
-@@ -321,7 +436,10 @@
+@@ -445,7 +560,10 @@
  	}
  
  	/* Now that graph as been prepared and started update the internal state accordingly */
@@ -273,7 +273,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  
  	return 0;
  }
-@@ -332,8 +450,9 @@
+@@ -456,8 +574,9 @@
  	struct q6apm_dai_rtd *prtd = runtime->private_data;
  	int i, ret = 0, avail_periods;
  
@@ -285,7 +285,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  		return 0;
  
  	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
-@@ -365,10 +484,12 @@
+@@ -489,10 +608,12 @@
  	case SNDRV_PCM_TRIGGER_START:
  	case SNDRV_PCM_TRIGGER_RESUME:
  	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
@@ -299,7 +299,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  		prtd->queue_ptr = 0;
  		prtd->last_pos_index = 0;
  		break;
-@@ -407,6 +528,10 @@
+@@ -531,6 +652,10 @@
  		return -ENOMEM;
  
  	spin_lock_init(&prtd->lock);
@@ -310,7 +310,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  	prtd->substream = substream;
  	prtd->graph = q6apm_graph_open(dev, event_handler, prtd, graph_id, substream->stream);
  	if (IS_ERR(prtd->graph)) {
-@@ -1091,6 +1216,7 @@
+@@ -1277,6 +1402,7 @@
  	.pcm_new	= q6apm_dai_pcm_new,
  	.pcm_free	= q6apm_dai_pcm_free,
  	.hw_params	= q6apm_dai_hw_params,
@@ -319,24 +319,27 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
  	.trigger	= q6apm_dai_trigger,
  	.ack		= q6apm_dai_ack,
 diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
-index 11da559..717c8d4 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
-@@ -21,5 +21,6 @@ struct q6apm_lpass_dai_data {
+@@ -30,6 +30,7 @@
+ struct q6apm_lpass_dai_data {
  	struct q6apm_graph *graph[APM_PORT_MAX];
  	bool is_port_started[APM_PORT_MAX];
 +	bool stop_failed[APM_PORT_MAX];
  	bool is_prepared[APM_PORT_MAX];
  	bool is_restored[APM_PORT_MAX];
  	struct audioreach_module_config module_config[APM_PORT_MAX];
-@@ -163,5 +164,6 @@ static void q6apm_lpass_dai_shutdown(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+@@ -203,6 +204,7 @@
+ 		q6apm_graph_close(dai_data->graph[dai->id]);
  		dai_data->graph[dai->id] = NULL;
  	}
 +	dai_data->stop_failed[dai->id] = false;
  	dai_data->is_prepared[dai->id] = false;
  	dai_data->is_restored[dai->id] = false;
  }
-@@ -178,4 +180,7 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -217,6 +219,9 @@
+ 	case SNDRV_PCM_TRIGGER_START:
+ 	case SNDRV_PCM_TRIGGER_RESUME:
  	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
 +		if (dai_data->stop_failed[dai->id])
 +			return -EIO;
@@ -344,7 +347,7 @@ index 11da559..717c8d4 100644
  		dai_data->is_restored[dai->id] = false;
  		if (!dai_data->graph[dai->id]) {
  			dev_err(dai->dev, "No graph for APM port %d\n", dai->id);
-@@ -189,6 +194,24 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -230,6 +235,24 @@
  				dai_data->is_port_started[dai->id] = true;
  		}
  		break;
@@ -369,7 +372,7 @@ index 11da559..717c8d4 100644
  	default:
  		break;
  	}
-@@ -252,9 +275,11 @@ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct s
+@@ -293,9 +316,11 @@
  	}
  
  	if (dai_data->is_port_started[dai->id]) {
@@ -383,7 +386,8 @@ index 11da559..717c8d4 100644
  	}
  	dai_data->is_prepared[dai->id] = false;
  
-@@ -420,5 +445,6 @@ static int q6apm_lpass_dai_suspend(struct snd_soc_component *component)
+@@ -518,6 +543,7 @@
+ 		}
  		q6apm_graph_close(dai_data->graph[i]);
  		dai_data->graph[i] = NULL;
 +		dai_data->stop_failed[i] = false;
@@ -391,10 +395,9 @@ index 11da559..717c8d4 100644
  	}
  
 diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
-index 8af5514..c3f0376 100644
 --- a/sound/soc/qcom/qdsp6/q6apm.c
 +++ b/sound/soc/qcom/qdsp6/q6apm.c
-@@ -40,6 +40,43 @@ int q6apm_send_cmd_sync(struct q6apm *apm, struct gpr_pkt *pkt,
+@@ -41,6 +41,44 @@
  					NULL, &apm->wait, pkt, rsp_opcode);
  }
  
@@ -415,6 +418,7 @@ index 8af5514..c3f0376 100644
 +	spin_unlock(&apm->reply_lock);
 +
 +	pkt->hdr.src_port = gdev->svc_id;
++	pkt->hdr.dest_domain = audioreach_gpr_dest_domain(gdev);
 +	ret = gpr_send_pkt(gdev, pkt);
 +	if (ret >= 0) {
 +		if (!wait_for_completion_timeout(&apm->reply_done, 5 * HZ)) {
@@ -438,7 +442,7 @@ index 8af5514..c3f0376 100644
  static void q6apm_put_audioreach_graph(struct kref *ref);
  
  static struct audioreach_graph *q6apm_get_audioreach_graph(struct q6apm *apm, uint32_t graph_id)
-@@ -66,6 +103,7 @@ static struct audioreach_graph *q6apm_get_audioreach_graph(struct q6apm *apm, ui
+@@ -67,6 +105,7 @@
  	if (!graph)
  		return ERR_PTR(-ENOMEM);
  
@@ -446,7 +450,7 @@ index 8af5514..c3f0376 100644
  	graph->apm = apm;
  	graph->info = info;
  	graph->id = graph_id;
-@@ -127,6 +165,15 @@ static int audioreach_graph_mgmt_cmd(struct audioreach_graph *graph, uint32_t op
+@@ -128,6 +167,15 @@
  	list_for_each_entry(sg, &info->sg_list, node)
  		mgmt_cmd->sub_graph_id_list[i++] = sg->sub_graph_id;
  
@@ -462,13 +466,14 @@ index 8af5514..c3f0376 100644
  	return q6apm_send_cmd_sync(apm, pkt, 0);
  }
  
-@@ -334,31 +381,40 @@ static int __q6apm_unmap_memory_fixed_region(struct device *dev, unsigned int gr
+@@ -370,32 +418,40 @@
+ {
  	struct apm_cmd_shared_mem_unmap_regions *cmd;
- 	struct q6apm *apm = dev_get_drvdata(dev->parent);
  	struct audioreach_graph_info *info;
 -	uint32_t mem_map_handle;
+-	uint32_t pos_mask = is_pos_buf ? APM_MMAP_TOKEN_MAP_TYPE_POS_BUF : 0;
 -	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_apm_cmd_pkt(sizeof(*cmd),
--						APM_CMD_SHARED_MEM_UNMAP_REGIONS, graph_id);
+-					APM_CMD_SHARED_MEM_UNMAP_REGIONS, (graph_id | pos_mask));
 -	if (IS_ERR(pkt))
 -		return PTR_ERR(pkt);
 +	struct gpr_pkt *pkt __free(kfree) = NULL;
@@ -520,7 +525,7 @@ index 8af5514..c3f0376 100644
  }
  
  int q6apm_unmap_memory_fixed_region(struct device *dev, unsigned int graph_id)
-@@ -827,31 +883,60 @@ EXPORT_SYMBOL_GPL(q6apm_graph_prepare);
+@@ -870,31 +926,60 @@
  int q6apm_graph_start(struct q6apm_graph *graph)
  {
  	struct audioreach_graph *ar_graph = graph->ar_graph;
@@ -536,9 +541,9 @@ index 8af5514..c3f0376 100644
  	if (ar_graph->start_count == 0) {
  		ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_START);
 -		if (ret)
+-			return ret;
 +		if (ret) {
 +			ar_graph->start_uncertain = true;
--			return ret;
 +			goto unlock;
 +		}
  	}
@@ -574,7 +579,8 @@ index 8af5514..c3f0376 100644
 +		ret = 0;
 +		goto unlock;
 +	}
-+
+ 
+-	return audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
 +	ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
 +	if (!ret) {
 +		ar_graph->start_count--;
@@ -582,15 +588,14 @@ index 8af5514..c3f0376 100644
 +	} else {
 +		ar_graph->start_uncertain = true;
 +	}
- 
--	return audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
++
 +unlock:
 +	mutex_unlock(&ar_graph->start_stop_lock);
 +	return ret;
  }
  EXPORT_SYMBOL_GPL(q6apm_graph_stop);
  
-@@ -897,6 +971,8 @@ static int apm_probe(gpr_device_t *gdev)
+@@ -953,6 +1038,8 @@
  	apm->dev = dev;
  	apm->gdev = gdev;
  	init_waitqueue_head(&apm->wait);
@@ -599,7 +604,7 @@ index 8af5514..c3f0376 100644
  
  	INIT_LIST_HEAD(&apm->widget_list);
  	idr_init(&apm->graph_idr);
-@@ -967,7 +1043,6 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+@@ -1028,7 +1115,6 @@
  		case APM_CMD_GRAPH_PREPARE:
  		case APM_CMD_GRAPH_CLOSE:
  		case APM_CMD_GRAPH_FLUSH:
@@ -607,37 +612,41 @@ index 8af5514..c3f0376 100644
  		case APM_CMD_SET_CFG:
  			apm->result.opcode = result->opcode;
  			apm->result.status = result->status;
-@@ -976,19 +1051,16 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+@@ -1037,25 +1123,16 @@
  					result->opcode);
  			wake_up(&apm->wait);
  			break;
 +		case APM_CMD_GRAPH_STOP:
  		case APM_CMD_SHARED_MEM_UNMAP_REGIONS:
--			apm->result.opcode = hdr->opcode;
--			apm->result.status = 0;
--			rsp = data->payload;
--
--			info = idr_find(&apm->graph_info_idr, hdr->token);
--			if (info)
--				info->mem_map_handle = 0;
--			else
+-			apm->result.opcode = result->opcode;
+-			apm->result.status = result->status;
+-			if (result->status)
 -				dev_err(dev, "Error (%d) Processing 0x%08x cmd\n", result->status,
 -					result->opcode);
 -
--			wake_up(&apm->wait);
+-			graph_id = hdr->token & APM_MMAP_TOKEN_GID_MASK;
+-			is_pos_buf = hdr->token & APM_MMAP_TOKEN_MAP_TYPE_POS_BUF;
+-
+-			info = idr_find(&apm->graph_info_idr, graph_id);
+-			if (info && !result->status) {
+-				if (is_pos_buf)
+-					info->pos_buf_mem_map_handle = 0;
+-				else
+-					info->mem_map_handle = 0;
 +			spin_lock(&apm->reply_lock);
 +			if (apm->reply_opcode == result->opcode &&
 +			    hdr->token == apm->reply_token) {
 +				apm->reply_opcode = 0;
 +				apm->reply_status = result->status;
 +				complete(&apm->reply_done);
-+			}
+ 			}
+-
+-			wake_up(&apm->wait);
 +			spin_unlock(&apm->reply_lock);
  			break;
  		default:
  			break;
 diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
-index 9092359..bd91b25 100644
 --- a/sound/soc/qcom/qdsp6/q6apm.h
 +++ b/sound/soc/qcom/qdsp6/q6apm.h
 @@ -3,6 +3,8 @@
@@ -649,7 +658,7 @@ index 9092359..bd91b25 100644
  #include <linux/slab.h>
  #include <linux/wait.h>
  #include <linux/kernel.h>
-@@ -57,6 +59,12 @@ struct q6apm {
+@@ -57,6 +59,12 @@
  	/* For Graph OPEN/START/STOP/CLOSE operations */
  	wait_queue_head_t wait;
  	struct gpr_ibasic_rsp_result_t result;
@@ -662,7 +671,7 @@ index 9092359..bd91b25 100644
  
  	struct mutex cmd_lock;
  	struct mutex lock;
-@@ -86,6 +94,9 @@ struct audioreach_graph {
+@@ -86,6 +94,9 @@
  	struct audioreach_graph_info *info;
  	uint32_t id;
  	int state;
@@ -673,54 +682,78 @@ index 9092359..bd91b25 100644
  	/* Cached Graph data */
  	void *graph;
 diff --git a/include/sound/soc-component.h b/include/sound/soc-component.h
-index 4b7d795..163765f 100644
 --- a/include/sound/soc-component.h
 +++ b/include/sound/soc-component.h
-@@ -431,2 +431,2 @@ int snd_soc_pcm_component_hw_params(struct snd_pcm_substream *substream,
+@@ -432,8 +432,8 @@
+ int snd_soc_pcm_component_prepare(struct snd_pcm_substream *substream);
+ int snd_soc_pcm_component_hw_params(struct snd_pcm_substream *substream,
+ 				    struct snd_pcm_hw_params *params);
 -void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
 -				   int rollback);
 +int snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
 +				  int rollback);
+ int snd_soc_pcm_component_trigger(struct snd_pcm_substream *substream,
+ 				  int cmd, int rollback);
+ int snd_soc_pcm_component_pm_runtime_get(struct snd_soc_pcm_runtime *rtd,
 diff --git a/include/sound/soc-dpcm.h b/include/sound/soc-dpcm.h
-index af24665..683d7c4 100644
 --- a/include/sound/soc-dpcm.h
 +++ b/include/sound/soc-dpcm.h
-@@ -97,0 +98 @@ struct snd_soc_dpcm_runtime {
+@@ -95,6 +95,7 @@
+ 	/* state and update */
+ 	enum snd_soc_dpcm_update runtime_update;
+ 	enum snd_soc_dpcm_state state;
 +	bool hw_free_failed;
+ 
+ 	int trigger_pending; /* trigger cmd + 1 if pending, 0 if not */
+ 
 diff --git a/sound/soc/soc-component.c b/sound/soc/soc-component.c
-index 2ce2451..69ee865 100644
 --- a/sound/soc/soc-component.c
 +++ b/sound/soc/soc-component.c
-@@ -1118,2 +1118,2 @@ int snd_soc_pcm_component_hw_params(struct snd_pcm_substream *substream,
+@@ -1176,26 +1176,32 @@
+ 	return 0;
+ }
+ 
 -void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
 -				   int rollback)
 +int snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
 +				  int rollback)
-@@ -1123 +1123 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_component *component;
 -	int i, ret;
 +	int i, ret, err = 0;
-@@ -1125,0 +1126 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ 
+ 	for_each_rtd_components(rtd, i, component) {
 +		ret = 0;
-@@ -1131 +1132 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ 		if (rollback && !soc_component_mark_match(component, substream, hw_params))
+ 			continue;
+ 
+ 		if (component->driver->hw_free) {
+ 			ret = component->driver->hw_free(component, substream);
 -			if (ret < 0)
 +			if (ret < 0) {
-@@ -1132,0 +1134,3 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ 				soc_component_ret(component, ret);
 +				if (!err)
 +					err = ret;
 +			}
-@@ -1135,2 +1139,2 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ 		}
+ 
 -		/* remove marked substream */
--		soc_component_mark_pop(component, hw_params);
 +		/* Marks only track rollback within the current hw_params operation. */
-+		soc_component_mark_pop(component, hw_params);
-@@ -1137,0 +1143,2 @@ void snd_soc_pcm_component_hw_free(struct snd_pcm_substream *substream,
+ 		soc_component_mark_pop(component, hw_params);
+ 	}
 +
 +	return err;
+ }
+ 
+ static int soc_component_trigger(struct snd_soc_component *component,
 diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
-index 0e49290..081a5d7 100644
 --- a/sound/soc/soc-pcm.c
 +++ b/sound/soc/soc-pcm.c
-@@ -1127,2 +1127,8 @@ static void soc_pcm_codec_params_fixup(struct snd_pcm_hw_params *params,
+@@ -1032,12 +1032,30 @@
+ 	interval->max = channels;
+ }
+ 
 -static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
 -			    struct snd_pcm_substream *substream, int rollback)
 +static int soc_pcm_hw_clean_components(struct snd_pcm_substream *substream,
@@ -731,7 +764,10 @@ index 0e49290..081a5d7 100644
 +
 +static void soc_pcm_hw_clean_dais(struct snd_soc_pcm_runtime *rtd,
 +				  struct snd_pcm_substream *substream, int rollback)
-@@ -1132,0 +1139,12 @@ static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
+ {
+ 	struct snd_soc_dai *dai;
+ 	int i;
+ 
 +	for_each_rtd_dais(rtd, i, dai)
 +		if (snd_soc_dai_stream_valid(dai, substream->stream))
 +			snd_soc_dai_hw_free(dai, substream, rollback);
@@ -744,29 +780,57 @@ index 0e49290..081a5d7 100644
 +	struct snd_soc_dai *dai;
 +	int i, ret;
 +
-@@ -1153 +1171,3 @@ static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
+ 	snd_soc_dpcm_mutex_assert_held(rtd);
+ 
+ 	/* clear the corresponding DAIs parameters when going to be inactive */
+@@ -1058,14 +1076,14 @@
+ 	snd_soc_link_hw_free(substream, rollback);
+ 
+ 	/* free any component resources */
 -	snd_soc_pcm_component_hw_free(substream, rollback);
 +	ret = soc_pcm_hw_clean_components(substream, rollback);
 +	if (ret < 0 && stop_on_component_error)
 +		return ret;
-@@ -1156,3 +1176 @@ static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
+ 
+ 	/* now free hw params for the DAIs  */
 -	for_each_rtd_dais(rtd, i, dai)
 -		if (snd_soc_dai_stream_valid(dai, substream->stream))
 -			snd_soc_dai_hw_free(dai, substream, rollback);
 +	soc_pcm_hw_clean_dais(rtd, substream, rollback);
-@@ -1160 +1178 @@ static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
+ 
 -	return 0;
 +	return stop_on_component_error ? ret : 0;
-@@ -1169 +1187 @@ static int __soc_pcm_hw_free(struct snd_soc_pcm_runtime *rtd,
+ }
+ 
+ /*
+@@ -1074,7 +1092,7 @@
+ static int __soc_pcm_hw_free(struct snd_soc_pcm_runtime *rtd,
+ 			     struct snd_pcm_substream *substream)
+ {
 -	return soc_pcm_hw_clean(rtd, substream, 0);
 +	return soc_pcm_hw_clean(rtd, substream, 0, false);
-@@ -1285 +1303 @@ out:
+ }
+ 
+ /* hw_free PCM ops for non-DPCM streams */
+@@ -1198,7 +1216,7 @@
+ 	ret = snd_soc_pcm_component_hw_params(substream, params);
+ out:
+ 	if (ret < 0)
 -		soc_pcm_hw_clean(rtd, substream, 1);
 +		soc_pcm_hw_clean(rtd, substream, 1, false);
-@@ -2105,0 +2124,2 @@ static int dpcm_fe_dai_shutdown(struct snd_pcm_substream *substream)
+ 
+ 	return soc_pcm_ret(rtd, ret);
+ }
+@@ -2019,10 +2037,23 @@
+ {
+ 	struct snd_soc_pcm_runtime *fe = snd_soc_substream_to_rtd(substream);
+ 	int stream = substream->stream;
 +	int ret = 0;
 +
-@@ -2109,0 +2130,11 @@ static int dpcm_fe_dai_shutdown(struct snd_pcm_substream *substream)
+ 
+ 	snd_soc_dpcm_mutex_assert_held(fe);
+ 
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
 +	if (READ_ONCE(fe->dpcm[stream].hw_free_failed)) {
 +		/* Retry only FE components; DAPM and link cleanup already ran. */
 +		ret = soc_pcm_hw_clean_components(substream, 0);
@@ -778,13 +842,31 @@ index 0e49290..081a5d7 100644
 +		dpcm_be_dai_hw_free(fe, stream);
 +		WRITE_ONCE(fe->dpcm[stream].hw_free_failed, false);
 +	}
-@@ -2124 +2154 @@ static int dpcm_fe_dai_shutdown(struct snd_pcm_substream *substream)
+ 
+ 	/* shutdown the BEs */
+ 	dpcm_be_dai_shutdown(fe, stream);
+@@ -2037,7 +2068,7 @@
+ 
+ 	fe->dpcm[stream].state = SND_SOC_DPCM_STATE_CLOSE;
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
 -	return 0;
 +	return soc_pcm_ret(fe, ret);
-@@ -2171,0 +2203,2 @@ static int dpcm_fe_dai_hw_free(struct snd_pcm_substream *substream)
+ }
+ 
+ void dpcm_be_dai_hw_free(struct snd_soc_pcm_runtime *fe, int stream)
+@@ -2085,6 +2116,8 @@
+ {
+ 	struct snd_soc_pcm_runtime *fe = snd_soc_substream_to_rtd(substream);
+ 	int stream = substream->stream;
 +	int ret;
 +
-@@ -2179 +2212,6 @@ static int dpcm_fe_dai_hw_free(struct snd_pcm_substream *substream)
+ 
+ 	snd_soc_dpcm_mutex_lock(fe);
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
+@@ -2092,17 +2125,23 @@
+ 	dev_dbg(fe->dev, "ASoC: hw_free FE %s\n", fe->dai_link->name);
+ 
+ 	/* call hw_free on the frontend */
 -	soc_pcm_hw_clean(fe, substream, 0);
 +	ret = soc_pcm_hw_clean(fe, substream, 0, true);
 +	if (ret < 0) {
@@ -792,12 +874,25 @@ index 0e49290..081a5d7 100644
 +		goto out;
 +	}
 +	WRITE_ONCE(fe->dpcm[stream].hw_free_failed, false);
-@@ -2185,0 +2224 @@ static int dpcm_fe_dai_hw_free(struct snd_pcm_substream *substream)
+ 
+ 	/* only hw_params backends that are either sinks or sources
+ 	 * to this frontend DAI */
+ 	dpcm_be_dai_hw_free(fe, stream);
+ 
+ 	fe->dpcm[stream].state = SND_SOC_DPCM_STATE_HW_FREE;
 +out:
-@@ -2189 +2228 @@ static int dpcm_fe_dai_hw_free(struct snd_pcm_substream *substream)
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_NO);
+ 
+ 	snd_soc_dpcm_mutex_unlock(fe);
 -	return 0;
 +	return soc_pcm_ret(fe, ret);
-@@ -2277,0 +2317,11 @@ static int dpcm_fe_dai_hw_params(struct snd_pcm_substream *substream,
+ }
+ 
+ int dpcm_be_dai_hw_params(struct snd_soc_pcm_runtime *fe, int stream)
+@@ -2191,6 +2230,17 @@
+ 
+ 	snd_soc_dpcm_mutex_lock(fe);
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
 +	if (READ_ONCE(fe->dpcm[stream].hw_free_failed)) {
 +		/* Retry only failed FE components; do not repeat DAPM/link cleanup. */
 +		ret = soc_pcm_hw_clean_components(substream, 0);
@@ -809,7 +904,13 @@ index 0e49290..081a5d7 100644
 +		fe->dpcm[stream].state = SND_SOC_DPCM_STATE_HW_FREE;
 +		WRITE_ONCE(fe->dpcm[stream].hw_free_failed, false);
 +	}
-@@ -2513,0 +2564,8 @@ static int dpcm_fe_dai_do_trigger(struct snd_pcm_substream *substream, int cmd)
+ 
+ 	memcpy(&fe->dpcm[stream].hw_params, params,
+ 			sizeof(struct snd_pcm_hw_params));
+@@ -2427,6 +2477,14 @@
+ 	enum snd_soc_dpcm_trigger trigger = fe->dai_link->trigger[stream];
+ 
+ 	fe->dpcm[stream].runtime_update = SND_SOC_DPCM_UPDATE_FE;
 +	if (READ_ONCE(fe->dpcm[stream].hw_free_failed) &&
 +	    (cmd == SNDRV_PCM_TRIGGER_START ||
 +	     cmd == SNDRV_PCM_TRIGGER_RESUME ||
@@ -818,8 +919,17 @@ index 0e49290..081a5d7 100644
 +		ret = -EIO;
 +		goto out;
 +	}
-@@ -2638,0 +2697,4 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
+ 
+ 	switch (trigger) {
+ 	case SND_SOC_DPCM_TRIGGER_PRE:
+@@ -2552,6 +2610,10 @@
+ 	dev_dbg(fe->dev, "ASoC: prepare FE %s\n", fe->dai_link->name);
+ 
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
 +	if (READ_ONCE(fe->dpcm[stream].hw_free_failed)) {
 +		ret = -EIO;
 +		goto out;
 +	}
+ 
+ 	ret = dpcm_be_dai_prepare(fe, stream);
+ 	if (ret < 0)

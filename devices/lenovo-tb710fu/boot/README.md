@@ -1,8 +1,8 @@
 # 小新 Pad Pro GT 引导构建与打包
 
-适用于 TB710FU / SM8650。kShimC 菜单与原厂 Android 内核、统一 Linux 内核、DTB 和 initramfs 一起打包进 **boot_a**；HyperOS 照常从菜单启动，B 槽不需要改动。设备功能状态见[设备文档](../README.md)。
+适用于 TB710FU / SM8650。普通安装请使用[安装器](../README.md#安装)。当前布局将 Linux 内核、initramfs 和机型 DTB 存在独立的 [`ARMADA_BOOT` 分区](../../../docs/edl-package.zh-CN.md#包签名与升级能力)。更新和回滚只切换该分区中经过签名校验的启动文件，不重写 `boot_a` 或 `boot_b`。
 
-本页是手动构建、打包 boot 的开发说明。普通安装请用安装器，见设备文档的[安装](../README.md#安装)一节；安装器会自行生成并签名 boot。装好后的系统更新由更新器同时重建两个槽的 boot，不用本页的手动流程。
+本页只介绍旧式单槽开发流程：将 kShimC、原厂 Android 内核和 Linux 载荷一起打包进 `boot_a`，不改动 B 槽。下文的 96 MiB 限制针对这种 Android boot 镜像，不能用来判断 `ARMADA_BOOT` 中的 Linux 文件能否加载。
 
 ## 前提
 
@@ -26,8 +26,10 @@ python3 tools/build_runtime.py --config configs/tb710fu_android_defconfig --out 
 
 ## 2. 准备 Linux 载荷
 
-- **Image：** 内核构建产物里的 `lib/modules/7.2.6/vmlinuz`（原始 arm64 Image，约 65 MB）。
-- **DTB：** `lib/modules/7.2.6/dtb/qcom/sm8650-lenovo-tb710fu.dtb`，打包前加上启动参数、initrd 条目号和本机蓝牙地址：
+以下路径以 Linux 7.4 默认构建为例。使用其他内核时，将 `7.4.0` 换成产物的实际版本，Image、DTB 和模块必须来自同一次构建。
+
+- **Image：** 内核构建产物里的 `lib/modules/7.4.0/vmlinuz`（原始 arm64 Image）。
+- **DTB：** `lib/modules/7.4.0/dtb/qcom/sm8650-lenovo-tb710fu.dtb`，打包前加上启动参数、initrd 条目号和本机蓝牙地址：
 
   ```sh
   fdtput -t s linux.dtb /chosen bootargs "console=tty0 loglevel=7 clk_ignore_unused pd_ignore_unused regulator_ignore_unused rdinit=/init"
@@ -49,7 +51,7 @@ python3 pack_boot.py \
   --linux-name "SteamOS" --default android --out boot.img
 ```
 
-[`pack_boot.py`](pack_boot.py) 的布局为 `Image-00` 原厂 Android（基座）、`Image-01` Linux、`Image-02` DTB、`Image-03` initramfs（Blob，64 KiB 对齐）。打包后的内核整体 gzip 压缩（解压后约 109 MB，压缩后约 38 MB），重建 boot.img，再添加 AVB hash footer；salt、rollback index 和属性都与原 footer 相同。DualBootKernelPatcher 与五代使用同一版本和补丁，见[五代引导说明](../../lenovo-tb323fu/boot/star-chart-build/README.md)。
+[`pack_boot.py`](pack_boot.py) 的布局为 `Image-00` 原厂 Android（基座）、`Image-01` Linux、`Image-02` DTB、`Image-03` initramfs（Blob，64 KiB 对齐）。打包后的内核整体 gzip 压缩，重建 boot.img，再添加 AVB hash footer；salt、rollback index 和属性都与原 footer 相同。核对最终签名的 boot.img 不超过 96 MiB，不能用压缩内核大小代替。DualBootKernelPatcher 与五代使用同一版本和补丁，见[五代引导说明](../../lenovo-tb323fu/boot/star-chart-build/README.md)。
 
 `--default linux` 打出的镜像菜单默认进 Linux。脚本会检查：`--boot` 必须是未改过的 boot_a 备份（已含 kShimC 的镜像会被拒绝）；带 `--initrd` 时 DTB 必须有 `kshim,initrd-entry = <3>`；签名成功后才写出 `--out`。不同 zlib 版本得到的 gzip 字节可能不同，解压后的内容一致。
 
@@ -66,4 +68,4 @@ python3 avbtool.py extract_public_key --key testkey_rsa4096.pem --output testkey
 
 （不要对 vbmeta.img 用 `--follow_chain_partitions`：它还会去找 recovery、vbmeta_system 等镜像，并用同一把公钥校验，必然报错。）
 
-写入 boot_a 可以在 9008 下用 firehose，也可以在已 root 的 Android 或 Linux 中用 `dd` 写入分区并读回比对。根文件系统中要安装与 Image 版本一致的 `/usr/lib/modules/7.2.6`。出问题时，在菜单中选原厂 Android，或在 9008 下写回 boot_a 备份。
+写入 boot_a 可以在 9008 下用 firehose，也可以在已 root 的 Android 或 Linux 中用 `dd` 写入分区并读回比对。根文件系统中要安装与 Image 版本一致的 `/usr/lib/modules/7.4.0`。出问题时，在菜单中选原厂 Android，或在 9008 下写回 boot_a 备份。

@@ -1,6 +1,6 @@
 # Camera port provenance and review boundaries
 
-Patches 0240–0254 are part of Armada's shared Linux 7.2.6 series. This is a
+Patches 0240–0254 are part of Freedom's shared Linux 7.4 series. This is a
 downstream bring-up port, with separate patches so hardware support and
 error handling can be reviewed independently.
 
