@@ -332,6 +332,8 @@ sys.path.insert(0, str(store / "py_modules"))
 import armada_store
 from armada_apps import catalog, installers, jobs, records
 
+real_release_resolver = installers.resolve_release
+
 # Checksum files: sha256sum and sha512sum styles, binary-mode "*", bare digests.
 a, b = "a" * 64, "b" * 128
 assert installers.expected_digest(a + "  x.zip\n", "x.zip") == ("sha256", a)
@@ -461,6 +463,30 @@ dest = home / ".local/share/Steam/compatibilitytools.d/foo-proton"
 manifest = dest / "compatibilitytool.vdf"
 installers.install_component("foo-proton", pinstall, cancel, noop, noop)
 assert '"display_name" "Foo Proton 1.2"' in manifest.read_text()
+cachyos = "proton-cachyos-11.0-arm64"
+entry = {"id": cachyos, "name": "Proton CachyOS 11", "category": "compattools", "icon": "", "install": pinstall}
+without_checksum = jobs.Job(cachyos, "install", entry)
+jobs._execute(without_checksum)
+assert without_checksum.phase == "error" and "checksum" in without_checksum.error.lower()
+assert not (dest.parent / cachyos).exists()
+from unittest.mock import patch
+feed_path = work / "cachyos-release.json"
+sums_path = tool.with_suffix(".sha512sum")
+sums_path.write_text(hashlib.sha512(tool.read_bytes()).hexdigest() + "  " + tool.name + "\n")
+assets = [{"name": tool.name, "browser_download_url": tool.as_uri()}]
+release = {"tag_name": "cachyos-11.0-20261204-slr", "assets": assets}
+entry = dict(entry, install=dict(pinstall, releases=feed_path.as_uri(), asset=r"\.tar\.gz$", checksum=r"\.sha512sum$"))
+with patch.object(installers, "resolve_release", real_release_resolver):
+    feed_path.write_text(json.dumps(release))
+    absent = jobs.Job(cachyos, "install", entry)
+    jobs._execute(absent)
+    assert absent.phase == "error" and not (dest.parent / cachyos).exists(), absent.error
+    assets.append({"name": sums_path.name, "browser_download_url": sums_path.as_uri()})
+    feed_path.write_text(json.dumps(release))
+    verified = jobs.Job(cachyos, "install", entry)
+    jobs._execute(verified)
+    assert verified.phase == "done" and (dest.parent / cachyos / "compatibilitytool.vdf").is_file(), verified.error
+jobs._execute(jobs.Job(cachyos, "uninstall", entry))
 # Simulate an existing Store manifest, then verify rename doesn't move the tool or alter its ID.
 installers.rename_compat_tools({"foo-proton": "Foo Proton"})
 vdf = manifest.read_text()
@@ -881,7 +907,15 @@ for legacy in (True, False):
     rc.fetch = online
     assert rc.refresh()
     assert rc.active()["origin"] == "remote"
-    assert set(shown()) == proton_ids
+    available_tools = proton_ids | {"proton-cachyos-11.0-arm64"}
+    assert set(shown()) == available_tools
+    cachy_id = "proton-cachyos-11.0-arm64"
+    public_cachy = catalog.find_app(cachy_id)["install"]
+    assert public_cachy["releases"] == "https://api.github.com/repos/CachyOS/proton-cachyos/releases?per_page=50"
+    assert re.fullmatch(public_cachy["asset"], "proton-cachyos-11.0-20261204-slr-arm64.tar.xz")
+    assert re.fullmatch(public_cachy["checksum"], "proton-cachyos-11.0-20261204-slr-arm64.sha512sum")
+    custom_cachy = next(app for app in rc.parse_catalog(body)["apps"] if app["id"] == cachy_id)
+    assert custom_cachy["install"] == windows
     def offline(*args, **kwargs):
         raise rc.Unavailable("offline fixture")
     rc.fetch = offline
@@ -891,10 +925,11 @@ for legacy in (True, False):
     except rc.Unavailable:
         pass
     rc._memo.update(key=None, value=None)  # like a Store restart without a fetch
-    assert set(shown()) == proton_ids
-    for app in catalog.catalog_apps():
-        assert app["name"] == bundled_tools[app["id"]]["name"]
-        assert app["install"] == bundled_tools[app["id"]]["install"]
+    assert set(shown()) == available_tools
+    for tool_id, bundled_tool in bundled_tools.items():
+        app = catalog.find_app(tool_id)
+        assert app["name"] == bundled_tool["name"]
+        assert app["install"] == bundled_tool["install"]
     assert json.loads((state / rc.CACHE_FILE).read_text())["body"] == body
 
 # Simulate an old on-disk install and take it through detection, update lookup

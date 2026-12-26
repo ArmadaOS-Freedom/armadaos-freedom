@@ -290,6 +290,21 @@
       }
     },
     {
+      "id": "proton-cachyos-11.0-arm64",
+      "name": "Proton CachyOS 11",
+      "summary": "Proton with CachyOS game fixes and newer DXVK",
+      "category": "compattools",
+      "icon": "https://avatars.githubusercontent.com/u/85452089?v=4",
+      "install": {
+        "type": "compattool",
+        "from": "windows",
+        "releases": "https://api.github.com/repos/CachyOS/proton-cachyos/releases?per_page=50",
+        "asset": "^proton-cachyos-11\\.0-[0-9]{8}-slr-arm64\\.tar\\.xz$",
+        "checksum": "^proton-cachyos-11\\.0-[0-9]{8}-slr-arm64\\.sha512sum$",
+        "version": "^cachyos-(.+)$"
+      }
+    },
+    {
       "id": "armada-turnip",
       "name": "Armada Experimental Turnip",
       "summary": "Turnip from Mesa main with Armada's experimental patches",
