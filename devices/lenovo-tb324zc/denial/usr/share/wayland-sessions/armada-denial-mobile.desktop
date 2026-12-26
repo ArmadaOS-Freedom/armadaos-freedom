@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Denial Mobile
+Comment=Touch-first desktop for Lenovo Y700 Wuji
+Comment[zh_CN]=联想 Y700 无极的触控桌面
+Exec=/usr/libexec/armada/armada-denial-session
+TryExec=/usr/bin/denial-session
+DesktopNames=Denial

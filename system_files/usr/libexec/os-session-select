@@ -21,7 +21,14 @@ if [[ -n "${ARMADA_PLASMA_NESTED:-}" ]]; then
 fi
 
 case "${1:-gamescope}" in
-    desktop|plasma) exec "${steamosctl}" switch-to-desktop-mode ;;
+    desktop|plasma)
+        selected=$("${steamosctl}" get-default-desktop-session 2>/dev/null) || selected=
+        if [[ "$selected" == armada-denial-mobile.desktop ]] &&
+                ! "${ARMADA_DENIAL_SESSION:-/usr/libexec/armada/armada-denial-session}" --available 2>/dev/null; then
+            exec "${steamosctl}" switch-to-desktop-mode armada-plasma-mobile.desktop
+        fi
+        exec "${steamosctl}" switch-to-desktop-mode
+        ;;
     gamescope)      exec "${steamosctl}" switch-to-game-mode ;;
     *) echo "unrecognised session: ${1}" >&2; exit 1 ;;
 esac

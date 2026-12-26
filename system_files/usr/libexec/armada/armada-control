@@ -40,7 +40,9 @@ STEAMOS_MANAGER_STATE = Path("/var/home/armada/.config/steamos-manager/state.tom
 DESKTOP_SESSION_FOR_MODE = {
     "desktop": "armada-plasma.desktop",
     "mobile": "armada-plasma-mobile.desktop",
+    "denial": "armada-denial-mobile.desktop",
 }
+DENIAL_SESSION = Path("/usr/libexec/armada/armada-denial-session")
 BOTTOM_SCREEN_SERVICE = "armada-bottom-screen.service"
 GAME_MODE_SERVICE = "gamescope-session-plus@steam.service"
 PLASMA_SESSION = "/usr/libexec/armada/armada-plasma-session"
@@ -161,7 +163,21 @@ def set_networkmanager_sleep_allowed(allow_sleep):
     else:
         NM_IGNORE_SLEEP.touch()
 
-def get_desktop_mode() -> str:
+def available_desktop_modes():
+    modes = ["desktop", "mobile"]
+    if os.access(DENIAL_SESSION, os.X_OK):
+        try:
+            result = subprocess.run([DENIAL_SESSION, "--available"], check=False,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            if result.returncode == 0:
+                modes.append("denial")
+    return modes
+
+
+def get_desktop_mode(modes=None) -> str:
     # steamos-manager (steamosctl set-default-desktop-session) is the source of truth
     try:
         text = STEAMOS_MANAGER_STATE.read_text(encoding="utf-8")
@@ -170,15 +186,17 @@ def get_desktop_mode() -> str:
 
     match = re.search(r'(?m)^desktop_session\s*=\s*"([^"]*)"', text)
     session = match.group(1) if match else ""
-    for mode, mode_session in DESKTOP_SESSION_FOR_MODE.items():
-        if session == mode_session:
+    if modes is None:
+        modes = available_desktop_modes()
+    for mode in modes:
+        if session == DESKTOP_SESSION_FOR_MODE[mode]:
             return mode
-    # Missing or raw upstream session state follows the Mobile default.
+    # Missing, unavailable or raw upstream sessions follow the Mobile default.
     return "mobile"
 
 
 def set_desktop_mode(mode: str):
-    if mode not in DESKTOP_SESSION_FOR_MODE:
+    if mode not in available_desktop_modes():
         raise ValueError("invalid desktop mode")
 
     steamosctl("set-default-desktop-session", DESKTOP_SESSION_FOR_MODE[mode])
@@ -418,7 +436,8 @@ def available_sleep_modes():
     return {"fake"} | ({"s2idle"} & advertised)
 
 def action_get_desktop_mode(request):
-    return {"value": get_desktop_mode()}
+    modes = available_desktop_modes()
+    return {"value": get_desktop_mode(modes), "modes": modes}
 
 
 def action_set_desktop_mode(request):
