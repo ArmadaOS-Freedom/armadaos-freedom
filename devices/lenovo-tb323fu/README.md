@@ -7,7 +7,7 @@ ArmadaOS Freedom 为 Y700 五代提供 kShimC 多系统启动、Steam 游戏模�
 | 型号 | TB323FU |
 | SoC | Qualcomm SM8850P；驱动配置使用 SM8850 |
 | 设备树标识 | `lenovo,baldur`、`qcom,kaanapali` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6 |
+| 默认构建内核 | ArmadaOS Freedom 统一 Linux 7.4 |
 | Armada Control 配置 | `lenovo-tb323fu`，无风扇平板 |
 
 ## 功能状态
@@ -24,7 +24,7 @@ ArmadaOS Freedom 为 Y700 五代提供 kShimC 多系统启动、Steam 游戏模�
 | G9 2026 | 基础按键、单按／双击 Home 及 RGB 控制已确认正常 |
 | Armada Control | 使用五代独立配置，无风扇设备隐藏风扇相关入口 |
 
-统一内核已确认机身启动及实体显示；触屏、游戏、TF 卡启动和长期显示稳定性仍需继续复测。高级启动中的操作尚未全部完成逐项验证。
+机身启动及实体显示的实测对应 Linux 7.2.6，不能代替 7.4 的真机验证。触屏、游戏、TF 卡启动和长期显示稳定性仍需继续复测。高级启动中的操作尚未全部完成逐项验证。
 
 ### 环境光与自适应亮度
 
@@ -52,9 +52,9 @@ Steam 游戏模式和 Plasma 可通过 ADSP 的 SSC 环境光传感器调节内�
 
 ## 内核与启动
 
-五代与[四代](../lenovo-tb322fc/README.md)共用 [`packages/kernel/`](../../packages/kernel/) 中的 Linux 7.2.6 基础内核和 Freedom 补丁集，五代使用 Baldur 设备树、对应驱动补丁与功放模块。旧 7.3 板级源码保留为移植来源，当前构建入口是统一内核目录。
+五代与[四代](../lenovo-tb322fc/README.md)共用 [`packages/kernel/`](../../packages/kernel/) 中的 Linux 7.4 基础内核和 Freedom 补丁集，五代使用 Baldur 设备树、对应驱动补丁与功放模块。旧 7.3 板级源码保留为移植来源，当前构建入口是统一内核目录。
 
-引导构建见[五代引导说明](boot/star-chart-build/README.md)，外置 initramfs 见[配套说明](boot/star-chart-build/EXTERNAL_INITRAMFS.md)。统一内核使用 `tb323fu_unified_defconfig` 启动器配置和五代专用启动载荷；**两代 boot 镜像不能互刷**。
+当前安装布局从 [`ARMADA_BOOT`](../../docs/edl-package.zh-CN.md#包签名与升级能力) 读取 Linux 内核、initramfs 和五代 DTB。手动打包旧式内嵌布局见[五代引导说明](boot/star-chart-build/README.md)和[外置 initramfs 说明](boot/star-chart-build/EXTERNAL_INITRAMFS.md)。启动器使用 `tb323fu_unified_defconfig` 和五代专用启动载荷；**两代 boot 镜像不能互刷**。
 
 系统更新目标为 Freedom 的 `ghcr.io/armadaos-freedom/armadaos-freedom`，支持 `stable`、`beta`、`testing` 渠道。现有 `armada-kshim-sync` 按四代 Elden 匹配，不能将它当作五代已完成的 OTA 支持。
 

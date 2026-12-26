@@ -368,6 +368,7 @@ struct aw_device {
 
 	unsigned char cur_prof;  /*current profile index*/
 	unsigned char set_prof;  /*set profile index*/
+	bool auth_registered;
 	unsigned int channel;    /*pa channel select*/
 	unsigned int vol_step;
 	unsigned int re_max;

@@ -23,9 +23,8 @@ the existing prefill allowance, 120% bandwidth factor, minimum peak vote and
 
 These changes are restricted to lenovo,elden. The post-commit interconnect
 vote and every other machine continue to use committed state.
-
 ---
-
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 @@ -120,7 +120,7 @@
@@ -122,7 +121,7 @@ vote and every other machine continue to use committed state.
  /**
   * _dpu_plane_calc_fill_level - calculate fill level of the given source format
   * @plane:		Pointer to drm plane
-
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
 @@ -52,6 +52,9 @@
@@ -135,10 +134,10 @@ vote and every other machine continue to use committed state.
  struct drm_plane *dpu_plane_init(struct drm_device *dev,
  		uint32_t pipe, enum drm_plane_type type,
  		unsigned long possible_crtcs);
-
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c
-@@ -17,6 +17,7 @@
+@@ -16,6 +16,7 @@
  #include "dpu_trace.h"
  #include "dpu_crtc.h"
  #include "dpu_core_perf.h"
@@ -146,7 +145,7 @@ vote and every other machine continue to use committed state.
  
  /**
   * enum dpu_perf_mode - performance tuning mode
-@@ -139,6 +140,29 @@
+@@ -114,6 +115,29 @@
  	return to_dpu_kms(priv->kms);
  }
  
@@ -176,15 +175,15 @@ vote and every other machine continue to use committed state.
  static void _dpu_core_perf_calc_crtc(const struct dpu_core_perf *core_perf,
  				     struct drm_crtc *crtc,
  				     struct drm_crtc_state *state,
-@@ -151,9 +175,14 @@
+@@ -126,9 +150,14 @@
  		return;
  	}
  
--	perf->bw_ctl = _dpu_core_perf_calc_bw(perf_cfg, crtc, state);
+-	perf->bw_ctl = _dpu_core_perf_calc_bw(perf_cfg, state);
 +	if (of_machine_is_compatible("lenovo,elden")) {
 +		dpu_core_perf_calc_atomic(perf_cfg, state, perf);
 +	} else {
-+		perf->bw_ctl = _dpu_core_perf_calc_bw(perf_cfg, crtc, state);
++		perf->bw_ctl = _dpu_core_perf_calc_bw(perf_cfg, state);
 +		perf->core_clk_rate = _dpu_core_perf_calc_clk(perf_cfg, crtc,
 +							      state);
 +	}
@@ -193,7 +192,7 @@ vote and every other machine continue to use committed state.
  	DRM_DEBUG_ATOMIC(
  		"crtc=%d clk_rate=%llu core_ib=%u core_ab=%u\n",
  			crtc->base.id, perf->core_clk_rate,
-@@ -185,6 +214,35 @@
+@@ -160,6 +189,35 @@
  	}
  }
  
@@ -229,7 +228,7 @@ vote and every other machine continue to use committed state.
  /**
   * dpu_core_perf_crtc_check - validate performance of the given crtc state
   * @crtc: Pointer to crtc
-@@ -215,7 +273,11 @@
+@@ -190,7 +248,11 @@
  	/* obtain new values */
  	_dpu_core_perf_calc_crtc(&kms->perf, crtc, state, &dpu_cstate->new_perf);
  

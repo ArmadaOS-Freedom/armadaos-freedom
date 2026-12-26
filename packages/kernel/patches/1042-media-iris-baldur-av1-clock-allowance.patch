@@ -24,8 +24,8 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/
  #include <linux/pm_opp.h>
  #include <linux/reset.h>
  
-@@ -420,6 +422,10 @@
- 	writel(0x1, core->reg_base + WRAPPER_IRIS_VCODEC_VPU_WRAPPER_SPARE_0);
+@@ -460,6 +462,10 @@
+ 	return max(vpp_freq, vsp_freq);
  }
  
 +static bool baldur_av1_overhead;
@@ -35,7 +35,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/
  u64 iris_vpu3x_vpu4x_calculate_frequency(struct iris_inst *inst, size_t data_size)
  {
  	struct platform_inst_caps *caps = inst->core->iris_platform_data->inst_caps;
-@@ -442,9 +448,17 @@
+@@ -482,9 +488,17 @@
  	/* 21 / 20 is minimum overhead factor */
  	vpp_cycles += max(div_u64(vpp_cycles, 20), fw_vpp_cycles);
  

@@ -14,7 +14,8 @@ mkdir -p out
 
 dnf -y install gcc binutils make bc bison flex openssl-devel \
     elfutils-libelf-devel dwarves zstd xz cpio patch curl perl-interpreter python3 \
-    findutils diffutils gawk grep sed coreutils hostname gzip tar ccache kmod
+    findutils diffutils gawk grep sed coreutils hostname gzip tar ccache kmod \
+    rust rust-src bindgen-cli rustfmt
 dnf -y upgrade zstd libzstd
 rpm -q zstd libzstd
 printf 'armada-zstd-smoke\n' | zstd -q -c | zstd -q -d -c | grep -qx 'armada-zstd-smoke'

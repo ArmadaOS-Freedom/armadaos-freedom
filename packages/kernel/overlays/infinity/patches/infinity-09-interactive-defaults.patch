@@ -12,15 +12,10 @@ Default values are kept for !CONFIG_CACHY to maximize throughput.
 Link: https://github.com/marioroy/cachymod/blob/928adcb754b09b1be0a4e0a11d5ee3667bcf49eb/linux-cachymod-6.18/0260-fair-update-cachy-mods.patch
 Signed-off-by: Eric Naim <dnaim@cachyos.org>
 ---
- kernel/sched/fair.c  | 9 +++++++++
- kernel/sched/sched.h | 2 +-
- 2 files changed, 10 insertions(+), 1 deletion(-)
-
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index d78467ec6ee134..80ecdcc0a2636e 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
-@@ -76,10 +76,19 @@ unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
+@@ -82,10 +82,19 @@
   *
   * (default: 0.70 msec * (1 + ilog(ncpus)), units: nanoseconds)
   */
@@ -41,11 +36,10 @@ index d78467ec6ee134..80ecdcc0a2636e 100644
  static int __init setup_sched_thermal_decay_shift(char *str)
  {
 diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 56acf502ba260a..5fac34a2f67b31 100644
 --- a/kernel/sched/sched.h
 +++ b/kernel/sched/sched.h
-@@ -3100,7 +3100,7 @@ static inline void attach_one_task(struct rq *rq, struct task_struct *p)
- 	attach_task(rq, p);
+@@ -3246,7 +3246,7 @@
+ 	}
  }
  
 -#ifdef CONFIG_PREEMPT_RT

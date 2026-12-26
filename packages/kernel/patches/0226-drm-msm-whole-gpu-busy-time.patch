@@ -1,3 +1,4 @@
+diff --git a/drivers/gpu/drm/msm/msm_gpu_devfreq.c b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
 --- a/drivers/gpu/drm/msm/msm_gpu_devfreq.c
 +++ b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
 @@ -10,6 +10,7 @@
@@ -58,18 +59,18 @@
  void msm_devfreq_init(struct msm_gpu *gpu)
  {
  	struct msm_gpu_devfreq *df = &gpu->devfreq;
-@@ -188,6 +232,11 @@
- 	}
+@@ -189,6 +233,11 @@
  
  	devfreq_suspend_device(df->devfreq);
-+
+ 
 +	ret = device_create_file(&gpu->pdev->dev, &dev_attr_gpu_busy_time_ns);
 +	if (ret)
 +		DRM_DEV_ERROR(&gpu->pdev->dev,
 +				"Couldn't create GPU busy-time attribute: %d\n", ret);
- 
++
  	gpu->cooling = of_devfreq_cooling_register(gpu->pdev->dev.of_node, df->devfreq);
  	if (IS_ERR(gpu->cooling)) {
+ 		DRM_DEV_ERROR(&gpu->pdev->dev,
 @@ -221,6 +270,7 @@
  	if (!has_devfreq(gpu))
  		return;
@@ -86,9 +87,9 @@
  	df->time = ktime_get();
  	df->suspended = false;
  	mutex_unlock(&df->lock);
-@@ -370,6 +421,12 @@
- 	if (!has_devfreq(gpu))
- 		return;
+@@ -371,6 +422,12 @@
+ 
+ 	df->idle_time = ktime_get();
  
 +	/* retire_submit() still holds the active runtime PM reference here. */
 +	mutex_lock(&df->lock);
@@ -99,6 +100,7 @@
  	msm_hrtimer_queue_work(&df->idle_work, ms_to_ktime(1),
  			       HRTIMER_MODE_REL);
  }
+diff --git a/drivers/gpu/drm/msm/msm_gpu.h b/drivers/gpu/drm/msm/msm_gpu.h
 --- a/drivers/gpu/drm/msm/msm_gpu.h
 +++ b/drivers/gpu/drm/msm/msm_gpu.h
 @@ -148,6 +148,12 @@
@@ -114,6 +116,8 @@
  	/** @time: Time of last sampling period.  */
  	ktime_t time;
  	/** @idle_time: Time of last transition to idle.  */
+diff --git a/Documentation/ABI/testing/sysfs-driver-msm-gpu b/Documentation/ABI/testing/sysfs-driver-msm-gpu
+new file mode 100644
 --- /dev/null
 +++ b/Documentation/ABI/testing/sysfs-driver-msm-gpu
 @@ -0,0 +1,16 @@

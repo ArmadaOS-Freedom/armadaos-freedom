@@ -56,7 +56,7 @@ diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-@@ -462,6 +462,12 @@
+@@ -512,6 +512,12 @@
  	return 0;
  }
  
@@ -69,7 +69,7 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
  static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
  {
  	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
-@@ -1075,6 +1081,7 @@
+@@ -1154,6 +1160,7 @@
  	.enable_commit   = dpu_kms_enable_commit,
  	.disable_commit  = dpu_kms_disable_commit,
  	.check_mode_changed = dpu_kms_check_mode_changed,
@@ -97,13 +97,13 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c b/drivers/gpu/drm/msm
 @@ -12,6 +12,8 @@
  #include <linux/clk.h>
  #include <linux/bitmap.h>
- #include <linux/of.h>
-+
-+#include <drm/drm_modeset_lock.h>
  
++#include <drm/drm_modeset_lock.h>
++
  #include "dpu_kms.h"
  #include "dpu_trace.h"
-@@ -273,11 +275,12 @@
+ #include "dpu_crtc.h"
+@@ -248,11 +250,12 @@
  	/* obtain new values */
  	_dpu_core_perf_calc_crtc(&kms->perf, crtc, state, &dpu_cstate->new_perf);
  
@@ -120,13 +120,10 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c b/drivers/gpu/drm/msm
  
  	/* convert bandwidth to kb */
  	bw = DIV_ROUND_UP_ULL(perf.bw_ctl, 1000);
-@@ -293,6 +296,67 @@
- 	} else if (bw > threshold) {
- 		DPU_ERROR("exceeds bandwidth: %ukb > %ukb\n", bw,
- 				threshold);
-+		return -E2BIG;
-+	}
-+
+@@ -271,6 +274,67 @@
+ 		return -E2BIG;
+ 	}
+ 
 +	return 0;
 +}
 +
@@ -185,6 +182,9 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c b/drivers/gpu/drm/msm
 +	if (!threshold || bw > threshold) {
 +		DPU_ERROR("atomic bandwidth %llukB/s exceeds limit %ukB/s\n",
 +			  bw, threshold);
- 		return -E2BIG;
- 	}
++		return -E2BIG;
++	}
++
+ 	return 0;
+ }
  

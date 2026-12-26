@@ -9,19 +9,18 @@ retention and leave existing touch resume checks in place.
 
 Source: Y700-Next c7c2b16381164e81e3abfc7f0860e949818f48f4, patches 1070 and 1071.
 ---
-
 diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
 --- a/drivers/gpu/drm/panel/panel-novatek-nt36523.c
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
-@@ -22,6 +22,7 @@
- #include <drm/drm_mipi_dsi.h>
+@@ -23,6 +23,7 @@
  #include <drm/drm_modes.h>
+ #include <drm/drm_of.h>
  #include <drm/drm_panel.h>
 +#include <drm/panel_nt36523_gesture.h>
  
  #define DSI_NUM_MIN 1
  
-@@ -36,6 +37,9 @@
+@@ -37,6 +38,9 @@
  	struct regulator *vddio;
  	/* per-device copy: the DSI host fills pic_width and the RC fields */
  	struct drm_dsc_config *dsc;
@@ -31,7 +30,7 @@ diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/pan
  };
  
  struct panel_desc {
-@@ -998,16 +1002,78 @@
+@@ -999,16 +1003,78 @@
  	usleep_range(12000, 13000);
  }
  
@@ -114,7 +113,7 @@ diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/pan
  
  	nt36523_reset(pinfo);
  
-@@ -1067,6 +1133,11 @@
+@@ -1068,6 +1134,11 @@
  {
  	struct panel_info *pinfo = to_panel_info(panel);
  
@@ -126,7 +125,7 @@ diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/pan
  	gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
  	regulator_disable(pinfo->vddio);
  
-@@ -1078,6 +1149,9 @@
+@@ -1079,6 +1150,9 @@
  	struct panel_info *pinfo = mipi_dsi_get_drvdata(dsi);
  
  	drm_panel_remove(&pinfo->panel);
@@ -136,15 +135,15 @@ diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36523.c b/drivers/gpu/drm/pan
  }
  
  /*
-@@ -1102,8 +1176,6 @@
- 	BALDUR_MODE(218, 16, 128, 26, 50,  90),
+@@ -1104,8 +1178,6 @@
  	BALDUR_MODE( 90, 16,  64, 26, 50, 165),
  };
--
--static const struct panel_desc baldur_csot_desc;
  
+-static const struct panel_desc baldur_csot_desc;
+-
  static int nt36523_get_modes(struct drm_panel *panel,
  			       struct drm_connector *connector)
+ {
 diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
 --- a/drivers/input/touchscreen/nt36536/nt36xxx.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
@@ -159,12 +158,10 @@ diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchsc
  
  #if defined(CONFIG_DRM_PANEL)
  #include <drm/drm_panel.h>
--#endif
--
--static int32_t nvt_ts_suspend(struct device *dev);
 +#include <drm/panel_nt36523_gesture.h>
-+#endif
-+
+ #endif
+ 
+-static int32_t nvt_ts_suspend(struct device *dev);
 +static int32_t nvt_ts_suspend(struct device *dev, bool gesture);
 +
 +#if defined(CONFIG_DRM_PANEL)
@@ -217,11 +214,10 @@ diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchsc
  static irqreturn_t nvt_ts_work_func(int irq, void *data)
  {
  	int32_t ret = -1;
-@@ -896,6 +939,14 @@
- 			goto XFER_ERROR;
+@@ -897,6 +940,14 @@
  		}
  	}
-+
+ 
 +#if defined(CONFIG_DRM_PANEL)
 +	if (!bTouchIsAwake) {
 +		if (ts->gesture_active && !READ_ONCE(ts->system_preparing))
@@ -229,9 +225,10 @@ diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchsc
 +		goto XFER_ERROR;
 +	}
 +#endif
- 
++
  	point_data[0] = 0x00;
  	ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
+ 	if (ret < 0) {
 @@ -1192,6 +1243,54 @@
  	return ret;
  }
@@ -316,10 +313,9 @@ diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchsc
  	Executive outcomes. 0---succeed.
  *******************************************************/
 -static int32_t nvt_ts_suspend(struct device *dev)
--{
--	u8 buf[] = { EVENT_MAP_HOST_CMD, 0x11 };
 +static int32_t nvt_ts_suspend(struct device *dev, bool gesture)
-+{
+ {
+-	u8 buf[] = { EVENT_MAP_HOST_CMD, 0x11 };
 +	u8 buf[] = { EVENT_MAP_HOST_CMD, NVT_HOST_CMD_DEEP_SLEEP };
  	uint32_t i = 0;
  	int ret;

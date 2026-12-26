@@ -42,7 +42,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 ## IIO trigger packaging
 
 InputPlumber 0.83's BMI IIO driver requires IIO configfs and hrtimer trigger
-support (`iio_trig_hrtimer` when built as a module). Freedom's 7.2.6 configuration
+support (`iio_trig_hrtimer` when built as a module). Freedom's kernel configuration
 leaves IIO software triggers and IIO configfs disabled. The RPM drops the upstream boot-time
 module-load rule. The shipped Freedom Touch and G9 profiles use evdev or
 hidraw. Supporting a BMI IIO profile on a future device requires kernel

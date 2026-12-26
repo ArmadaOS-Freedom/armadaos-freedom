@@ -41,11 +41,7 @@ U3; the hunk count in this patch comes from that diff.
 Provenance: this project's Lenovo TB323FU tree at
 11a25bf89b65fff48112a91a0b25bc247e7736d8, patches 0058 and 0113 by
 Joonhoe Kim, rebased onto the unified datapath.  No sign-off is added.
-
 ---
- 7 files changed, 198 insertions(+), 7 deletions(-)
----
-
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/pci.c b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/pci.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
@@ -58,11 +54,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/wifi7/pci.c b/drivers/net/wireless/
  #include <linux/pci.h>
  
  #include "../pci.h"
-@@ -63,6 +65,15 @@
- static int ath12k_wifi7_pci_bus_wake_up(struct ath12k_base *ab)
+@@ -64,6 +66,15 @@
  {
  	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
-+
+ 
 +	/*
 +	 * Panic context: the other CPUs are stopped and IRQs are off, so the M0
 +	 * wake mhi_device_get_sync() waits for may never be seen. A non-zero
@@ -71,16 +66,17 @@ diff --git a/drivers/net/wireless/ath/ath12k/wifi7/pci.c b/drivers/net/wireless/
 +	if (panic_in_progress() &&
 +	    of_machine_is_compatible("lenovo,baldur"))
 +		return -EBUSY;
- 
++
  	return mhi_device_get_sync(ab_pci->mhi_ctrl->mhi_dev);
  }
+ 
 diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/ath/ath12k/debugfs.c
 --- a/drivers/net/wireless/ath/ath12k/debugfs.c
 +++ b/drivers/net/wireless/ath/ath12k/debugfs.c
-@@ -1031,7 +1031,11 @@
- 	struct ath12k_device_dp_stats *device_stats = &dp->device_stats;
+@@ -1032,7 +1032,11 @@
  	int len = 0, i, j, ret;
  	struct ath12k *ar;
+ 	u32 center_freq;
 -	const int size = 4096;
 +	const int size = 8192;
 +	struct dp_rxdma_ring *rx_ring = &dp->rx_refill_buf_ring;
@@ -90,7 +86,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/at
  	static const char *rxdma_err[HAL_REO_ENTR_RING_RXDMA_ECODE_MAX] = {
  		[HAL_REO_ENTR_RING_RXDMA_ECODE_OVERFLOW_ERR] = "Overflow",
  		[HAL_REO_ENTR_RING_RXDMA_ECODE_MPDU_LEN_ERR] = "MPDU len",
-@@ -1200,6 +1204,31 @@
+@@ -1248,6 +1252,31 @@
  		len += scnprintf(buf + len, size - len, "\n");
  	}
  
@@ -125,7 +121,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/at
 diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath12k/dp.c
 --- a/drivers/net/wireless/ath/ath12k/dp.c
 +++ b/drivers/net/wireless/ath/ath12k/dp.c
-@@ -1123,6 +1123,9 @@
+@@ -1127,6 +1127,9 @@
  	if (!dp->ab)
  		return;
  
@@ -138,10 +134,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath
 diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath12k/dp.h
 --- a/drivers/net/wireless/ath/ath12k/dp.h
 +++ b/drivers/net/wireless/ath/ath12k/dp.h
-@@ -449,6 +449,15 @@
- 	u32 tx_enqueued[DP_TCL_NUM_RING_MAX];
+@@ -440,6 +440,15 @@
  	u32 tx_completed[DP_TCL_NUM_RING_MAX];
  	u32 reo_excep_msdu_buf_type;
+ 	u32 sent_to_stack[DP_REO_DST_RING_MAX][ATH12K_MAX_DEVICES];
 +	/* RX refill ring accounting */
 +	u32 rx_replenish_alloc_fail;
 +	u32 rx_replenish_map_fail;
@@ -154,7 +150,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath
  };
  
  struct ath12k_dp {
-@@ -506,6 +515,20 @@
+@@ -497,6 +506,20 @@
  	spinlock_t tx_desc_lock[ATH12K_HW_MAX_QUEUES];
  
  	struct dp_rxdma_ring rx_refill_buf_ring;
@@ -248,11 +244,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  
  	if (!list_empty(used_list))
  		ath12k_dp_rx_enqueue_free(dp, used_list);
-@@ -172,6 +196,83 @@
- 	return req_entries - num_remain;
+@@ -173,6 +197,83 @@
  }
  EXPORT_SYMBOL(ath12k_dp_rx_bufs_replenish);
-+
+ 
 +#define ATH12K_DP_RX_REFILL_WD_MS	1000
 +
 +/* The refill ring is only replenished from the reap paths, and WCN7850 has
@@ -329,10 +324,11 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
 +	timer_shutdown_sync(&dp->rx_refill_wd);
 +	dp->rx_refill_wd_init = false;
 +}
- 
++
  static int ath12k_dp_rxdma_mon_buf_ring_free(struct ath12k_base *ab,
  					     struct dp_rxdma_mon_ring *rx_ring)
-@@ -1592,6 +1693,7 @@
+ {
+@@ -1587,6 +1688,7 @@
  	struct dp_srng *srng;
  	int i;
  
@@ -340,7 +336,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  	ath12k_dp_srng_cleanup(ab, &dp->rx_refill_buf_ring.refill_buf_ring);
  
  	for (i = 0; i < ab->hw_params->num_rxdma_per_pdev; i++) {
-@@ -1696,6 +1798,11 @@
+@@ -1693,6 +1795,11 @@
  	struct dp_srng *srng;
  	int i, ret;
  
@@ -352,17 +348,17 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  	idr_init(&dp->rxdma_mon_buf_ring.bufs_idr);
  	spin_lock_init(&dp->rxdma_mon_buf_ring.idr_lock);
  
-@@ -1760,11 +1867,20 @@
+@@ -1757,12 +1864,21 @@
  		}
  	}
  
-+	dp->rx_refill_fill_end = dp->rx_refill_posted + ATH12K_RX_DESC_COUNT(ab);
++	dp->rx_refill_fill_end = dp->rx_refill_posted + ath12k_dp_rx_desc_count(dp_params);
  	ret = ath12k_dp_rxdma_buf_setup(ab);
  	if (ret) {
  		ath12k_warn(ab, "failed to setup rxdma ring\n");
  		return ret;
  	}
-+
+ 
 +	ratelimit_state_init(&dp->rx_refill_wd_rs, 60 * HZ, 1);
 +	dp->rx_refill_wd_posted = dp->rx_refill_posted;
 +	dp->rx_refill_filling = true;
@@ -370,9 +366,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
 +		mod_timer(&dp->rx_refill_wd,
 +			  jiffies +
 +			  msecs_to_jiffies(ATH12K_DP_RX_REFILL_WD_MS));
- 
++
  	return 0;
  }
+ 
 diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/ath12k/dp_rx.h
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.h
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.h
@@ -387,7 +384,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
-@@ -789,9 +789,9 @@
+@@ -801,9 +801,9 @@
  
  	spin_unlock_bh(&srng->lock);
  
@@ -400,7 +397,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c b/drivers/net/wireles
  	for (device_id = 0; device_id < ATH12K_MAX_DEVICES; device_id++) {
  		if (!num_buffs_reaped[device_id])
  			continue;
-@@ -802,6 +802,14 @@
+@@ -814,6 +814,14 @@
  		ath12k_dp_rx_bufs_replenish(partner_dp, rx_ring,
  					    &rx_desc_used_list[device_id],
  					    num_buffs_reaped[device_id]);

@@ -7,9 +7,10 @@ SoCCP nodes disabled in the SoC tree and enable them from the Elden DT.
 
 Based on https://github.com/armada-os/armada/pull/723
 ---
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
 --- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
-@@ -665,6 +665,68 @@
+@@ -664,6 +664,68 @@
  		/* TODO: smem mailbox in and out */
  	};
  
@@ -78,7 +79,7 @@ Based on https://github.com/armada-os/armada/pull/723
  	soc: soc@0 {
  		compatible = "simple-bus";
  
-@@ -2190,6 +2252,11 @@
+@@ -2193,6 +2255,11 @@
  			#hwlock-cells = <1>;
  		};
  
@@ -87,6 +88,6 @@ Based on https://github.com/armada-os/armada/pull/723
 +			reg = <0x0 0x01fc0000 0x0 0x30000>;
 +		};
 +
- 		remoteproc_mpss: remoteproc@4080000 {
- 			compatible = "qcom,sm8750-mpss-pas";
- 			reg = <0x0 0x04080000 0x0 0x10000>;
+ 		gpu: gpu@3d00000 {
+ 			compatible = "qcom,adreno-44050000", "qcom,adreno";
+ 			reg = <0x0 0x03d00000 0x0 0x6d000>,

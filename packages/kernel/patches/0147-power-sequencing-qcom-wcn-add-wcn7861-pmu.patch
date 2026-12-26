@@ -18,9 +18,8 @@ https://github.com/h0cheung/tb322fc-linux-kernel/blob/6f97250ead155fc3b980856323
 This is an adaptation for the local Armada tree.  It is not a claim of
 hardware success.  The reference's Bluetooth reset timing and its
 OL-CPR / QMI API are intentionally omitted as out of scope.
-
+---
 diff --git a/drivers/power/sequencing/pwrseq-qcom-wcn.c b/drivers/power/sequencing/pwrseq-qcom-wcn.c
-index ebb1c26..e754dc7 100644
 --- a/drivers/power/sequencing/pwrseq-qcom-wcn.c
 +++ b/drivers/power/sequencing/pwrseq-qcom-wcn.c
 @@ -14,11 +14,19 @@
@@ -43,7 +42,7 @@ index ebb1c26..e754dc7 100644
  	size_t num_vregs;
  	unsigned int pwup_delay_ms;
  	unsigned int gpio_enable_delay_ms;
-@@ -29,6 +37,7 @@ struct pwrseq_qcom_wcn_pdata {
+@@ -29,6 +37,7 @@
  
  struct pwrseq_qcom_wcn_ctx {
  	struct pwrseq_device *pwrseq;
@@ -51,7 +50,7 @@ index ebb1c26..e754dc7 100644
  	struct device_node *of_node;
  	const struct pwrseq_qcom_wcn_pdata *pdata;
  	struct regulator_bulk_data *regs;
-@@ -37,9 +46,72 @@ struct pwrseq_qcom_wcn_ctx {
+@@ -37,9 +46,72 @@
  	struct gpio_desc *wlan_gpio;
  	struct gpio_desc *xo_clk_gpio;
  	struct clk *clk;
@@ -124,7 +123,7 @@ index ebb1c26..e754dc7 100644
  static void pwrseq_qcom_wcn_ensure_gpio_delay(struct pwrseq_qcom_wcn_ctx *ctx)
  {
  	unsigned long diff_jiffies;
-@@ -75,18 +147,123 @@ static const struct pwrseq_unit_data pwrseq_qcom_wcn_vddio_unit_data = {
+@@ -75,18 +147,123 @@
  	.disable = pwrseq_qcom_wcn_vddio_disable,
  };
  
@@ -240,17 +239,17 @@ index ebb1c26..e754dc7 100644
  	struct pwrseq_qcom_wcn_ctx *ctx = pwrseq_device_get_drvdata(pwrseq);
 +	int ret;
 +	int unvote_ret;
- 
--	return regulator_bulk_disable(ctx->pdata->num_vregs, ctx->regs);
++
 +	ret = regulator_bulk_disable(ctx->pdata->num_vregs, ctx->regs);
 +	unvote_ret = pwrseq_qcom_wcn_vregs_unvote(ctx,
 +						  ctx->pdata->num_vregs);
-+
+ 
+-	return regulator_bulk_disable(ctx->pdata->num_vregs, ctx->regs);
 +	return ret ? ret : unvote_ret;
  }
  
  static const struct pwrseq_unit_data pwrseq_qcom_wcn_vregs_unit_data = {
-@@ -417,6 +594,41 @@ static const struct pwrseq_qcom_wcn_pdata pwrseq_wcn7860_of_data = {
+@@ -447,6 +624,41 @@
  	.targets = pwrseq_qcom_wcn_targets,
  };
  
@@ -292,7 +291,7 @@ index ebb1c26..e754dc7 100644
  static int pwrseq_qcom_wcn_match_regulator(struct pwrseq_device *pwrseq,
  					   struct device *dev,
  					   const char *name)
-@@ -481,6 +693,7 @@ static int pwrseq_qcom_wcn_probe(struct platform_device *pdev)
+@@ -511,6 +723,7 @@
  	if (!ctx)
  		return -ENOMEM;
  
@@ -300,7 +299,7 @@ index ebb1c26..e754dc7 100644
  	ctx->of_node = dev->of_node;
  
  	ctx->pdata = device_get_match_data(dev);
-@@ -488,6 +701,16 @@ static int pwrseq_qcom_wcn_probe(struct platform_device *pdev)
+@@ -518,6 +731,16 @@
  		return dev_err_probe(dev, -ENODEV,
  				     "Failed to obtain platform data\n");
  
@@ -314,26 +313,24 @@ index ebb1c26..e754dc7 100644
 +			return ret;
 +	}
 +
- 	ctx->regs = devm_kcalloc(dev, ctx->pdata->num_vregs,
- 				 sizeof(*ctx->regs), GFP_KERNEL);
+ 	ctx->regs = devm_kzalloc_objs(dev, *ctx->regs, ctx->pdata->num_vregs);
  	if (!ctx->regs)
-@@ -596,6 +819,10 @@ static const struct of_device_id pwrseq_qcom_wcn_of_match[] = {
- 		.compatible = "qcom,wcn7860-pmu",
+ 		return -ENOMEM;
+@@ -612,6 +835,10 @@
  		.data = &pwrseq_wcn7860_of_data,
  	},
-+	{
+ 	{
 +		.compatible = "qcom,wcn7861-pmu",
 +		.data = &pwrseq_wcn7861_of_data,
 +	},
- 	{
++	{
  		.compatible = "qcom,wcn6750-pmu",
  		.data = &pwrseq_wcn6750_of_data,
-
+ 	},
 diff --git a/drivers/power/sequencing/Kconfig b/drivers/power/sequencing/Kconfig
-index 1c5f582..a8c583c 100644
 --- a/drivers/power/sequencing/Kconfig
 +++ b/drivers/power/sequencing/Kconfig
-@@ -17,6 +17,7 @@ config POWER_SEQUENCING_QCOM_WCN
+@@ -17,6 +17,7 @@
  	tristate "Qualcomm WCN family PMU driver"
  	default m if ARCH_QCOM
  	depends on OF || COMPILE_TEST

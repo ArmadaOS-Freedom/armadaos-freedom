@@ -7,14 +7,10 @@ Same as SM8750, except for the DP PLL which uses the 4 nm serdes table.
 
 Signed-off-by: Victor Fuentes <victor@vlinkz.dev>
 ---
- drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 49 +++++++++++++++++++++++
- 1 file changed, 49 insertions(+)
-
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-index c39ced168..8f00af9ac 100644
 --- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 +++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-@@ -2928,6 +2928,51 @@ static const struct qmp_phy_cfg sm8650_usb3dpphy_cfg = {
+@@ -3341,6 +3341,51 @@
  	.num_vregs		= ARRAY_SIZE(qmp_phy_vreg_l),
  };
  
@@ -66,16 +62,16 @@ index c39ced168..8f00af9ac 100644
  static const struct qmp_phy_cfg sm8750_usb3dpphy_cfg = {
  	.offsets		= &qmp_combo_offsets_v8,
  
-@@ -4958,6 +5007,10 @@ static const struct of_device_id qmp_combo_of_match_table[] = {
- 		.compatible = "qcom,glymur-qmp-usb3-dp-phy",
- 		.data = &glymur_usb3dpphy_cfg,
+@@ -5677,6 +5722,10 @@
+ 		.data = &nord_usb3dpphy_cfg,
  	},
-+	{
+ 	{
 +		.compatible = "qcom,kaanapali-qmp-usb3-dp-phy",
 +		.data = &kaanapali_usb3dpphy_cfg,
 +	},
- 	{
++	{
  		.compatible = "qcom,sar2130p-qmp-usb3-dp-phy",
  		.data = &sar2130p_usb3dpphy_cfg,
+ 	},
 -- 
 2.43.0

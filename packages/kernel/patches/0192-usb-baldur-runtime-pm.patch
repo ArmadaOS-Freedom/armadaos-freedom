@@ -1,5 +1,5 @@
 From: Joonhoe Kim <26rote@gmail.com>
-Subject: [PATCH] usb: preserve Baldur Gen5 suspend, wakeup and NCM behaviour
+Subject: [PATCH] usb: preserve Baldur Gen5 suspend and wakeup behaviour
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -16,31 +16,25 @@ told that its state is gone, so it resets the controller instead of
 restoring stale registers.  The flag and its resume quirk only act on
 lenovo,baldur; every other machine keeps its existing power_lost state.
 
-Alt-mode and UCSI notifications run on the freezable workqueue on
-baldur, so an unplug during s2idle is handled after the I2C bus and PHYs
-are resumed.  Other machines keep the exact existing system workqueue.
+Queue UCSI notifications on the freezable workqueue on Baldur, so an
+unplug during s2idle is handled after the I2C bus and PHYs resume.
+Linux 7.4 already uses this workqueue for PMIC GLINK alt-mode events.
 
 Baldur's eUSB2 PHY arms the eD-/eD+ line and rising edge for remote
 wakeup, drops any edge latched while the line was off, and disables the
 line non-lazily.  The QUSB2 line selection and the old module-knob
 setting are preserved; other machines take none of these branches.
 
-f_ncm restarts its TX timer when eth_start_xmit() reports NETDEV_TX_BUSY,
-so a half-filled NTB is not stranded until more traffic arrives.  skb
-ownership is unchanged.
+Linux 7.4 also handles NETDEV_TX_BUSY in the NCM TX timer.
 
 Merged from pinned tb323fu-linux patches 0036, 0059, 0060, 0061, 0062 and
 0104.  The code is the original author's work, rebased onto these
 preimages; the rebase adds no Signed-off-by.
-
 ---
- 8 files changed, 103 insertions(+), 27 deletions(-)
----
-
 diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
 --- a/drivers/usb/dwc3/core.c
 +++ b/drivers/usb/dwc3/core.c
-@@ -2616,8 +2616,13 @@
+@@ -2688,9 +2688,14 @@
  		if (!PMSG_IS_AUTO(msg) &&
  		    (!device_may_wakeup(dwc->dev) || dwc->needs_full_reinit)) {
  			dwc3_core_exit(dwc);
@@ -48,16 +42,17 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
 +				dwc->xhci_power_lost = 1;
  			break;
  		}
-+
+ 
 +		if (of_machine_is_compatible("lenovo,baldur"))
 +			dwc->xhci_power_lost = 0;
- 
++
  		/* Let controller to suspend HSPHY before PHY driver suspends */
  		if (dwc->dis_u2_susphy_quirk ||
+ 		    dwc->dis_enblslpm_quirk) {
 diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
 --- a/drivers/usb/dwc3/core.h
 +++ b/drivers/usb/dwc3/core.h
-@@ -1141,6 +1141,8 @@
+@@ -1155,6 +1155,8 @@
   * @usb3_lpm_capable: set if hadrware supports Link Power Management
   * @usb2_lpm_disable: set to disable usb2 lpm for host
   * @usb2_gadget_lpm_disable: set to disable usb2 lpm for gadget
@@ -66,7 +61,7 @@ diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
   * @needs_full_reinit: set to indicate the core may lose power and need full
   *			initialization during system pm
   * @disable_scramble_quirk: set if we enable the disable scramble quirk
-@@ -1400,6 +1402,7 @@
+@@ -1425,6 +1427,7 @@
  	unsigned		usb3_lpm_capable:1;
  	unsigned		usb2_lpm_disable:1;
  	unsigned		usb2_gadget_lpm_disable:1;
@@ -77,9 +72,9 @@ diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
 diff --git a/drivers/usb/dwc3/host.c b/drivers/usb/dwc3/host.c
 --- a/drivers/usb/dwc3/host.c
 +++ b/drivers/usb/dwc3/host.c
-@@ -13,9 +13,7 @@
- #include <linux/usb.h>
+@@ -14,9 +14,7 @@
  #include <linux/usb/hcd.h>
+ #include <linux/bitfield.h>
  
 -#include "../host/xhci-port.h"
 -#include "../host/xhci-ext-caps.h"
@@ -88,7 +83,7 @@ diff --git a/drivers/usb/dwc3/host.c b/drivers/usb/dwc3/host.c
  #include "../host/xhci-plat.h"
  #include "core.h"
  
-@@ -77,7 +75,21 @@
+@@ -78,7 +76,21 @@
  	dwc3_enable_susphy(dwc, true);
  }
  
@@ -151,9 +146,8 @@ diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
  }
  
 -static void dwc3_qcom_disable_port_interrupts(struct dwc3_qcom_port *port)
--{
 +static void dwc3_qcom_disable_port_interrupts(struct dwc3_qcom *qcom, int port_index)
-+{
+ {
 +	struct dwc3_qcom_port *port = &qcom->ports[port_index];
 +	bool eusb2 = qcom->has_eusb2_phy && eusb2_wakeup;
 +
@@ -176,10 +170,9 @@ diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
  }
  
 -static void dwc3_qcom_enable_port_interrupts(struct dwc3_qcom_port *port)
--{
--	dwc3_qcom_enable_wakeup_irq(port->qusb2_phy_irq, 0);
 +static void dwc3_qcom_enable_port_interrupts(struct dwc3_qcom *qcom, int port_index)
-+{
+ {
+-	dwc3_qcom_enable_wakeup_irq(port->qusb2_phy_irq, 0);
 +	struct dwc3_qcom_port *port = &qcom->ports[port_index];
 +	bool eusb2 = qcom->has_eusb2_phy && eusb2_wakeup;
 +
@@ -266,27 +259,6 @@ diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
  
  	qcom->resets = devm_reset_control_array_get_optional_exclusive(dev);
  	if (IS_ERR(qcom->resets)) {
-diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
---- a/drivers/usb/gadget/function/f_ncm.c
-+++ b/drivers/usb/gadget/function/f_ncm.c
-@@ -1158,7 +1158,16 @@
- 		 *
- 		 * This will call directly into u_ether's eth_start_xmit()
- 		 */
--		netdev->netdev_ops->ndo_start_xmit(NULL, netdev);
-+		if (netdev->netdev_ops->ndo_start_xmit(NULL, netdev) ==
-+		    NETDEV_TX_BUSY) {
-+			/*
-+			 * No free request to send the pending NTB: try again
-+			 * later, or it waits for the next datagram, which may
-+			 * never come (the link stalls).
-+			 */
-+			hrtimer_forward_now(data, TX_TIMEOUT_NSECS);
-+			return HRTIMER_RESTART;
-+		}
- 	}
- 	return HRTIMER_NORESTART;
- }
 diff --git a/drivers/clk/qcom/gcc-kaanapali.c b/drivers/clk/qcom/gcc-kaanapali.c
 --- a/drivers/clk/qcom/gcc-kaanapali.c
 +++ b/drivers/clk/qcom/gcc-kaanapali.c
@@ -308,33 +280,6 @@ diff --git a/drivers/clk/qcom/gcc-kaanapali.c b/drivers/clk/qcom/gcc-kaanapali.c
  	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
  };
  
-diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
---- a/drivers/soc/qcom/pmic_glink_altmode.c
-+++ b/drivers/soc/qcom/pmic_glink_altmode.c
-@@ -451,7 +451,10 @@
- 	alt_port->mode = mode;
- 	alt_port->hpd_state = hpd_state;
- 	alt_port->hpd_irq = hpd_irq;
--	schedule_work(&alt_port->work);
-+	if (of_machine_is_compatible("lenovo,baldur"))
-+		queue_work(system_freezable_wq, &alt_port->work);
-+	else
-+		schedule_work(&alt_port->work);
- }
- 
- #define SC8280XP_DPAM_MASK	0x3f
-@@ -502,7 +505,10 @@
- 		alt_port->tbt_data = *tbt;
- 	}
- 
--	schedule_work(&alt_port->work);
-+	if (of_machine_is_compatible("lenovo,baldur"))
-+		queue_work(system_freezable_wq, &alt_port->work);
-+	else
-+		schedule_work(&alt_port->work);
- }
- 
- static void pmic_glink_altmode_callback(const void *data, size_t len, void *priv)
 diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
 --- a/drivers/usb/typec/ucsi/ucsi.c
 +++ b/drivers/usb/typec/ucsi/ucsi.c
@@ -346,7 +291,7 @@ diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
  #include <linux/delay.h>
  #include <linux/slab.h>
  #include <linux/usb/typec_dp.h>
-@@ -1572,8 +1573,12 @@
+@@ -1574,8 +1575,12 @@
  
  	con = &ucsi->connector[num - 1];
  

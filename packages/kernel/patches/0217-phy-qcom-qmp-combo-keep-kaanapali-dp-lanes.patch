@@ -13,23 +13,19 @@ Ignore it until the port leaves DP alt mode.
 
 Signed-off-by: Victor Fuentes <victor@vlinkz.dev>
 ---
- drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 10 ++++++++++
- 1 file changed, 10 insertions(+)
-
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-index 30da0ee55..7381d7483 100644
 --- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 +++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-@@ -2305,6 +2305,7 @@ struct qmp_combo {
+@@ -2637,6 +2637,7 @@
  	struct phy_configure_opts_dp dp_opts;
  	unsigned int dp_init_count;
  	bool dp_powered_on;
 +	bool dp_active;
  
- 	struct clk_fixed_rate pipe_clk_fixed;
- 	struct clk_hw dp_link_hw;
-@@ -4435,6 +4436,8 @@ static int qmp_combo_typec_mux_set
- 		svid = 0;
+ 	struct phy *usb4_phy;
+ 	enum tbt_phy_submode usb4_phy_submode;
+@@ -5177,6 +5178,8 @@
+ 		return 0;
  
  	if (svid == USB_TYPEC_DP_SID) {
 +		qmp->dp_active = true;
@@ -37,12 +33,12 @@ index 30da0ee55..7381d7483 100644
  		switch (state->mode) {
  		/* DP Only */
  		case TYPEC_DP_STATE_C:
-@@ -4451,7 +4454,14 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
+@@ -5193,7 +5196,14 @@
  			new_mode = QMPPHY_MODE_USB3DP;
  			break;
  		}
 +	} else if (state->mode == TYPEC_STATE_USB && qmp->dp_active &&
-+		   cfg == &kaanapali_usb3dpphy_cfg) {
++		   qmp->cfg == &kaanapali_usb3dpphy_cfg) {
 +		/* Keep the lanes of a DP sink that also does USB */
 +		return 0;
  	} else {

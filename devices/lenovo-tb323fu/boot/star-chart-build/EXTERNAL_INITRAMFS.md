@@ -9,8 +9,8 @@
 ```text
 python3 -B build_external_initramfs.py \
   --template-initrd inputs/initramfs-template.cpio.gz \
-  --module-dir inputs/staging/lib/modules/7.2.6-... \
-  --kernel-release 7.2.6-... \
+  --module-dir inputs/staging/lib/modules/7.4.0 \
+  --kernel-release 7.4.0 \
   --out initramfs-candidate \
   [--early-only]
 ```
@@ -28,7 +28,7 @@ python3 -B build_external_initramfs.py \
 
 ## 压缩格式
 
-统一内核的实际配置为 `CONFIG_SQUASHFS_ZSTD=y`、XZ 关闭，因此模块镜像使用 `mksquashfs -comp zstd`，不引入 XZ 依赖。`artifact.json` 中记录 `modules.squashfs_compression = "zstd"`。
+本工具生成的模块镜像使用 `mksquashfs -comp zstd`，对应 `CONFIG_SQUASHFS_ZSTD=y`。`CONFIG_SQUASHFS_XZ` 关闭不影响 `CONFIG_RD_XZ=y`；后者用于解压 `ARMADA_BOOT` 布局下由 dracut 生成的 XZ initramfs。`artifact.json` 中记录 `modules.squashfs_compression = "zstd"`。
 
 ## 路径安全与模板保真
 

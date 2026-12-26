@@ -9,20 +9,11 @@ current unchanged; no autonomous current increase or replay policy is added.
 Adapted from h0cheung/tb322fc-linux-kernel at
 6f97250ead155fc3b980856323e99a4623dae73d, qcom_battmgr.c blob
 d7fff0936693830c938d5c5bc1b46adfe442cf9e.
-
+---
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
-index e92218b..c032102 100644
 --- a/drivers/power/supply/qcom_battmgr.c
 +++ b/drivers/power/supply/qcom_battmgr.c
-@@ -301,6 +301,7 @@ struct qcom_battmgr_usb {
- 	unsigned int current_max;
- 	unsigned int current_limit;
- 	unsigned int usb_type;
-+	unsigned int adapter_type;
- };
- 
- struct qcom_battmgr_wireless {
-@@ -1097,6 +1098,58 @@ static int qcom_battmgr_usb_get_property(struct power_supply *psy,
+@@ -1098,6 +1098,58 @@
  	return 0;
  }
  
@@ -37,7 +28,7 @@ index e92218b..c032102 100644
 +		return ret;
 +
 +	/* Other charger types negotiate their input limit in firmware. */
-+	switch (battmgr->usb.adapter_type) {
++	switch (battmgr->usb.usb_type) {
 +	case POWER_SUPPLY_USB_TYPE_SDP:
 +	case POWER_SUPPLY_USB_TYPE_CDP:
 +	case POWER_SUPPLY_USB_TYPE_PD:
@@ -81,7 +72,7 @@ index e92218b..c032102 100644
  static const enum power_supply_property sc8280xp_usb_props[] = {
  	POWER_SUPPLY_PROP_ONLINE,
  };
-@@ -1147,6 +1200,31 @@ static const struct power_supply_desc sm8350_usb_psy_desc = {
+@@ -1148,6 +1200,31 @@
  		     BIT(POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID),
  };
  
@@ -113,7 +104,7 @@ index e92218b..c032102 100644
  static const u8 sm8350_wls_prop_map[] = {
  	[POWER_SUPPLY_PROP_ONLINE] = WLS_ONLINE,
  	[POWER_SUPPLY_PROP_VOLTAGE_NOW] = WLS_VOLT_NOW,
-@@ -1543,6 +1621,14 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+@@ -1570,6 +1647,14 @@
  			break;
  		}
  		break;
@@ -128,17 +119,7 @@ index e92218b..c032102 100644
  	case BATTMGR_USB_PROPERTY_GET:
  		property = le32_to_cpu(resp->intval.property);
  		if (payload_len != sizeof(resp->intval)) {
-@@ -1573,6 +1659,9 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
- 		case USB_CURR_MAX:
- 			battmgr->usb.current_max = le32_to_cpu(resp->intval.value);
- 			break;
-+		case USB_ADAP_TYPE:
-+			battmgr->usb.adapter_type = le32_to_cpu(resp->intval.value);
-+			break;
- 		case USB_INPUT_CURR_LIMIT:
- 			battmgr->usb.current_limit = le32_to_cpu(resp->intval.value);
- 			break;
-@@ -1669,7 +1758,9 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
+@@ -1696,7 +1781,9 @@
  	};
  	int ret;
  
@@ -148,7 +129,7 @@ index e92218b..c032102 100644
  	if (ret)
  		dev_err(battmgr->dev, "failed to request power notifications\n");
  }
-@@ -1704,6 +1795,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+@@ -1731,6 +1818,7 @@
  			      const struct auxiliary_device_id *id)
  {
  	const struct power_supply_desc *psy_desc;
@@ -156,7 +137,7 @@ index e92218b..c032102 100644
  	struct power_supply_config psy_cfg_supply = {};
  	struct power_supply_config psy_cfg = {};
  	const struct of_device_id *match;
-@@ -1788,7 +1880,12 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+@@ -1815,7 +1903,12 @@
  			return dev_err_probe(dev, PTR_ERR(battmgr->bat_psy),
  					     "failed to register battery power supply\n");
  

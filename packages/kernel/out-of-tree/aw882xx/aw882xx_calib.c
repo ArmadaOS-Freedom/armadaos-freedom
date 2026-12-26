@@ -46,6 +46,7 @@ static unsigned int g_msic_wr_flag = CALI_STR_NONE;
 static unsigned int g_dev_select = AW_DEV_CH_PRI_L;
 static unsigned int g_cali_status;
 static struct miscdevice *g_misc_dev;
+static unsigned int g_cali_users;
 static DEFINE_MUTEX(g_cali_lock);
 
 #ifndef AW_AUDIOREACH_PLATFORM
@@ -2315,37 +2316,31 @@ static struct miscdevice misc_cali = {
 	.fops  = &aw_cali_misc_fops,
 };
 
-static int aw_cali_misc_init(struct aw_device *aw_dev)
+static void aw_cali_misc_init(struct aw_device *aw_dev)
 {
 	int ret;
 
 	mutex_lock(&g_cali_lock);
+	/* All channels share one optional calibration interface. */
+	g_cali_users++;
 	if (g_misc_dev == NULL) {
 		ret = misc_register(&misc_cali);
-		if (ret) {
+		if (ret)
 			aw_dev_err(aw_dev->dev, "misc register fail: %d\n", ret);
-			mutex_unlock(&g_cali_lock);
-			return -EINVAL;
-		}
-		g_misc_dev = &misc_cali;
-		aw_dev_dbg(aw_dev->dev, "misc register success");
-	} else {
-		aw_dev_dbg(aw_dev->dev, "misc already register");
+		else
+			g_misc_dev = &misc_cali;
 	}
 	mutex_unlock(&g_cali_lock);
-
-	return 0;
 }
 
-static void aw_cali_misc_deinit(struct aw_device *aw_dev)
+static void aw_cali_misc_deinit(void)
 {
 	mutex_lock(&g_cali_lock);
-	if (g_misc_dev) {
+	if (--g_cali_users == 0 && g_misc_dev) {
 		misc_deregister(g_misc_dev);
 		g_misc_dev = NULL;
 	}
 	mutex_unlock(&g_cali_lock);
-	aw_dev_dbg(aw_dev->dev, " misc unregister done");
 }
 
 /*****************************misc node******************************************************/
@@ -2421,6 +2416,9 @@ int aw882xx_cali_init(struct aw_cali_desc *cali_desc)
 	cali_desc->status = 0;
 
 	aw_cali_parse_dt(aw_dev);
+	ret = aw_cali_parse_re_dt(aw_dev);
+	if (ret)
+		return ret;
 
 	if (cali_desc->mode == AW_CALI_MODE_ALL) {
 		aw_cali_attr_init(aw_dev);
@@ -2430,12 +2428,9 @@ int aw882xx_cali_init(struct aw_cali_desc *cali_desc)
 	}
 
 	aw_cali_misc_init(aw_dev);
-
-	ret = aw_cali_parse_re_dt(aw_dev);
-
 	cali_desc->cali_result = CALI_RESULT_NONE;
 
-	return ret;
+	return 0;
 }
 
 void aw882xx_cali_deinit(struct aw_cali_desc *cali_desc)
@@ -2445,9 +2440,10 @@ void aw882xx_cali_deinit(struct aw_cali_desc *cali_desc)
 
 	if (cali_desc->mode == AW_CALI_MODE_ALL) {
 		aw_cali_attr_deinit(aw_dev);
-		aw_cali_class_attr_deinit(aw_dev);
+		if (aw_dev->channel == 0)
+			aw_cali_class_attr_deinit(aw_dev);
 	}
 
-	aw_cali_misc_deinit(aw_dev);
+	aw_cali_misc_deinit();
 }
 

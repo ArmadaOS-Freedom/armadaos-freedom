@@ -25,9 +25,9 @@ diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/drivers/cpuidle/cpuidle-psc
  static bool psci_pd_is_cluster(struct generic_pm_domain *pd)
  {
  	struct gpd_link *link;
-@@ -94,7 +99,8 @@
- 		if (IS_ENABLED(CONFIG_PREEMPT_RT))
- 			pd->flags |= GENPD_FLAG_RPM_ALWAYS_ON;
+@@ -93,7 +98,8 @@
+ 		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP | GENPD_FLAG_POWER_UNKNOWN;
+ 		pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
  		if (of_machine_is_compatible("lenovo,baldur") &&
 -		    of_node_name_eq(np, "power-domain-system"))
 +		    of_node_name_eq(np, "power-domain-system") &&

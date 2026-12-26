@@ -19,7 +19,6 @@
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
-#include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -73,17 +72,19 @@ static void aw_unregister_component(struct device *dev)
 {
 	snd_soc_unregister_component_by_driver(dev, &soc_codec_dev_aw882xx);
 }
+static int aw_register_component(struct device *dev,
+		const struct snd_soc_component_driver *driver,
+		struct snd_soc_dai_driver *dai, int count)
+{
+	/* Some ASoC versions expose this API as a function-like macro. */
+	return snd_soc_register_component(dev, driver, dai, count);
+}
 static struct aw_componet_codec_ops aw_componet_codec_ops = {
 	.kcontrol_codec = aw_kcontrol_component,
 	.codec_get_drvdata = snd_soc_component_get_drvdata,
 	.add_codec_controls = snd_soc_add_component_controls,
 	.unregister_codec = aw_unregister_component,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
-	/* 7.3: snd_soc_register_component() is a _Generic macro now */
-	.register_codec = snd_soc_register_component_d,
-#else
-	.register_codec = snd_soc_register_component,
-#endif
+	.register_codec = aw_register_component,
 };
 #else
 static struct aw_componet_codec_ops aw_componet_codec_ops = {
@@ -1048,8 +1049,9 @@ static void aw882xx_irq_restart(struct aw882xx *aw882xx)
 	/*stop pa*/
 	aw882xx_device_stop(aw882xx->aw_pa);
 
-	/*hw reset*/
-	aw882xx_hw_reset(aw882xx);
+	ret = aw882xx_hw_reset(aw882xx);
+	if (ret)
+		goto failed_exit;
 
 	/*aw reinit*/
 	if (aw882xx->fw_status == AW_DEV_FW_OK) {
@@ -1837,10 +1839,8 @@ static int aw_componet_codec_register(struct aw882xx *aw882xx)
 	ret = aw882xx->codec_ops->register_codec(aw882xx->dev,
 			&soc_codec_dev_aw882xx,
 			dai_drv, ARRAY_SIZE(aw882xx_dai));
-	if (ret < 0) {
-		aw_dev_err(aw882xx->dev, "failed to register aw882xx: %d", ret);
-		return -EINVAL;
-	}
+	if (ret < 0)
+		return dev_err_probe(aw882xx->dev, ret, "codec registration failed\n");
 
 	if (aw882xx->rename_flag == AW_RENAME_ENABLE) {
 		dev_set_name(aw882xx->dev, "%d-00%x",
@@ -1859,33 +1859,18 @@ static int aw_componet_codec_register(struct aw882xx *aw882xx)
 static int aw882xx_parse_gpio_dt(struct aw882xx *aw882xx,
 	struct device_node *np)
 {
-	if (!np) {
-		aw882xx->reset_gpio = -1;
-		aw882xx->irq_gpio = -1;
+	struct device *dev = aw882xx->dev;
+
+	if (!np)
 		return -EINVAL;
-	}
 
-	/*
-	 * tb323fu: of_get_named_gpio() is gone; take the lines as descriptors
-	 * ("reset-gpio" and "irq-gpio" still match, gpiolib accepts the
-	 * singular suffix) and keep the legacy numbers the rest uses.
-	 */
-	{
-		struct gpio_desc *d;
+	aw882xx->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
+	if (IS_ERR(aw882xx->reset_gpio))
+		return dev_err_probe(dev, PTR_ERR(aw882xx->reset_gpio), "reset GPIO\n");
 
-		d = devm_gpiod_get_optional(aw882xx->dev, "reset", GPIOD_OUT_LOW);
-		aw882xx->reset_gpio = IS_ERR_OR_NULL(d) ? -1 : desc_to_gpio(d);
-		d = devm_gpiod_get_optional(aw882xx->dev, "irq", GPIOD_IN);
-		aw882xx->irq_gpio = IS_ERR_OR_NULL(d) ? -1 : desc_to_gpio(d);
-	}
-	if (aw882xx->reset_gpio < 0)
-		aw_dev_info(aw882xx->dev, "no reset gpio provided, will not HW reset device");
-	else
-		aw_dev_info(aw882xx->dev, "reset gpio provided ok");
-	if (aw882xx->irq_gpio < 0)
-		aw_dev_info(aw882xx->dev, "no irq gpio provided.");
-	else
-		aw_dev_info(aw882xx->dev, "irq gpio provided ok.");
+	aw882xx->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
+	if (IS_ERR(aw882xx->irq_gpio))
+		return dev_err_probe(dev, PTR_ERR(aw882xx->irq_gpio), "IRQ GPIO\n");
 
 	return 0;
 }
@@ -1914,12 +1899,6 @@ static struct aw882xx *aw882xx_malloc_init(struct i2c_client *i2c)
 	mutex_init(&aw882xx->lock);
 
 	return aw882xx;
-}
-
-static int aw882xx_gpio_request(struct aw882xx *aw882xx)
-{
-	/* tb323fu: the descriptors were requested while parsing the DT */
-	return 0;
 }
 
 static void aw882xx_parse_rename_flag_dt(struct aw882xx *aw882xx)
@@ -2010,16 +1989,20 @@ static int aw882xx_parse_dt(struct device *dev, struct aw882xx *aw882xx,
 
 int aw882xx_hw_reset(struct aw882xx *aw882xx)
 {
-	aw_dev_info(aw882xx->dev, "enter");
+	int ret;
 
-	if (gpio_is_valid(aw882xx->reset_gpio)) {
-		gpio_set_value_cansleep(aw882xx->reset_gpio, 0);
-		mdelay(1);
-		gpio_set_value_cansleep(aw882xx->reset_gpio, 1);
-		mdelay(2);
-	} else {
-		aw_dev_info(aw882xx->dev, "has no reset gpio");
-	}
+	if (!aw882xx->reset_gpio)
+		return 0;
+
+	/* Preserve the physical low-to-high pulse of the legacy GPIO API. */
+	ret = gpiod_set_raw_value_cansleep(aw882xx->reset_gpio, 0);
+	if (ret)
+		return ret;
+	mdelay(1);
+	ret = gpiod_set_raw_value_cansleep(aw882xx->reset_gpio, 1);
+	if (ret)
+		return ret;
+	mdelay(2);
 	return 0;
 }
 
@@ -2106,26 +2089,17 @@ static irqreturn_t aw882xx_irq(int irq, void *data)
 
 static int aw882xx_interrupt_init(struct aw882xx *aw882xx)
 {
-	int ret;
-	int irq_flags;
+	if (!aw882xx->irq_gpio)
+		return 0;
 
-	if (gpio_is_valid(aw882xx->irq_gpio)) {
-		irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
-		ret = devm_request_threaded_irq(aw882xx->dev,
-					gpio_to_irq(aw882xx->irq_gpio),
-					NULL, aw882xx_irq, irq_flags,
-					"aw882xx", aw882xx);
-		if (ret != 0) {
-			aw_dev_err(aw882xx->dev, "Failed to request IRQ %d: %d",
-					gpio_to_irq(aw882xx->irq_gpio), ret);
-			return ret;
-		}
-	} else {
-		aw_dev_info(aw882xx->dev, "gpio invalid");
-		/* disable interrupt */
-	}
+	aw882xx->irq = gpiod_to_irq(aw882xx->irq_gpio);
+	if (aw882xx->irq < 0)
+		return aw882xx->irq;
 
-	return 0;
+	return devm_request_threaded_irq(aw882xx->dev, aw882xx->irq,
+			NULL, aw882xx_irq,
+			IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_NO_AUTOEN,
+			"aw882xx", aw882xx);
 }
 
 static ssize_t reg_store(struct device *dev,
@@ -2605,13 +2579,9 @@ static int aw882xx_i2c_probe(struct i2c_client *i2c)
 		return ret;
 	}
 
-	/*get gpio resource*/
-	ret = aw882xx_gpio_request(aw882xx);
+	ret = aw882xx_hw_reset(aw882xx);
 	if (ret)
-		return ret;
-
-	/* hardware reset */
-	aw882xx_hw_reset(aw882xx);
+		return dev_err_probe(&i2c->dev, ret, "amplifier reset failed\n");
 
 	/* aw882xx chip id */
 	ret = aw882xx_read_chipid(aw882xx);
@@ -2620,20 +2590,19 @@ static int aw882xx_i2c_probe(struct i2c_client *i2c)
 		return ret;
 	}
 
-	/*aw pa init*/
+	/* Reserve the IRQ before aw882xx_init() publishes the amplifier. */
+	ret = aw882xx_interrupt_init(aw882xx);
+	if (ret)
+		return dev_err_probe(&i2c->dev, ret, "amplifier IRQ setup failed\n");
+
 	ret = aw882xx_init(aw882xx);
 	if (ret)
 		return ret;
 
-	/*aw882xx irq*/
-	aw882xx_interrupt_init(aw882xx);
-
 	/*codec register*/
 	ret = aw_componet_codec_register(aw882xx);
-	if (ret) {
-		aw_dev_err(&i2c->dev, "codec register failde");
-		return ret;
-	}
+	if (ret)
+		goto err_device;
 
 	/*create attr*/
 	ret = sysfs_create_group(&i2c->dev.kobj, &aw882xx_attribute_group);
@@ -2656,10 +2625,13 @@ static int aw882xx_i2c_probe(struct i2c_client *i2c)
 	g_aw882xx_dev_cnt++;
 	mutex_unlock(&g_aw882xx_lock);
 	aw_dev_info(&i2c->dev, "dev_cnt %d", g_aw882xx_dev_cnt);
+	if (aw882xx->irq_gpio)
+		enable_irq(aw882xx->irq);
 	return ret;
 err_sysfs:
 	aw_componet_codec_ops.unregister_codec(&i2c->dev);
-
+err_device:
+	aw882xx_device_remove(aw882xx->aw_pa);
 	return ret;
 }
 
@@ -2674,10 +2646,8 @@ static int aw882xx_i2c_remove(struct i2c_client *i2c)
 	aw_dev_info(aw882xx->dev, "enter");
 
 	/*rm irq*/
-	if (gpio_to_irq(aw882xx->irq_gpio))
-		devm_free_irq(&i2c->dev,
-			gpio_to_irq(aw882xx->irq_gpio),
-			aw882xx);
+	if (aw882xx->irq_gpio)
+		devm_free_irq(&i2c->dev, aw882xx->irq, aw882xx);
 
 	/*rm attr node*/
 	sysfs_remove_group(&i2c->dev.kobj, &aw882xx_attribute_group);
