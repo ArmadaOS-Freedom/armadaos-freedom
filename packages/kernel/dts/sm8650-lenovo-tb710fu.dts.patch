@@ -26,23 +26,32 @@ Audio: four AW882xx amplifiers on i2c_hub_4, fed by SECONDARY_TDM_RX_0
 The amplifiers name their parameter file with firmware-name, so it does not
 collide with another board's bare aw882xx_acf.bin.
 
+Pogo keyboard: uart7 (QUP1 SE7, serial@a9c000) with the qup_uart7_default
+pinctrl and serial2 alias; vreg_l1b_1p8 (1.8 V) and vreg_l8b_1p8 (3.296 V,
+highest pmic5_pldo step <= 3.3 V) enabled as always-on/boot-on rails in
+place of an out-of-tree power module; gpio-keys/event-hall-sensor (GPIO81)
+retyped from SW_LID to SW_TABLET_MODE (active-high: attached = low =
+non-tablet mode). GPIO100 (tx-en) is intentionally left unhogged so the
+userspace daemon can toggle half-duplex direction via GPIO cdev for LED
+updates while holding it low for receive.
+
 --- a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb710fu.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb710fu.dts
-@@ -17,6 +17,9 @@
+@@ -17,6 +17,10 @@
  #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
  #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
  #include <dt-bindings/leds/common.h>
++#include <dt-bindings/interconnect/qcom,sm8650-rpmh.h>
 +#include <dt-bindings/power/qcom,rpmhpd.h>
 +#include <dt-bindings/gpio/gpio.h>
 +#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
  #include "sm8650.dtsi"
  #include "pm8550.dtsi"
  #include "pm8550b.dtsi"
-@@ -1259,4 +1262,203 @@
- 
+@@ -1260,3 +1264,285 @@
  &xo_board {
  	clock-frequency = <76800000>;
-+};
+ };
 +
 +/*
 + * Lenovo Xiaoxin Pad Pro GT (TB710FU): board additions on top of the
@@ -63,7 +72,7 @@ collide with another board's bare aw882xx_acf.bin.
 +		format = "a8r8g8b8";
 +		status = "disabled";
 +	};
- };
++};
 +
 +/* boot-log rings of the original port's debug kernel; nothing uses them here */
 +&blackbox_a_mem {
@@ -240,5 +249,88 @@ collide with another board's bare aw882xx_acf.bin.
 +				sound-dai = <&q6apm>;
 +			};
 +		};
++	};
++};
++
++/*
++ * Lenovo TB710FU magnetic (pogo) keyboard: QUP1 SE7 half-duplex UART
++ * (Android qupv3_se7_uart@a9c000, TX=GPIO62 / RX=GPIO63), dedicated LDO
++ * power rails, and keyboard attach detection on GPIO81.
++ *
++ * Half-duplex direction pin tx-en (GPIO100, low=receive, high=transmit) is
++ * intentionally not hogged here so tbkb.py can drive it via /dev/gpiochip*
++ * (held low for receive, pulsed high only while writing LED frames).
++ */
++
++&tlmm {
++	qup_uart7_default: qup-uart7-state {
++		pins = "gpio62", "gpio63";
++		function = "qup1_se7";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};
++
++&qupv3_id_0 {
++	uart7: serial@a9c000 {
++		compatible = "qcom,geni-uart";
++		reg = <0x0 0x00a9c000 0x0 0x4000>;
++		interrupts = <GIC_SPI 579 IRQ_TYPE_LEVEL_HIGH 0>;
++		clocks = <&gcc GCC_QUPV3_WRAP1_S7_CLK>;
++		clock-names = "se";
++		interconnects = <&clk_virt MASTER_QUP_CORE_1 QCOM_ICC_TAG_ALWAYS
++				 &clk_virt SLAVE_QUP_CORE_1 QCOM_ICC_TAG_ALWAYS>,
++				<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ACTIVE_ONLY>;
++		interconnect-names = "qup-core",
++				     "qup-config";
++		power-domains = <&rpmhpd RPMHPD_CX>;
++		operating-points-v2 = <&qup_opp_table_100mhz>;
++		pinctrl-0 = <&qup_uart7_default>;
++		pinctrl-names = "default";
++		status = "okay";
++	};
++};
++
++&{/aliases} {
++	serial2 = &uart7;
++};
++
++/*
++ * Pogo keyboard logic rail (1.8 V). On TB710FU only lenovo_kb consumes L1B
++ * in the vendor DT.
++ */
++&vreg_l1b_1p8 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1800000>;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++/*
++ * Pogo keyboard main rail (3.296 V). The label/node name still says "1p8"
++ * in the vendored base DTS, which no longer reflects its voltage: on
++ * TB710FU SDHCI is disabled and L8B feeds only the magnetic keyboard.
++ * 3296000 uV is the highest pmic5_pldo 8 mV step <= 3.3 V; pinning 3.3 V
++ * fails RPMh voltage constraints.
++ */
++&vreg_l8b_1p8 {
++	regulator-min-microvolt = <3296000>;
++	regulator-max-microvolt = <3296000>;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++/*
++ * GPIO81 is the vendor lenovo_kb plug-gpios (magnetic keyboard attach),
++ * not the folio lid hall sensor (hall_irq). Report SW_TABLET_MODE instead
++ * of SW_LID; polarity is flipped to ACTIVE_HIGH because attaching the
++ * keyboard pulls GPIO81 low (0 = non-tablet mode, 1 = tablet mode).
++ */
++&{/gpio-keys} {
++	event-hall-sensor {
++		label = "Pogo Keyboard Attach";
++		gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
++		linux,code = <SW_TABLET_MODE>;
 +	};
 +};

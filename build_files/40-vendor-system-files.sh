@@ -181,6 +181,9 @@ systemctl enable tb323fu-audio.service
 systemctl enable tb323fu-audio-prepare.service
 systemctl enable tb323fu-cdsp-prepare.service
 systemctl enable tb323fu-bluetooth-firmware.service
+# TB710FU magnetic (pogo) keyboard; carries
+# ConditionFirmware=device-tree-compatible(lenovo,tb710fu).
+systemctl enable tb-pogo-keyboard.service
 # The user unit is enabled on every device; the helper itself exits 0 unless
 # the exact lenovo,baldur token and the exact LENOVOTB323FU card are present.
 systemctl --global enable tb323fu-speaker-gain.service
