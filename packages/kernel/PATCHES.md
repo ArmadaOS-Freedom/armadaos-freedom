@@ -1,6 +1,34 @@
 # Patches
 
-Patches applied on top of BASE.env. Each entry's `source` is a URL pinned to a
+The original series targets Linux 7.2.6. The [Linux 7.4 queues](patches/7.4/)
+reuse unchanged files from this catalogue. Each queue documents its own
+new and rebased patches in the PATCHES.md next to its series.
+
+## Building a kernel
+
+A normal image uses a single kernel for all three tablets. The default in
+[`BASE.env`](BASE.env) stays on 7.2.6 until all three Linux 7.4 board series
+are present. The next build then uses 7.4 for all boards.
+
+To build the available 7.4 boards from the repository root, install the
+kernel build dependencies in [`build.sh`](build.sh), including Rust, the Rust
+source, rustfmt and bindgen. Use separate work and output directories per
+kernel and overlay.
+
+```sh
+KERNEL_VERSION=7.4 WORK_DIR="$PWD/build-7.4" OUT_DIR="$PWD/out-7.4" \
+    bash packages/kernel/scripts/build-kernel.sh
+```
+
+A partial 7.4 build includes only the device trees covered by installed board
+series. Use it for development. The full image needs all three tablets.
+Set `KERNEL_HOST_CHECKS_ONLY=1` to stop before compilation or
+`KERNEL_OVERLAYS=infinity` to use the optional [Infinity overlay](overlays/infinity/).
+The default scheduler is EEVDF.
+
+## Patch sources
+
+Each entry's `source` is a URL pinned to a
 commit, or `armada` for original work; a URL source with no `notes` is verbatim.
 `notes` explain modifications or important differences from linked upstream work.
 A patch entry's `upstream` is `local` for an Armada-authored change, `unknown` when

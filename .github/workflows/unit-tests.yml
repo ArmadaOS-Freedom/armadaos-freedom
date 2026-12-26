@@ -7,7 +7,7 @@ name: Unit tests
 #                           inside a Fedora 44 container
 #   privileged-tests      - root-only unit modules and disposable-container
 #                           script tests, inside a throwaway Fedora 44 Docker
-#   kernel-source-checks  - the six host checks on the real patched kernel tree
+#   kernel-source-checks  - host checks on both patched kernel versions
 #   kshim-host-tests      - the kShimC CMake host suite
 #
 # See docs/testing.md for the exact groups and their prerequisites.
@@ -209,12 +209,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential python3 curl xz-utils patch ca-certificates
 
-      - name: Check the patched tree with the infinity overlay
+      - name: Check Linux 7.2.6 and 7.4 with the Infinity overlay
         env:
           KERNEL_HOST_CHECKS_ONLY: "1"
           KERNEL_OVERLAYS: infinity
-          WORK_DIR: ${{ runner.temp }}/kernel-host-checks
-        run: bash packages/kernel/scripts/build-kernel.sh
+        run: |
+          for version in 7.2.6 7.4; do
+            export WORK_DIR="${RUNNER_TEMP}/kernel-host-checks-$version"
+            KERNEL_VERSION="$version" bash packages/kernel/scripts/build-kernel.sh
+            if [[ "$version" == 7.2.6 || -s packages/kernel/patches/7.4/tb323fu/series ]]; then
+              python3 -B tests/test_kaanapali_dp_backport.py \
+                --source "$WORK_DIR/linux-$version/drivers/gpu/drm/msm/dp/dp_display.c" \
+                --work-dir "$WORK_DIR/dp-test"
+            fi
+          done
 
   kshim-host-tests:
     name: kShimC host tests

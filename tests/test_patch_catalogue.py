@@ -72,6 +72,47 @@ class KernelCatalogueTest(unittest.TestCase):
                 f"file is missing: {documented}",
             )
 
+    def test_linux_74_series_and_sources(self):
+        root = self.patch_dir / "7.4"
+        queues = {p.parent.name: p for p in root.glob("*/series")}
+        self.assertIn("common", queues)
+        self.assertGreater(len(queues), 1)
+        self.assertLessEqual(set(queues), {"common", "tb322fc", "tb323fu", "tb710fu"})
+        active = set()
+        for name, series in queues.items():
+            records = parse_catalogue(series.parent / "PATCHES.md")
+            files = {p.relative_to(self.package).as_posix()
+                     for p in series.parent.glob("*.patch")}
+            self.assertEqual(set(records), files, name)
+            entries = parse_series(series)
+            self.assertTrue(entries, name)
+            local = set()
+            for entry in entries:
+                patch = self.patch_dir / entry
+                self.assertNotIn(patch.name, active, entry)
+                active.add(patch.name)
+                self.assertTrue(patch.is_file(), entry)
+                key = f"patches/{entry}"
+                if patch.parent == self.patch_dir:
+                    record = self.records[key]
+                else:
+                    self.assertEqual(patch.parent, series.parent, entry)
+                    local.add(key)
+                    record = records[key]
+                self.assertTrue(record["source"], entry)
+                self.assertTrue(record["upstream"].startswith(UPSTREAM_PREFIXES), entry)
+            self.assertEqual(local, files, name)
+
+    def test_infinity_74_series(self):
+        overlay = self.package / "overlays/infinity"
+        entries = parse_series(overlay / "7.4/series")
+        self.assertTrue(entries)
+        self.assertEqual(len(entries), len({Path(entry).name for entry in entries}))
+        for entry in entries:
+            self.assertTrue((overlay / entry).is_file(), entry)
+        self.assertEqual({p for p in (overlay / "7.4").glob("*.patch")},
+                         {overlay / e for e in entries if e.startswith("7.4/")})
+
     def test_upstream_values_are_recognisable(self):
         for name, record in self.records.items():
             upstream = record["upstream"]

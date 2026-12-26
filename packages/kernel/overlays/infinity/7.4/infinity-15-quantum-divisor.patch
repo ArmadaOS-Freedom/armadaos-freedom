@@ -1,0 +1,19 @@
+From: h0cheung <hcheunh@gmail.com>
+Subject: [PATCH] infinity: preserve 64-bit quantum divisor
+
+Use the full 64-bit hierarchical weight sum on ARM64. div_u64()
+takes a u32 divisor and truncates sums at or above 2^32.
+
+---
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -14845,7 +14845,7 @@ infinity_set_quantum()
+ 
+ 	if (!W)
+ 		W = 1;
+-	q = div_u64(INFINITY_Q_BASE_NS * (u64)w, (u64)W);
++	q = div64_u64(INFINITY_Q_BASE_NS * (u64)w, (u64)W);
+ 	if (!q)
+ 		q = 1;
+ 	se->inf_slice_rem = q;
