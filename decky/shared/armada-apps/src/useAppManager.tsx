@@ -172,10 +172,11 @@ export function useAppManager(title: string) {
       } else if (job.phase === "done") {
         finished = true;
         if (job.action !== "uninstall") {
-          // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "compattool" ? t("notifications.restartSteamToUse") : t("common.installed"));
+          // Steam discovers tools at startup and a running sandbox can keep the old driver mounted.
+          const restart = app.installType === "compattool" || app.id === "armada-turnip";
+          toast(app.name, t(restart ? "notifications.restartSteamToUse" : "common.installed"));
         } else {
-          toast(app.name, t("common.uninstalled"));
+          toast(app.name, t(job.restartSteam ? "notifications.restartSteamAfterRestore" : "common.uninstalled"));
         }
       }
     }

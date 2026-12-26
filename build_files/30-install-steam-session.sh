@@ -186,6 +186,18 @@ python3 /ctx/build_files/verify-steam-bootstrap.py \
 # marker removed at boot once their real registry/account shows completion.
 touch /etc/steamos-oobe-image
 
+install_gaming_component() {
+    local id=$1 tag=$2 asset=$3 digest=$4
+    local archive="/tmp/${asset}"
+    download_resumable "${archive}" "https://github.com/armada-os/${id}/releases/download/${tag}/${asset}"
+    python3 -B /ctx/build_files/install-armada-gaming.py "${archive}" "${id}" "${tag}" "${digest}"
+    rm -f "${archive}"
+}
+install_gaming_component armada-proton v11.0-20261203-7 armada-proton.tar.gz \
+    8fe90868684443e1588c0c4a884735493344b2c8ed45a9f76bc11f138815c6c7
+install_gaming_component armada-turnip v0.2.3 armada-turnip.zip \
+    93ba6d2a66333a60ca818ebac8d9bfc7cf3cfb14450000e2ec20873a7ca83ba9
+
 # Identify large independently updated components for content-aware layer packing.
 python3 -c 'import os,sys; os.setxattr(sys.argv[1],"user.component",b"steam")' "${STEAM_HOME}"
 python3 -c 'import os,sys; os.setxattr(sys.argv[1],"user.component",b"fex-rootfs")' /usr/share/fex-emu/RootFS/ArchLinux.sqsh

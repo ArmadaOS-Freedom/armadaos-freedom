@@ -46,6 +46,37 @@ def component_dir(kind):
     return user_home().joinpath(*COMPONENT_PARTS[kind])
 
 
+BUNDLE_ROOT = Path("/run/armada/gaming")
+IMAGE_BUNDLE_ROOT = Path("/usr/share/armada/gaming")
+STORE_TURNIP_PARENT = Path("/var/lib/armada-gaming")
+BUNDLED_COMPONENTS = {"compattool": "armada-proton", "turnip": "armada-turnip"}
+
+
+def image_component_dir(kind, app_id):
+    if not app_id or BUNDLED_COMPONENTS.get(kind) != app_id:
+        return None
+    target = IMAGE_BUNDLE_ROOT / app_id
+    return target if target.is_dir() else None
+
+
+def bundled_component(kind, app_id):
+    if not app_id or BUNDLED_COMPONENTS.get(kind) != app_id:
+        return None
+    target = BUNDLE_ROOT / app_id
+    return target if (target / ".armada-version").is_file() else None
+
+
+def bundled_version(kind, app_id):
+    target = bundled_component(kind, app_id)
+    if target is not None:
+        try:
+            if (component_dir(kind) / app_id).readlink() == target:
+                return (target / ".armada-version").read_text(encoding="ascii").strip()
+        except OSError:
+            pass
+    return None
+
+
 def state_root():
     # Root-owned so state writes never touch user-writable directories.
     from .profile import profile

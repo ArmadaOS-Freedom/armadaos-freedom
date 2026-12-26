@@ -90,8 +90,8 @@ if [[ "${ARMADA_SUSPEND_MODE:-s2idle}" == "s2idle" ]] &&
     ARMADA_SUSPEND_MODE=fake
 fi
 
-# Prefer Valve's ARM64 tools in this order; IDs must match Steam's.
-ARMADA_PROTON_DEFAULTS=proton-experimental-arm64:proton_11-arm64
+# IDs must match the compatibility tools Steam has registered.
+ARMADA_PROTON_DEFAULTS=armada-proton:proton-experimental-arm64:proton_11-arm64
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.
