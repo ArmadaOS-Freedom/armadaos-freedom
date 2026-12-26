@@ -1,5 +1,6 @@
 ARG CHUNKAH_IMAGE=quay.io/coreos/chunkah@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:44
+ARG ARMADA_DROIDLOOM_RPMS=build_files/droidloom/README.md
 
 # Package images, resolved by content hash. The Packages workflow publishes each
 # as ghcr.io/<owner>/armada/pkg/<name>:<tag>, tagged by packages/package-hash.sh
@@ -182,6 +183,10 @@ RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_block.c \
         -o /runtime-build/libarmada-update-ab.so
 
+FROM scratch AS droidloom-rpms
+ARG ARMADA_DROIDLOOM_RPMS
+COPY ${ARMADA_DROIDLOOM_RPMS} /bundle.tar
+
 FROM scratch AS ctx
 COPY build_files /build_files/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
@@ -232,6 +237,8 @@ COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.c
 
 FROM ${BASE_IMAGE} AS armada-rootfs
 ARG ARMADA_VERSION=unknown
+ARG ARMADA_DROIDLOOM=0
+ARG ARMADA_DROIDLOOM_RPMS_SHA256
 LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # CI sets the published labels through the chunkah config; this one is for
 # local builds, so build-edl-package-local can pass the image's revision on.
@@ -274,6 +281,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
+    --mount=type=bind,from=droidloom-rpms,source=/,target=/packages/droidloom,ro \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     mkdir -p /usr/lib/armada && \
