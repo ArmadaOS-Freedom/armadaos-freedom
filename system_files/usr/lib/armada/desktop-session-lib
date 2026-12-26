@@ -1,0 +1,16 @@
+armada_denial_available() {
+    local launcher=${ARMADA_DENIAL_SESSION:-/usr/libexec/armada/armada-denial-session}
+    [[ -x "$launcher" ]] && "$launcher" --available
+}
+
+armada_desktop_session() {
+    local state=${1:-${XDG_CONFIG_HOME:-$HOME/.config}/steamos-manager/state.toml}
+    if grep -Eqs '^desktop_session[[:space:]]*=[[:space:]]*"armada-plasma\.desktop"' "$state"; then
+        echo armada-plasma.desktop
+    elif grep -Eqs '^desktop_session[[:space:]]*=[[:space:]]*"armada-denial-mobile\.desktop"' "$state" &&
+            armada_denial_available; then
+        echo armada-denial-mobile.desktop
+    else
+        echo armada-plasma-mobile.desktop
+    fi
+}

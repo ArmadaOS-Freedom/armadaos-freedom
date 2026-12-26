@@ -211,6 +211,16 @@ build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
     set -euo pipefail
 
+    preview="${ARMADA_DENIAL_MOBILE:-0}"
+    if [[ "$preview" != 0 && "$preview" != 1 ]]; then
+        echo 'ARMADA_DENIAL_MOBILE must be 0 or 1.' >&2
+        exit 2
+    fi
+    if [[ "$preview" == 1 && "${tag}" == latest ]]; then
+        echo 'Use a separate tag for the Denial Mobile preview.' >&2
+        exit 2
+    fi
+
     REFS="$(mktemp)"
     BOOT_TOOL_SOURCE="$(mktemp -d _build-boot-tool.XXXXXX)"
     trap 'rm -f "${REFS}" && rm -rf -- "${BOOT_TOOL_SOURCE}"' EXIT
@@ -266,6 +276,7 @@ build $target_image=image_name $tag=default_tag:
 
     podman build \
         --build-arg "ARMADA_VERSION=${ARMADA_VERSION}" \
+        --build-arg "ARMADA_DENIAL_MOBILE=$preview" \
         --build-arg "ARMADA_REVISION=${ARMADA_REVISION}" \
         --build-arg "BOOT_TOOL_SOURCE=${BOOT_TOOL_SOURCE}" \
         --build-arg-file "${REFS}" \

@@ -187,6 +187,7 @@ COPY build_files /build_files/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
+COPY devices/lenovo-tb324zc/denial /denial-wuji/
 COPY --from=update-boot-tool / /system_files/
 COPY --from=update-runtime /runtime-build/libarmada-update-ab.so /system_files/usr/libexec/armada/libarmada-update-ab.so
 COPY --chmod=0755 system_files/usr/bin/armada-reboot-edl /system_files/usr/bin/armada-reboot-edl
@@ -237,6 +238,7 @@ LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # local builds, so build-edl-package-local can pass the image's revision on.
 ARG ARMADA_REVISION=unknown
 LABEL org.opencontainers.image.revision="${ARMADA_REVISION}"
+ARG ARMADA_DENIAL_MOBILE=0
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=steam-bootstrap,source=/steam-bootstrap,target=/packages/steam-bootstrap \

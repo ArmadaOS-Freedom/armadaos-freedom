@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Return to Game Mode
+Name[zh_CN]=返回游戏模式
+Icon=steam
+Exec=/usr/libexec/armada/armada-denial-session --return-to-game-mode
+OnlyShowIn=Denial;
+Terminal=false
+Categories=System;
+StartupNotify=false
