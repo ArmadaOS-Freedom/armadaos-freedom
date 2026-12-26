@@ -7,8 +7,8 @@ ArmadaOS Freedom 统一内核与 kShimC 启动菜单对小新 Pad Pro GT 的适�
 | 型号 | TB710FU（小新 Pad Pro GT，3200×2000 120 Hz） |
 | SoC | Qualcomm SM8650（骁龙 8 Gen 3，`qcom,pineapple`） |
 | 设备树标识 | `lenovo,tb710fu`、`qcom,sm8650` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6（默认构建），DTB `sm8650-lenovo-tb710fu.dtb` |
-| 引导 | kShimC 菜单放在 boot_a，与原厂 Android 共存；Bootloader 未解锁 |
+| 内核 | ArmadaOS Freedom 统一 Linux 7.4（默认构建），DTB `sm8650-lenovo-tb710fu.dtb` |
+| 引导 | kShimC 与原厂 Android 共存，Linux 启动文件由 `ARMADA_BOOT` 提供；Bootloader 未解锁 |
 | 已验证的用户空间 | ArmadaOS Freedom（用安装器装到机身存储，与 HyperOS 共存）；此前也在 SteamOS-ARM-Port 的 sm8650 镜像上验证过 |
 
 ## 安装
@@ -81,14 +81,14 @@ TB710FU 的内核支持在统一内核的默认构建里，与其它机型共用
 bash packages/kernel/scripts/build-kernel.sh
 ```
 
-启动用的 DTB 为 `dtb/qcom/sm8650-lenovo-tb710fu.dtb`。补丁在 `patches/series` 末尾的 TB710FU 一节，涉及公共驱动的代码都按 `lenovo,tb710fu`（或专用 compatible）判断，其它机型不受影响：
+启动用的 DTB 为 `dtb/qcom/sm8650-lenovo-tb710fu.dtb`。板级补丁列在 `patches/series` 的 TB710FU 一节。Linux 7.4 已包含 DSC 宽度向上取整和 TDM 时隙辅助函数，不再重复打补丁。
 
 | 部分 | 补丁 | 设备树（`dts/sm8650-lenovo-tb710fu.dts.patch`） |
 |---|---|---|
-| 板级、显示、GPU、背光 | `071x`：SY7758 跟随芯片、NT36532 面板、msm DSI 命令触发口与 ABL 控制器/PHY 状态、DSC 宽度取整、A750 不启用 IFPC | kShimC framebuffer 模板、GPU 903 MHz、ADSP/CDSP 固件路径、ADSP FastRPC 只用 secure 会话、触摸 compatible；iris 沿用板级文件的启用与固件路径 |
+| 板级、显示、GPU、背光 | `071x`：SY7758 跟随芯片、GT 专用 NT36532 面板、msm DSI 命令触发口与 ABL 控制器/PHY 状态、仅在 GT 上关闭 A750 的 IFPC | kShimC framebuffer 模板、GPU 903 MHz、ADSP/CDSP 固件路径、ADSP FastRPC 只用 secure 会话、触摸 compatible；iris 沿用板级文件的启用与固件路径 |
 | 触摸与手写笔 | `072x`：NT36532 SPI 厂商驱动（`novatek,nt36532-ts-spi`）、开机打开笔扫描 | 笔 |
 | 蓝牙与 WiFi | `073x`：DT 蓝牙地址、WCN7850 复位脉冲、ath12k 变通 | — |
-| 扬声器 | `074x`：上游 TDM 时隙辅助函数（回移植）、q6apm TDM DAI、TDM 输出端点、4 声道上混、`lenovo,tb710fu-sndcard` | 4 颗 AW882xx 与声卡 |
+| 扬声器 | `074x`：q6apm TDM 接口索引与恢复状态、TDM 输出端点、4 声道上混、`lenovo,tb710fu-sndcard` | 4 颗 AW882xx 与声卡 |
 
 板级 DTS 取自 MeteoricmeteorLL/tb710fu-linux 的固定提交 `16e800d4f6e5cf4a8517900a9e11eec0ebc91bd3`（该仓库 LICENSE 第 3 节：`kernel/sources/` 适用 GPL-2.0），只加了 SPDX 与来源注释；本项目的改动都在 `dts/sm8650-lenovo-tb710fu.dts.patch` 里。扬声器功放使用统一构建的 out-of-tree [`aw882xx`](../../packages/kernel/out-of-tree/aw882xx/README.md)（与五代相同的 0x2308 芯片）。
 
@@ -142,8 +142,8 @@ bash packages/kernel/scripts/build-kernel.sh
 |---|---|
 | 板级 DTS、面板／触摸／WiFi／DSI 变通 | [MeteoricmeteorLL/tb710fu-linux](https://github.com/MeteoricmeteorLL/tb710fu-linux) `16e800d4f6e5cf4a8517900a9e11eec0ebc91bd3`；面板与触摸的点亮工作来自 [SpendyYT](https://github.com/SpendyYT) |
 | NT36532 触摸驱动 | Novatek 厂商驱动（GPL-2.0-or-later），经上述项目移植 |
-| TDM 时隙辅助函数 | 上游 Linux `1e844ecbc9cb`、`0a9e00d5ebdf`（原作者署名保留在补丁中） |
-| TDM DAI 操作 | 参照上游 Linux `4d0840175893`，按本树（无 MI2S 时钟控制）改写 |
+| TDM 时隙辅助函数 | 上游 Linux `1e844ecbc9cb`、`0a9e00d5ebdf`，7.4 使用内核自带实现 |
+| TDM DAI 操作 | 基于上游 Linux `4d0840175893`，补充接口索引并在设置时隙时清除已恢复标记 |
 | TDM 端点参数 | 在本机 HyperOS 上抓取 AudioReach 用户空间实际下发的参数 |
 | 传感器 | [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc)（GPL-3.0-or-later）`da7a3742ab8d5273a281b70ee11f16fb2cb6a690` 加本项目补丁；[libssc](https://codeberg.org/DylanVanAssche/libssc)（GPL-3.0-or-later）`033e2a32095c024d6dbdfb1d4ae1db4a94be32f1`；[iio-sensor-proxy](https://gitlab.freedesktop.org/hadess/iio-sensor-proxy) 3.9（GPL-3.0-or-later）；做法参考五代的 tb323fu-linux |
 | kShimC、DualBootKernelPatcher | 与五代共用，见[五代组件来源](../lenovo-tb323fu/docs/SOURCES.md) |

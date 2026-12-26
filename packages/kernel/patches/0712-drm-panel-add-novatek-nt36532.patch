@@ -8,55 +8,21 @@ slices per line in one packet.  The init sequence is the vendor's.
 
 Panel bring-up by SpendyYT, carried in MeteoricmeteorLL/tb710fu-linux.
 ---
- drivers/gpu/drm/panel/Kconfig                 |  15 +
- drivers/gpu/drm/panel/Makefile                |   1 +
- drivers/gpu/drm/panel/panel-novatek-nt36532.c | 448 ++++++++++++++++++
- 3 files changed, 464 insertions(+)
- create mode 100644 drivers/gpu/drm/panel/panel-novatek-nt36532.c
-
-diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 0180a243b..6e8d4d00f 100644
---- a/drivers/gpu/drm/panel/Kconfig
-+++ b/drivers/gpu/drm/panel/Kconfig
-@@ -721,6 +721,21 @@ config DRM_PANEL_NOVATEK_NT36523
- 	  around the Novatek NT36523 display controller, such as some
- 	  Boe panels used in Xiaomi Mi Pad 5 and 5 Pro tablets.
- 
-+config DRM_PANEL_NOVATEK_NT36532
-+	tristate "Novatek NT36532 WQHD dual-DSI DSC panel"
-+	depends on OF
-+	depends on DRM_MIPI_DSI
-+	depends on BACKLIGHT_CLASS_DEVICE
-+	select DRM_DISPLAY_DSC_HELPER
-+	select DRM_DISPLAY_HELPER
-+	help
-+	  Say Y here if you want to enable support for the Novatek NT36532
-+	  WQHD (3200x2000) dual-DSI DSC panel found on the Lenovo Xiaoxin
-+	  Pad Pro GT (TB710FU).
-+
-+	  To compile this driver as a module, choose M here: the
-+	  module will be called panel-novatek-nt36532.
-+
- config DRM_PANEL_NOVATEK_NT36536
- 	tristate "Novatek NT36536 panel driver"
- 	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index c53902cd2..0efcd7aa3 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -69,6 +69,7 @@ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT35532) += panel-novatek-nt35532.o
- obj-$(CONFIG_DRM_PANEL_NOVATEK_NT35560) += panel-novatek-nt35560.o
+@@ -74,6 +74,7 @@
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT35950) += panel-novatek-nt35950.o
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36523) += panel-novatek-nt36523.o
-+obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36532) += panel-novatek-nt36532.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36532) += panel-novatek-nt36532.o
++obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36532) += panel-novatek-nt36532-tb710fu.o
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36536) += panel-novatek-nt36536.o
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36672A) += panel-novatek-nt36672a.o
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36672E) += panel-novatek-nt36672e.o
-diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36532.c b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36532-tb710fu.c b/drivers/gpu/drm/panel/panel-novatek-nt36532-tb710fu.c
 new file mode 100644
-index 000000000..4dc910511
 --- /dev/null
-+++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36532-tb710fu.c
 @@ -0,0 +1,448 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
@@ -454,7 +420,7 @@ index 000000000..4dc910511
 +	pinfo->dsi[0] = dsi;
 +	mipi_dsi_set_drvdata(dsi, pinfo);
 +
-+	ret = of_drm_get_panel_orientation(dev->of_node, &pinfo->orientation);
++	ret = drm_of_get_panel_orientation(dev->of_node, &pinfo->orientation);
 +	if (ret < 0) {
 +		dev_err(dev, "%pOF: failed to get orientation %d\n", dev->of_node, ret);
 +		return ret;
@@ -498,7 +464,7 @@ index 000000000..4dc910511
 +static struct mipi_dsi_driver nt36532_driver = {
 +	.probe = nt36532_probe,
 +	.driver = {
-+		.name = "panel-novatek-nt36532",
++		.name = "panel-novatek-nt36532-tb710fu",
 +		.of_match_table = nt36532_of_match,
 +	},
 +};

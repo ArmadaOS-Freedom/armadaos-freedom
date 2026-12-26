@@ -1,9 +1,6 @@
 # armada-kernel patch series - applied top-to-bottom; `#` lines and anything
 # after a `#` are ignored.
 
-# ============== Host tools ==============
-0001-tools-add-128-bit-integer-types-for-arm64-uapi.patch
-
 # ============== Display / DRM ==============
 0002-qcom-dispcc-sm8550-Fix-disp_cc_mdss_mdp_clk_src.patch
 0004-drm-msm-a6xx-Enable-IFPC-on-Adreno-740.patch
@@ -85,7 +82,6 @@
 1003-input-haptics-fix-rumble-bridge-atomic-sleep.patch
 1005-input-rsinput-quiesce-the-mcu-across-system-sleep.patch
 1006-tty-serial-qcom-geni-mask-non-console-irq-on-suspend.patch
-0534-serial-qcom-geni-add-force-suspend-resume-to-system-sleep-callbacks.patch
 1007-input-rsinput-drop-the-mcu-supply-across-system-sleep.patch
 1004-input-haptics-stop-zero-amplitude-immediately.patch
 1300-input-rsinput-axis-deadzone.patch
@@ -112,9 +108,9 @@
 0054_sn3112-pwm-driver.patch
 
 # ============== SoC / Platform ==============
-20260424_neil_armstrong_arm64_dts_qcom_sm8_456_50_add_missing_cx_power_domain_to_gcc.patch
-v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch
+0571-arm64-dts-qcom-disable-the-crypto-engine.patch
+0573-nvmem-qcom-spmi-sdam-register-the-whole-register-range.patch
 0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch
 0505-msm_gem-lock-before-put_iova_spaces.patch
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
@@ -139,11 +135,9 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0524-regulator-core-apply-mem-state-for-s2idle.patch
 0525-regulator-core-log-missing-suspend-configuration-at-debug.patch
 0526-regulator-apply-state-mem-in-s2idle-only-for-opted-in-drivers.patch
-0514-PCI-qcom-honor-iommu-map-cell-count.patch
 0514a-of-property-honor-iommu-cells-in-iommu-map-devlinks.patch
 
 # ============== SM8550 DTSI prerequisites ==============
-0001-pcie-update-sm8550-dtsi.patch
 0520-arm64-dts-qcom-sm8550-add-a-pcie-suspend-opp.patch
 0521-arm64-dts-qcom-sm8750-add-a-pcie-suspend-opp.patch
 0527-arm64-dts-qcom-sm8650-add-a-pcie-suspend-opp.patch
@@ -183,14 +177,9 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
-0001-pcie-update-sm8650-dtsi.patch
 0006-add-hw_params-callback-function-to-drm_connector_hdmi_audio_ops.patch
-0007-ASoC-qcom-audioreach-compute-active-channel-maps.patch
-0008-ASoC-dt-bindings-qcom-sm8250-Add-Ayaneo-Pocket-S2.patch
-0009-ASoC-qcom-sc8280xp-add-Ayaneo-Pocket-S2-card.patch
 0010-ASoC-qcom-add-KONKR-Pocket-FIT-WSA2-card.patch
 0011-ASoC-qcom-audioreach-use-wsa-interface-for-sm8650-wsa2.patch
-v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0063-gpu-drm-panel-add-pocket-fit-panel.patch
 0064-input-touchscreen-add-rocknix-chipone-tddi.patch
 
@@ -210,7 +199,6 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
 0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
-0062_wsa881x-shared-powerdown-gpio.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch
@@ -255,6 +243,9 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-core-wait-for-the-deferred-resume-before-unbinding-the-card.patch
 0532-hwmon-pwm-fan-optionally-run-the-fan-while-charging-in-s2idle.patch
+0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch
+0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
+0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch
 
 # ============== SM8750 Elden (Lenovo Legion Y700 Gen4 / TB322FC) display ==============
 # Authored against the full Armada set above, so this section follows all of it.
@@ -391,8 +382,6 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0730-Bluetooth-btqca-dt-bd-address.patch
 0731-power-sequencing-qcom-wcn-reset-pulse.patch
 0732-wifi-ath12k-wcn7850-workarounds.patch
-0740-ASoC-qcom-common-add-DAI-node-TDM-slot-helpers.patch
-0741-ASoC-qcom-common-distinguish-missing-and-invalid-TDM-slots.patch
 0742-ASoC-qcom-q6apm-lpass-dais-add-TDM-DAI-operations.patch
 0743-ASoC-qcom-audioreach-configure-TDM-sink-endpoint.patch
 0744-ASoC-qcom-q6apm-four-speakers.patch
@@ -441,12 +430,6 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 eld-pci-qcom-retry-soccp-d3.patch
 eld-remoteproc-soccp-handshake.patch
 eld-llcc-reserve-sm8750-island1.patch
-0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
-0558-ASoC-codecs-lpass-va-macro-switch-to-pm-clock-framework.patch
-0559-ASoC-codecs-lpass-wsa-macro-use-devm-clk-hw-register-for-mclk.patch
-0560-ASoC-codecs-lpass-tx-macro-switch-to-pm-clock-framework.patch
-0561-ASoC-codecs-lpass-rx-macro-switch-to-pm-clock-framework.patch
-0562-ASoC-codecs-lpass-tx-rx-macro-check-clk-set-rate-return-value.patch
 0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
 0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch

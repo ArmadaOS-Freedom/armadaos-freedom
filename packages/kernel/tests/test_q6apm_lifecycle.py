@@ -180,7 +180,7 @@ def classify_sources(
         ),
         "candidate_unmap": (
             candidate_text,
-            "static int __q6apm_unmap_memory_fixed_region(struct device *dev, "
+            "static int __q6apm_unmap_memory_fixed_region(struct q6apm *apm, "
             "unsigned int graph_id,",
         ),
         "candidate_callback": (
@@ -918,7 +918,13 @@ struct device {
 typedef struct {
 	struct device dev;
 	u32 svc_id;
+	u32 domain_id;
 } gpr_device_t;
+
+static u32 audioreach_gpr_dest_domain(gpr_device_t *gdev)
+{
+	return gdev->domain_id;
+}
 
 struct wait_queue_head {
 	unsigned int wakes;
@@ -934,6 +940,7 @@ struct gpr_hdr {
 	uint32_t token;
 	uint32_t opcode;
 	uint32_t src_port;
+	uint32_t dest_domain;
 };
 
 struct completion {
@@ -1505,6 +1512,7 @@ static int gpr_send_pkt(gpr_device_t *gdev, const struct gpr_pkt *pkt)
 	u32 token = pkt->hdr.token;
 
 	CHECK(pkt->hdr.src_port == gdev->svc_id);
+	CHECK(pkt->hdr.dest_domain == gdev->domain_id);
 	CHECK(opcode == transaction.opcode);
 	CHECK(token != 0);
 	CHECK(apm->reply_opcode == opcode);
@@ -1588,8 +1596,7 @@ static void check_stop_replies(void)
 
 static void check_unmap_replies(void)
 {
-	gpr_device_t gdev = { .svc_id = 1 };
-	struct device dev = { .parent = &gdev.dev };
+	gpr_device_t gdev = { .svc_id = 1, .domain_id = 2 };
 	struct audioreach_graph_info info;
 	struct q6apm apm;
 	u32 first_token;
@@ -1603,7 +1610,7 @@ static void check_unmap_replies(void)
 	memset(&transaction, 0, sizeof(transaction));
 	transaction.opcode = APM_CMD_SHARED_MEM_UNMAP_REGIONS;
 	transaction.handle = 0x11;
-	CHECK(candidate_unmap_memory(&dev, 0, false) == -ETIMEDOUT);
+	CHECK(candidate_unmap_memory(&apm, 0, false) == -ETIMEDOUT);
 	CHECK(apm.reply_opcode == 0);
 	first_token = transaction.token;
 	run_callback(candidate_apm_callback, &apm, &gdev, first_token,
@@ -1615,7 +1622,7 @@ static void check_unmap_replies(void)
 	transaction.stale_token = first_token;
 	transaction.handle = 0x22;
 	transaction.wrong_opcode = true;
-	CHECK(candidate_unmap_memory(&dev, 0, true) == -ETIMEDOUT);
+	CHECK(candidate_unmap_memory(&apm, 0, true) == -ETIMEDOUT);
 	CHECK(info.mem_map_handle == 0x11);
 	CHECK(info.pos_buf_mem_map_handle == 0x22);
 
@@ -1623,32 +1630,32 @@ static void check_unmap_replies(void)
 	transaction.handle = 0x11;
 	transaction.respond = true;
 	transaction.status = 9;
-	CHECK(candidate_unmap_memory(&dev, 0, false) == -EINVAL);
+	CHECK(candidate_unmap_memory(&apm, 0, false) == -EINVAL);
 	CHECK(info.mem_map_handle == 0x11);
 	CHECK(info.pos_buf_mem_map_handle == 0x22);
 
 	transaction.status = 0;
 	transaction.replace_handle = &info.mem_map_handle;
-	CHECK(candidate_unmap_memory(&dev, 0, false) == 0);
+	CHECK(candidate_unmap_memory(&apm, 0, false) == 0);
 	CHECK(info.mem_map_handle == 0x33);
 	transaction.replace_handle = NULL;
 	transaction.handle = 0x33;
-	CHECK(candidate_unmap_memory(&dev, 0, false) == 0);
+	CHECK(candidate_unmap_memory(&apm, 0, false) == 0);
 	CHECK(info.mem_map_handle == 0);
 	CHECK(info.pos_buf_mem_map_handle == 0x22);
 
 	transaction.handle = 0x22;
 	transaction.send_error = -EIO;
-	CHECK(candidate_unmap_memory(&dev, 0, true) == -EIO);
+	CHECK(candidate_unmap_memory(&apm, 0, true) == -EIO);
 	CHECK(apm.reply_opcode == 0);
 	CHECK(info.pos_buf_mem_map_handle == 0x22);
 	transaction.send_error = 0;
-	CHECK(candidate_unmap_memory(&dev, 0, true) == 0);
+	CHECK(candidate_unmap_memory(&apm, 0, true) == 0);
 	CHECK(info.pos_buf_mem_map_handle == 0);
 	CHECK(apm.wait.wakes == 0);
 	CHECK(transaction.sends == 7);
-	CHECK(candidate_unmap_memory(&dev, 0, true) == 0);
-	CHECK(candidate_unmap_memory(&dev, 1, false) == -ENODEV);
+	CHECK(candidate_unmap_memory(&apm, 0, true) == 0);
+	CHECK(candidate_unmap_memory(&apm, 1, false) == -ENODEV);
 	CHECK(transaction.sends == 7);
 	CHECK(pthread_mutex_destroy(&apm.reply_lock) == 0);
 	CHECK(pthread_mutex_destroy(&apm.lock) == 0);
