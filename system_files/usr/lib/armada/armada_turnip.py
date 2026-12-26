@@ -10,6 +10,7 @@ SYSTEM_DIR = pathlib.Path("/usr/share/armada/turnip")
 STABLE = "stable"
 USER_PREFIX = "user:"
 LIBRARY = "libvulkan_freedreno.so"
+CHROMAVK_LIBRARY = "libvulkan_chromavk.so"
 # Any folder name that cannot break a path or the colon-separated manifest list.
 NAME = re.compile(r"[^/:.][^/:]{0,99}")
 MAX_LIBRARY_SIZE = 256 * 1024 * 1024
@@ -54,9 +55,13 @@ def system_manifests(name):
 
 
 def user_library(home, name):
-    library = user_dir(home) / name / LIBRARY
-    if NAME.fullmatch(name) and is_arm64_glibc(library):
-        return library
+    if not NAME.fullmatch(name):
+        return None
+    folder = user_dir(home) / name
+    for filename in (LIBRARY, CHROMAVK_LIBRARY):
+        library = folder / filename
+        if is_arm64_glibc(library):
+            return library
     return None
 
 
@@ -79,12 +84,13 @@ def list_drivers(home):
         })
     if not drivers or drivers[0]["id"] != STABLE:
         drivers.insert(0, {"id": STABLE, "label": "Stable", "version": ""})
-    for path in sorted(user_dir(home).glob(f"*/{LIBRARY}")):
-        name = path.parent.name
-        if not user_library(home, name):
+    for folder in sorted(user_dir(home).glob("*/")):
+        name = folder.name
+        library = user_library(home, name)
+        if library is None:
             continue
         try:
-            meta = json.loads(_read_regular(path.parent / "meta.json", 65536))
+            meta = json.loads(_read_regular(folder / "meta.json", 65536))
         except (TypeError, ValueError):
             meta = None
         if not isinstance(meta, dict):
@@ -93,7 +99,8 @@ def list_drivers(home):
         version = meta.get("mesaVersion")
         drivers.append({
             "id": USER_PREFIX + name,
-            "label": label if isinstance(label, str) and label else name,
+            "label": label if isinstance(label, str) and label else (
+                "ChromaVK" if library.name == CHROMAVK_LIBRARY else name),
             "version": version if isinstance(version, str) else "",
         })
     return drivers

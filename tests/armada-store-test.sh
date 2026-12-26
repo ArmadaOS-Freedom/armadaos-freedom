@@ -410,6 +410,14 @@ installers.install_component("dd-turnip", install, cancel, noop, noop)
 assert (driver / "libvulkan_freedreno.so").is_file(), "an update left it half-published"
 assert not [p for p in home.iterdir() if p.name.startswith(".armada-store-")], "staging left behind"
 
+chromavk = work / "chromavk.zip"
+with zipfile.ZipFile(chromavk, "w") as z:
+    z.writestr("chromavk/libvulkan_chromavk.so", elf())
+    z.writestr("chromavk/meta.json", '{"name": "ChromaVK"}')
+serve(chromavk, hashlib.sha256(chromavk.read_bytes()).hexdigest())
+installers.install_component("chromavk", dict(install, path="chromavk"), cancel, noop, noop)
+assert (driver.parent / "chromavk" / "libvulkan_chromavk.so").is_file()
+
 for case, folder in (("checksum mismatch", "linux"), ("android build", "android"), ("missing folder", "nope")):
     serve(turnip, "0" * 64 if case == "checksum mismatch" else digest)
     try:
