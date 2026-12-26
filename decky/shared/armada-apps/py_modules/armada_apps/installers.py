@@ -733,8 +733,8 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], checksum)
     image = paths.image_component_dir(kind, app_id)
     manages_turnip = image is not None and kind == "turnip"
-    if manages_turnip and not checksum_url:
-        raise RuntimeError("Armada Experimental Turnip updates require a release checksum")
+    if (checksum or manages_turnip) and not checksum_url:
+        raise RuntimeError("Release is missing the required checksum")
     if image is not None:
         from . import catalog, records
         info = catalog.installed_info({"id": app_id, "install": install}, records.load_state(), set())
