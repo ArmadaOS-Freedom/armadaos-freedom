@@ -103,6 +103,30 @@ class KernelCatalogueTest(unittest.TestCase):
                 self.assertTrue(record["upstream"].startswith(UPSTREAM_PREFIXES), entry)
             self.assertEqual(local, files, name)
 
+    def test_linux_74_keeps_shared_hardware_fixes(self):
+        # Elden and Baldur use the same AW86937 and NT36536 drivers.
+        # Both also use the range-scan path with the older QCA firmware.
+        # All three boards can bind to the SM8650 LPASS pinctrl driver.
+        # Elden and Baldur also use the shared MSM DisplayPort code.
+        root = self.patch_dir / "7.4"
+        common = parse_series(root / "common/series")
+        legacy = parse_series(self.patch_dir / "series")
+        groups = (
+            tuple(f"0208{letter}-" for letter in "abcdefghijklm"),
+            ("0166-input-nt36536-", "0167-input-nt36536-", "0167a-Input-nt36536-"),
+            ("0188-wifi-ath12k-", "0188a-wifi-ath12k-"),
+            ("0246-clk-qcom-gdsc-",),
+            ("0213-clk-qcom-branch-", "0216-phy-qcom-qmp-",
+             "0218-drm-msm-dp-", "0219-drm-msm-dp-"),
+            ("0565-pinctrl-qcom-",),
+        )
+        for prefixes in groups:
+            with self.subTest(prefixes=prefixes):
+                expected = [entry for entry in legacy if entry.startswith(prefixes)]
+                actual = [entry for entry in common if entry.startswith(prefixes)]
+                self.assertGreaterEqual(len(expected), len(prefixes))
+                self.assertEqual(actual, expected)
+
     def test_infinity_74_series(self):
         overlay = self.package / "overlays/infinity"
         entries = parse_series(overlay / "7.4/series")

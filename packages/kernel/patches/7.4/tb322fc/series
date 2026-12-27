@@ -27,7 +27,6 @@
 0243-regulator-add-wl2868c-camera-pmic.patch
 7.4/tb322fc/0244-dt-bindings-sm8750-camera-interconnect-contract.patch
 0245-media-i2c-check-camera-power-cleanup.patch
-0246-clk-qcom-gdsc-unwind-partial-registration.patch
 0247-clk-qcom-sm8750-titan-top-minimum-icc.patch
 0248-regulator-wl2868c-control-output-lifecycle.patch
 0249-leds-qcom-flash-fix-v4l2-release.patch
