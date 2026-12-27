@@ -1,0 +1,16 @@
+[Unit]
+Description=Release Denial desktop settings before the next session
+PartOf=denial-session.target
+After=denial-session.target
+ConditionEnvironment=XDG_CURRENT_DESKTOP=Denial
+ConditionEnvironment=DENIAL_SOCKET
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+# Match assignments so a different theme or socket survives the handoff.
+ExecStop=/usr/bin/systemctl --user unset-environment QT_QPA_PLATFORMTHEME=xdgdesktopportal DENIAL_SOCKET=%t/denial/control.sock
+
+[Install]
+WantedBy=denial-session.target

@@ -48,6 +48,31 @@ control.STEAMOS_MANAGER_STATE.write_text('desktop_session = "armada-plasma.deskt
 assert control.get_desktop_mode() == "desktop"
 control.STEAMOS_MANAGER_STATE.write_text('desktop_session = "armada-plasma-mobile.desktop"\n')
 assert control.get_desktop_mode() == "mobile"
+control.DENIAL_SESSION = work / "armada-denial-session"
+assert control.action_get_desktop_mode({})["modes"] == ["desktop", "mobile"]
+control.STEAMOS_MANAGER_STATE.write_text('desktop_session = "armada-denial-mobile.desktop"\n')
+assert control.get_desktop_mode() == "mobile"
+try:
+    control.set_desktop_mode("denial")
+except ValueError:
+    pass
+else:
+    raise AssertionError("unavailable desktop choice was accepted")
+control.DENIAL_SESSION.write_text('#!/bin/sh\n[ "$*" = --available ]\n')
+control.DENIAL_SESSION.chmod(0o755)
+assert control.action_get_desktop_mode({}) == {
+    "value": "denial", "modes": ["desktop", "mobile", "denial"]
+}
+original_steamosctl = control.steamosctl
+control.steamosctl = lambda *args: control.STEAMOS_MANAGER_STATE.write_text(
+    f'desktop_session = "{args[1]}"\n'
+)
+try:
+    assert control.action_set_desktop_mode({"value": "desktop"}) == {"value": "desktop"}
+    assert control.action_set_desktop_mode({"value": "denial"}) == {"value": "denial"}
+    assert control.STEAMOS_MANAGER_STATE.read_text() == 'desktop_session = "armada-denial-mobile.desktop"\n'
+finally:
+    control.steamosctl = original_steamosctl
 control.MEM_SLEEP_PATH = work / "mem_sleep"
 control.MEM_SLEEP_PATH.write_text("[s2idle] deep\n")
 control.BOTTOM_SCREEN_BRIGHTNESS_PATH = work / "bottom-screen-brightness"
