@@ -55,7 +55,7 @@ The package catalogue covers unchanged patches from the shared directory.
 - `patches/7.4/tb322fc/0242-media-i2c-add-y700-camera-sensors-and-vcm.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/dc7d14dc64c8d4f86220b30cd126b17d805c8474
   upstream: not submitted (downstream port)
-  notes: S5KJNS, GC08A8 and GT9764 drivers and bindings with Gen4 supply names and raw gain units. Register table provenance and outstanding image-processing scope are in [camera/SOURCES.md](../../devices/lenovo-tb322fc/camera/SOURCES.md).
+  notes: S5KJNS, GC08A8 and GT9764 drivers and bindings with Gen4 supply names and raw gain units. Register table provenance and outstanding image-processing scope are in [camera/SOURCES.md](../../../../../devices/lenovo-tb322fc/camera/SOURCES.md).
 - `patches/7.4/tb322fc/0244-dt-bindings-sm8750-camera-interconnect-contract.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/dc7d14dc64c8d4f86220b30cd126b17d805c8474 plus local ICC contract
   upstream: local (legacy CAMSS ABI)
@@ -83,4 +83,4 @@ The package catalogue covers unchanged patches from the shared directory.
 - `patches/7.4/tb322fc/eld-remoteproc-soccp-handshake.patch`
   source: https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750/blob/6028f47faddaa27700f8dd3a1d83906ea8f27170/drivers/remoteproc/qcom_q6v5_pas.c#L1138-L1279
   upstream: local
-  notes: Add manual, paired SoCCP wake and sleep requests with TCSR and SPARE checks and optional s2idle phase logging on Elden. See [debug procedure](soccp-debug.md). No request is sent automatically.
+  notes: Add manual, paired SoCCP wake and sleep requests with TCSR and SPARE checks and optional s2idle phase logging on Elden. See [debug procedure](../../../soccp-debug.md). No request is sent automatically.
