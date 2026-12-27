@@ -1,0 +1,30 @@
+From: RuoChennn <140235674+RuoChennn@users.noreply.github.com>
+Subject: [PATCH] arm64: dts: qcom: sm8750-lenovo-elden: store the RTC offset in SDAM2
+
+The PMIC RTC exposes a hardware counter. Without an offset cell,
+rtc-pm8xxx cannot retain the relationship between that counter and UTC
+across reboots. Bind the four-byte SDAM2 slot used in the Elden
+bring-up so the existing driver can maintain the offset.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
+@@ -1928,6 +1928,18 @@ &pmk8550_pon {
+ 	};
+ };
+ 
++&pmk8550_sdam_2 {
++	/* The stock Elden device tree does not assign bytes 0xb0–0xb3. */
++	elden_rtc_offset: rtc-offset@b0 {
++		reg = <0xb0 0x4>;
++	};
++};
++
++&pmk8550_rtc {
++	nvmem-cells = <&elden_rtc_offset>;
++	nvmem-cell-names = "offset";
++};
++
+ &qupv3_1 {
+ 	status = "okay";
+ };
