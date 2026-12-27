@@ -137,6 +137,7 @@
 0218-drm-msm-dp-handle-phy-and-link-status-errors.patch
 0219-drm-msm-dp-reset-sink-link-capabilities.patch
 0246-clk-qcom-gdsc-unwind-partial-registration.patch
+0185-iio-thermal-qcom-pmic5-gen4-adc.patch
 7.4/common/0187-ASoC-baldur-audio-paths.patch
 0189-Bluetooth-qca-baldur-brahma.patch
 0188-wifi-ath12k-baldur-range-scans.patch

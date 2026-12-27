@@ -6,8 +6,9 @@ compatibles. Elden and Baldur share AW86937 haptics, the NT36536 touchscreen
 and the ath12k range-scan fixes. Keep shared QMP, DisplayPort and clock
 error handling available in standalone builds. The SM8650 LPASS LPI driver also binds via a
 fallback on SM8750 and Kaanapali. Linux 7.4 already has PMIC5 Gen3 ADC, the
-shared SDAM interrupt and the auxiliary thermal driver. Only the Baldur queue
-adds support for the PMK8850 Gen4 ADC.
+shared SDAM interrupt and the auxiliary thermal driver; keep the PMIC5 Gen4 ADC
+patch in common because both Elden (SID 7 `qcom,adc5-gen4` thermistor channels
+such as `0x75e`) and Baldur (PMK8850) depend on it.
 
 Each queue documents its own
 new and rebased patches in the PATCHES.md next to its series.

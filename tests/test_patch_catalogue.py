@@ -108,12 +108,14 @@ class KernelCatalogueTest(unittest.TestCase):
         # Both also use the range-scan path with the older QCA firmware.
         # All three boards can bind to the SM8650 LPASS pinctrl driver.
         # Elden and Baldur also use the shared MSM DisplayPort code.
+        # Elden's SID 7 thermistor channels (qcom,adc5-gen4) and Baldur's PMK8850 both need PMIC5 Gen4 ADC.
         root = self.patch_dir / "7.4"
         common = parse_series(root / "common/series")
         legacy = parse_series(self.patch_dir / "series")
         groups = (
             tuple(f"0208{letter}-" for letter in "abcdefghijklm"),
             ("0166-input-nt36536-", "0167-input-nt36536-", "0167a-Input-nt36536-"),
+            ("0185-iio-thermal-qcom-pmic5-gen4-adc",),
             ("0188-wifi-ath12k-", "0188a-wifi-ath12k-"),
             ("0246-clk-qcom-gdsc-",),
             ("0213-clk-qcom-branch-", "0216-phy-qcom-qmp-",
