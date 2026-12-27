@@ -24,6 +24,7 @@ struct wuji_thp {
 	unsigned short queue[WUJI_NODES];
 	u8 seen[WUJI_NODES];
 	struct wuji_finger last[WUJI_SLOTS];
+	struct wuji_finger last_estimate[WUJI_SLOTS];
 	unsigned int warmup, nlast;
 	bool ready;
 };

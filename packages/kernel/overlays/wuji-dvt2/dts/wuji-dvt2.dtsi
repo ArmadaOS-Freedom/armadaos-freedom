@@ -51,9 +51,11 @@
 		vci-supply = <&wuji_dsi_vci>;
 		rotation = <270>;
 
-		port {
-			wuji_panel_in: endpoint {
-				remote-endpoint = <&mdss_dsi0_out>;
+		mode-bridge {
+			port {
+				wuji_panel_in: endpoint {
+					remote-endpoint = <&mdss_dsi0_out>;
+				};
 			};
 		};
 	};

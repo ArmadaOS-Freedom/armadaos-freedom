@@ -6,6 +6,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
 #include <drm/display/drm_dsc.h>
@@ -30,6 +31,8 @@ struct wuji_mode {
 	struct drm_display_mode mode;
 	const struct wuji_packet *on;
 	size_t on_count;
+	const struct wuji_packet *timing_switch;
+	size_t switch_count;
 };
 
 struct wuji {
@@ -68,6 +71,8 @@ struct wuji_mode_bridge {
 	},								\
 	.on = wuji_on_##hz,						\
 	.on_count = ARRAY_SIZE(wuji_on_##hz),				\
+	.timing_switch = wuji_switch_##hz,				\
+	.switch_count = ARRAY_SIZE(wuji_switch_##hz),			\
 }
 
 /*
@@ -121,7 +126,13 @@ static void wuji_bridge_mode_set(struct drm_bridge *bridge,
 	WRITE_ONCE(route->panel->mode, wuji_find_mode(mode));
 }
 
+static void wuji_bridge_destroy(struct drm_bridge *bridge)
+{
+	of_node_put(bridge->of_node);
+}
+
 static const struct drm_bridge_funcs wuji_mode_bridge_funcs = {
+	.destroy = wuji_bridge_destroy,
 	.attach = wuji_bridge_attach,
 	.mode_valid = wuji_bridge_mode_valid,
 	.mode_set = wuji_bridge_mode_set,
@@ -239,6 +250,14 @@ static int wuji_prepare(struct drm_panel *panel)
 	ret = mipi_dsi_picture_parameter_set(dsi, &pps);
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 	if (ret < 0)
+		goto reset;
+	/*
+	 * The early rate select can be lost while leaving sleep. Apply the
+	 * panel's timing switch after display-on and the DSC PPS, before
+	 * enabling the backlight and follower.
+	 */
+	ret = wuji_send(dsi, mode->timing_switch, mode->switch_count, true);
+	if (ret)
 		goto reset;
 	ctx->ready = true;
 	ret = 0;
@@ -372,14 +391,19 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 	ctx->panel_bridge = devm_drm_panel_bridge_add(dev, &ctx->panel);
 	if (IS_ERR(ctx->panel_bridge))
 		return PTR_ERR(ctx->panel_bridge);
-	ctx->panel_bridge->of_node = NULL;
-	/* The route is the public DRM bridge; touch followers still need to
-	 * find the terminal panel in the panel registry by its DT phandle.
-	 */
 	ret = devm_drm_panel_add(dev, &ctx->panel);
 	if (ret)
 		return ret;
-	route->bridge.of_node = dev->of_node;
+
+	/*
+	 * The DSI graph finds the mode bridge via the child node. The
+	 * touchscreen still finds the panel via the MIPI DSI device node.
+	 * Older DTs have no child and continue using the direct panel route.
+	 */
+	route->bridge.of_node = of_get_child_by_name(dev->of_node, "mode-bridge");
+	if (!route->bridge.of_node)
+		return devm_mipi_dsi_attach(dev, dsi);
+
 	route->bridge.type = DRM_MODE_CONNECTOR_DSI;
 	route->bridge.pre_enable_prev_first = true;
 	ret = devm_drm_bridge_add(dev, &route->bridge);

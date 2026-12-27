@@ -12,6 +12,7 @@
 #define WUJI_HOLD	90
 #define WUJI_PALM_NODES	30
 #define WUJI_NEAR	1400
+#define WUJI_SMOOTH_RADIUS	400
 
 bool wuji_thp_profile(const u8 *version, const u8 *info)
 {
@@ -85,6 +86,29 @@ static int wuji_median(int *p, int n)
 	return (p[(n - 1) / 2] + p[n / 2]) / 2;
 }
 
+/*
+ * At 165 Hz the last RX columns can rise together in a shallow ramp.
+ * A finger is narrower. Subtract the floor shared by five adjacent cells
+ * before counting connected nodes, so the ramp cannot also hide a finger
+ * in a palm-sized cluster. Require a rise of at least one eighth to
+ * leave wide, flat contacts for palm rejection. Walk inward so cells
+ * used to estimate the floor have not yet been filtered.
+ */
+static void wuji_remove_edge_ramp(int *line)
+{
+	int c, j;
+
+	for (c = WUJI_RX - 1; c >= 4 && line[c] >= WUJI_CLUSTER; c--) {
+		int floor = line[c];
+
+		for (j = 1; j <= 4; j++)
+			if (line[c - j] < floor)
+				floor = line[c - j];
+		if (floor >= WUJI_CLUSTER && line[c] - floor >= floor / 8)
+			line[c] -= floor;
+	}
+}
+
 static void wuji_signal(struct wuji_thp *s, const u8 *data)
 {
 	int line[WUJI_RX];
@@ -109,6 +133,16 @@ static void wuji_signal(struct wuji_thp *s, const u8 *data)
 		for (r = 0; r < WUJI_TX; r++)
 			s->signal[r * WUJI_RX + c] -= offset;
 	}
+	/* Track drift before filtering: feeding the residual back into the
+	 * baseline leaves a false peak when a real finger lifts.
+	 * A contact present during calibration can recover on release.
+	 */
+	for (i = 0; i < WUJI_NODES; i++)
+		if (s->signal[i] < WUJI_CLUSTER)
+			s->base[i] -= s->signal[i] * (s->signal[i] < -WUJI_CLUSTER ? 4 : 1);
+
+	for (r = 0; r < WUJI_TX; r++)
+		wuji_remove_edge_ramp(&s->signal[r * WUJI_RX]);
 }
 
 static int wuji_axis(int weighted, int weight, int nodes, int max)
@@ -159,13 +193,73 @@ static int wuji_distance(const struct wuji_finger *a, const struct wuji_finger *
 	return dx * dx + dy * dy;
 }
 
-static void wuji_candidates(struct wuji_thp *s, unsigned int count,
-			    struct wuji_finger *pts, int *peaks, unsigned int *n)
+/*
+ * A single broad fingertip can produce two local maxima. Use the intervening
+ * sensor cells to distinguish a continuous mound from separate fingers.
+ * Coordinate distance alone cannot make this distinction near two electrodes.
+ */
+static bool wuji_shared_mound(const struct wuji_thp *s, int a, int b)
 {
+	int ar = a / WUJI_RX, ac = a % WUJI_RX;
+	int br = b / WUJI_RX, bc = b % WUJI_RX;
+	int dr = ar - br, dc = ac - bc;
+	int weaker = s->signal[a] < s->signal[b] ? s->signal[a] : s->signal[b];
+	int saddle;
+
+	if (dr < -2 || dr > 2 || dc < -2 || dc > 2)
+		return false;
+	if (dr > -2 && dr < 2 && dc > -2 && dc < 2)
+		return false;
+
+	saddle = s->signal[((ar + br) / 2) * WUJI_RX + (ac + bc) / 2];
+	return saddle * 4 >= weaker * 3;
+}
+
+static struct wuji_finger wuji_region_center(const struct wuji_thp *s,
+						unsigned int count)
+{
+	int row_sum = 0, col_sum = 0, total = 0;
+	int floor = WUJI_CLUSTER, peak = 0;
 	unsigned int k;
 
-	if (count > WUJI_PALM_NODES)
+	for (k = 0; k < count; k++)
+		if (s->signal[s->queue[k]] > peak)
+			peak = s->signal[s->queue[k]];
+	if (peak / 5 > floor)
+		floor = peak / 5;
+
+	for (k = 0; k < count; k++) {
+		int node = s->queue[k];
+		int weight = s->signal[node] - floor;
+
+		if (weight <= 0)
+			continue;
+
+		row_sum += (node / WUJI_RX) * weight;
+		col_sum += (node % WUJI_RX) * weight;
+		total += weight;
+	}
+
+	if (!total)
+		return (struct wuji_finger) { 0 };
+
+	return (struct wuji_finger) {
+		.x = wuji_axis(row_sum, total, WUJI_TX, WUJI_X_MAX),
+		.y = wuji_axis(col_sum, total, WUJI_RX, WUJI_Y_MAX),
+	};
+}
+
+static void wuji_candidates(struct wuji_thp *s, unsigned int count,
+			    struct wuji_finger *pts, int *peaks, int *nodes,
+			    struct wuji_finger *centers, unsigned int *n)
+{
+	struct wuji_finger center;
+	unsigned int k;
+
+	/* A repeatable single cell can still be sensor noise. */
+	if (count < 2 || count > WUJI_PALM_NODES)
 		return;
+	center = wuji_region_center(s, count);
 	for (k = 0; k < count; k++) {
 		int i = s->queue[k], peak = s->signal[i], r = i / WUJI_RX, c = i % WUJI_RX;
 		int ped = peak / 5, dr, dc, total = 0, wr = 0, wc = 0, threshold, v;
@@ -203,11 +297,12 @@ static void wuji_candidates(struct wuji_thp *s, unsigned int count,
 				break;
 			}
 		threshold = was_down ? WUJI_HOLD : WUJI_DOWN;
-		if (peak < threshold || total < threshold || (count < 2 && peak < 240))
+		if (peak < threshold || total < threshold)
 			continue;
 		/* Adjacent maxima from one fingertip are not two contacts. */
 		for (j = 0; j < *n; j++)
-			if (wuji_distance(&pos, &pts[j]) < 820 * 820)
+			if (wuji_distance(&pos, &pts[j]) < 820 * 820 ||
+			    wuji_shared_mound(s, i, nodes[j]))
 				break;
 		if (j == WUJI_SLOTS) {
 			for (v = 1, j = 0; v < WUJI_SLOTS; v++)
@@ -220,6 +315,8 @@ static void wuji_candidates(struct wuji_thp *s, unsigned int count,
 			(*n)++;
 		pts[j] = pos;
 		peaks[j] = peak;
+		nodes[j] = i;
+		centers[j] = center;
 	}
 }
 
@@ -227,7 +324,10 @@ int wuji_thp_decode(struct wuji_thp *s, const u8 *frame, size_t len,
 		    struct wuji_finger out[WUJI_SLOTS])
 {
 	struct wuji_finger pts[WUJI_SLOTS];
-	int peaks[WUJI_SLOTS], i;
+	struct wuji_finger centers[WUJI_SLOTS];
+	struct wuji_finger estimates[WUJI_SLOTS];
+	int peaks[WUJI_SLOTS], nodes[WUJI_SLOTS], i;
+	unsigned int matched = 0;
 	unsigned int j, n = 0, accepted = 0;
 	const u8 *data = wuji_mutual(frame, len);
 
@@ -252,37 +352,56 @@ int wuji_thp_decode(struct wuji_thp *s, const u8 *frame, size_t len,
 	memset(s->seen, 0, sizeof(s->seen));
 	for (i = 0; i < WUJI_NODES; i++)
 		if (!s->seen[i] && s->signal[i] >= WUJI_CLUSTER)
-			wuji_candidates(s, wuji_region(s, i), pts, peaks, &n);
+			wuji_candidates(s, wuji_region(s, i), pts, peaks, nodes, centers, &n);
 
 	for (i = 0; i < (int)n; i++) {
 		int best = WUJI_NEAR * WUJI_NEAR;
 		const struct wuji_finger *last = NULL;
+		unsigned int last_slot = 0;
 
 		for (j = 0; j < s->nlast; j++) {
 			int d = wuji_distance(&pts[i], &s->last[j]);
 
-			if (d < best) {
+			if (!(matched & (1U << j)) && d < best) {
 				best = d;
 				last = &s->last[j];
+				last_slot = j;
 			}
 		}
+		/*
+		 * A single contact can cover nearly equal maxima. Use the
+		 * whole connected region for its position so switching the
+		 * strongest cell cannot move the reported coordinate.
+		 */
+		estimates[i] = n == 1 ? centers[i] : pts[i];
+
 		/* Require two consecutive detections; never time out a held finger. */
 		if (!last)
 			continue;
-		out[accepted] = pts[i];
-		if (best < 400 * 400) {
-			out[accepted].x = (2 * pts[i].x + last->x + 1) / 3;
-			out[accepted].y = (2 * pts[i].y + last->y + 1) / 3;
+		matched |= 1U << last_slot;
+		if (n == 1) {
+			last = &s->last_estimate[last_slot];
+			best = wuji_distance(&estimates[i], last);
+		}
+		out[accepted] = estimates[i];
+		if (best < WUJI_SMOOTH_RADIUS * WUJI_SMOOTH_RADIUS) {
+			/*
+			 * Keep the original one-third blend for tiny aiming
+			 * movements. Taper it to zero at 40 px so a fast turn
+			 * trails the current sample by at most about 2 px.
+			 */
+			const int limit = WUJI_SMOOTH_RADIUS * WUJI_SMOOTH_RADIUS;
+			int prev = 128 * (limit - best) / (limit + 24 * best);
+
+			if (prev > 256 / 3)
+				prev = 256 / 3;
+			out[accepted].x = ((256 - prev) * estimates[i].x + prev * last->x + 128) / 256;
+			out[accepted].y = ((256 - prev) * estimates[i].y + prev * last->y + 128) / 256;
 		}
 		accepted++;
 	}
 	memcpy(s->last, pts, n * sizeof(pts[0]));
+	memcpy(s->last_estimate, estimates, n * sizeof(estimates[0]));
 	s->nlast = n;
-	/* Follow temperature drift only outside positive contact signals. A
-	 * contact present during calibration can recover when it is lifted.
-	 */
-	for (i = 0; i < WUJI_NODES; i++)
-		if (s->signal[i] < WUJI_CLUSTER)
-			s->base[i] -= s->signal[i] * (s->signal[i] < -WUJI_CLUSTER ? 4 : 1);
 	return accepted;
 }

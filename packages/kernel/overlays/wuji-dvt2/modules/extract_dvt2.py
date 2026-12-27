@@ -20,6 +20,12 @@ PROFILES = {
     144: (2, 56, 142, "3a10a2cf6292119b864a40f0cee76880f2b8e49c9d756e162a50e7bbbf5f974b"),
     165: (1, 56, 148, "3347cbb9fa8b853e33978ad62a5a39b1a88f80ec491d7a947d85cda7f050f172"),
 }
+SWITCH_DIGESTS = {
+    60: "d70483e693b370099af335d006f343f87705fa90b5bba546169ba5293e44a8fc",
+    120: "6ffacccbf503b8dd3ae187d39f5c459c67bb98ca1ff27658dee0092652d60f0e",
+    144: "f9fcbdd1a2ecd6b30c8a861f1f13524089a2a96c5524d4f1ffa85e68b796a863",
+    165: "69d7d4ba0cb9e2ca8984ed5449b13803a64ca88058de5bb7d58719989d41d8be",
+}
 OFF_DIGEST = "0b64909ce5c15069788374a168c8eb535da1b0ae712a0a2d96a92f5d06b54082"
 
 
@@ -95,7 +101,10 @@ def read_mode(dtb, refresh, profile):
     power_on = read_sequence(dtb, timing, "on", "lp", count, digest)
     power_off = read_sequence(dtb, timing, "off", "hs", 3, OFF_DIGEST)
     check(power_on[-3][2] == bytes.fromhex("510e65"), "unexpected initial brightness")
-    return power_on, power_off
+    switch = read_sequence(dtb, timing, "timing-switch", "lp", 4, SWITCH_DIGESTS[refresh])
+    selectors = [payload for _, _, payload in power_on if payload[0] == 0x2F]
+    check(selectors == [switch[-1][2]], f"{timing}: initial and switch rates differ")
+    return power_on, power_off, switch
 
 
 def extract(dtb):
@@ -131,8 +140,9 @@ def extract(dtb):
         check(field(dtb, PANEL, PREFIX + prop) == (), "missing " + prop)
     sequences = {}
     for refresh, profile in PROFILES.items():
-        on, off = read_mode(dtb, refresh, profile)
+        on, off, switch = read_mode(dtb, refresh, profile)
         sequences[f"on_{refresh}"] = on
+        sequences[f"switch_{refresh}"] = switch
         sequences["off"] = off
     return sequences
 
