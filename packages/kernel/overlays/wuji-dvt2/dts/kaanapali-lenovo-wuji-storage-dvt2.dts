@@ -27,6 +27,17 @@
 	};
 };
 
+&spmi_bus0 {
+	pmic@0 {
+		rtc@6100 {
+			compatible = "qcom,pmk8350-rtc";
+			reg = <0x6100>, <0x6200>;
+			reg-names = "rtc", "alarm";
+			interrupts = <0 0x62 1 IRQ_TYPE_EDGE_RISING>;
+		};
+	};
+};
+
 &usb {
 	qcom,select-utmi-as-pipe-clk;
 };
