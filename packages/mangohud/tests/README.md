@@ -56,3 +56,15 @@ g++ -std=c++17 -include vector \
 
 Use a disposable output directory; the test owns its
 `battery_percent_fixture` subdirectory. It does not read the host battery.
+
+## Showing MangoApp over a paused game
+
+Run against the patched MangoHud source tree. The test compiles the real
+show and presentation path with window and OpenGL calls stubbed out. It
+checks that the HUD presents before notifying Gamescope, even if the game
+has stopped submitting frames. A queued frame is consumed once. Hiding or
+timing out prevents additional draws.
+
+```sh
+python3 packages/mangohud/tests/mangoapp_show_test.py "$MANGOHUD_SOURCE"
+```
