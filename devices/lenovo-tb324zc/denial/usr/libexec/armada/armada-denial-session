@@ -18,6 +18,7 @@ SYSTEMCTL = os.environ.get("ARMADA_DENIAL_SYSTEMCTL", "/usr/bin/systemctl")
 STEAMOSCTL = os.environ.get("ARMADA_STEAMOSCTL", "/usr/bin/steamosctl")
 STEAM_LANGUAGE = os.environ.get("ARMADA_DENIAL_STEAM_LANGUAGE", "/usr/lib/armada/plasma-locale.py")
 OUTPUT_CONFIG = "/usr/share/armada/denial/outputs.conf"
+WUJI_COMPOSITOR = "/usr/libexec/armada/deniald-wuji"
 GAME_SWITCH_TTL = 90
 
 
@@ -146,6 +147,10 @@ def run_compositor(lock, service):
     # On Wuji the lock screen's foreground can disappear from the physical
     # display when Denial splits the scene across hardware planes.
     os.environ["DENIAL_PLANES"] = "off"
+    # The Wuji compositor can rotate the primary plane with overlays disabled.
+    if os.access(WUJI_COMPOSITOR, os.X_OK):
+        os.environ["DENIAL_COMPOSITOR_BINARY"] = WUJI_COMPOSITOR
+        os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
     os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
     command = [LAUNCHER]
     if start_locked(service):

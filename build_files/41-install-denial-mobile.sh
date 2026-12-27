@@ -27,6 +27,16 @@ repo=https://packages.denialwm.org
 version=0.7.10-1
 main="denial-$version.aarch64.rpm"
 engine="denial-flutter-engine-$version.aarch64.rpm"
+wuji="armada-denial-wuji-$version.aarch64.rpm"
+input="/packages/denial/$wuji"
+if [[ ! -f "$input" || -L "$input" ]]; then
+    echo "Denial Mobile needs denial-inputs/$wuji." >&2
+    exit 2
+fi
+install -m 0644 "$input" "$wuji"
+sha256sum --check --strict <<EOF
+d8f277532bbf4063776d13fca28a769676ef598830d8f1fa4109515219f11ae8  $wuji
+EOF
 for rpm in "$main" "$engine"; do
     curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \
         -o "$rpm" "$repo/rpm/fedora/44/aarch64/Packages/$rpm"
@@ -42,10 +52,10 @@ mkdir rpmdb
 rpmkeys --dbpath "$work/rpmdb" --import release.asc
 rpmkeys --dbpath "$work/rpmdb" --checksig "$main" "$engine"
 
-# These are the only local inputs, already checked against the pinned key in
-# an isolated keyring. Do not add the third-party repo or key to the image.
+# Upstream packages have pinned signatures. The Wuji companion is pinned by
+# its package digest and requires those exact upstream packages.
 dnf5 -y --setopt=localpkg_gpgcheck=False --setopt=install_weak_deps=False \
-    install "$work/$main" "$work/$engine" fcitx5 fcitx5-chinese-addons
+    install "$work/$main" "$work/$engine" "$work/$wuji" fcitx5 fcitx5-chinese-addons
 # Only the Armada entry supplies the board check and the mobile session profile.
 rm -f -- /usr/share/wayland-sessions/denial.desktop
 

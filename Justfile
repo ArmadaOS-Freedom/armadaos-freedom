@@ -220,6 +220,11 @@ build $target_image=image_name $tag=default_tag:
         echo 'Use a separate tag for the Denial Mobile preview.' >&2
         exit 2
     fi
+    denial_rpm=denial-inputs/armada-denial-wuji-0.7.10-1.aarch64.rpm
+    if [[ "$preview" == 1 && ( ! -f "$denial_rpm" || -L "$denial_rpm" ) ]]; then
+        echo "Place the verified Wuji compositor RPM at $denial_rpm." >&2
+        exit 2
+    fi
 
     REFS="$(mktemp)"
     BOOT_TOOL_SOURCE="$(mktemp -d _build-boot-tool.XXXXXX)"

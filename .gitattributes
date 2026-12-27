@@ -1,0 +1,2 @@
+# Preserve the tested upstream diff, including its blank context lines.
+/build_files/denial-wuji/denial-wuji-dpu-idle.patch -text whitespace=-blank-at-eol

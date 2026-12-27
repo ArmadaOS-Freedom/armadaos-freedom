@@ -241,6 +241,7 @@ LABEL org.opencontainers.image.revision="${ARMADA_REVISION}"
 ARG ARMADA_DENIAL_MOBILE=0
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,source=denial-inputs,target=/packages/denial,ro \
     --mount=type=bind,from=steam-bootstrap,source=/steam-bootstrap,target=/packages/steam-bootstrap \
     --mount=type=bind,from=fex,source=/rpms,target=/packages/fex \
     --mount=type=bind,from=mesa,source=/rpms,target=/packages/mesa \

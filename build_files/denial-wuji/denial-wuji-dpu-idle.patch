@@ -1,0 +1,666 @@
+diff --git a/compositor/core/src/topology.rs b/compositor/core/src/topology.rs
+index 09dac6b..32a2789 100644
+--- a/compositor/core/src/topology.rs
++++ b/compositor/core/src/topology.rs
+@@ -190,6 +190,32 @@ pub struct OutputSpec {
+     pub transform: OutputTransform,
+ }
+ 
++/// The built-in Wuji panel is mounted sideways. Keep its physical mount on
++/// the primary plane, independent of the user's orientation or sensor turns.
++/// Overlays use native coordinates and must not share this projection.
++pub fn primary_plane_transform(name: &str, mode: PixelSize) -> OutputTransform {
++    if name != "DSI-1" || mode != PixelSize::new(1600, 2560) {
++        return OutputTransform::Normal;
++    }
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    let enabled = ENABLED.get_or_init(|| {
++        use crate::environment::{self, Planes};
++        if environment::planes() != Planes::Off {
++            return false;
++        }
++        match environment::var("DENIAL_WUJI_DPU_ROTATION") {
++            Ok(value) => value == "1",
++            Err(_) => std::fs::read("/sys/firmware/devicetree/base/compatible")
++                .is_ok_and(|dt| dt.split(|&c| c == 0).any(|s| s == b"lenovo,wuji")),
++        }
++    });
++    if *enabled {
++        OutputTransform::Rotate270
++    } else {
++        OutputTransform::Normal
++    }
++}
++
+ impl OutputSpec {
+     pub fn logical_rect(&self) -> LogicalRect {
+         let transformed = self.transformed_pixel_size();
+@@ -481,6 +507,8 @@ pub struct AtlasOutput {
+     pub source_rect: PixelRect,
+     pub pixel_size: PixelSize,
+     pub transform: OutputTransform,
++    /// Rotation encoded in the pixels before the display controller reads them.
++    pub raster_transform: OutputTransform,
+     pub sampling: Sampling,
+ }
+ 
+@@ -600,6 +628,9 @@ impl AtlasPlan {
+                 source_rect,
+                 pixel_size,
+                 transform: output.transform,
++                raster_transform: output.transform.rotated_by(
++                    primary_plane_transform(&output.name, output.mode).inverse_rotation(),
++                ),
+                 sampling,
+             });
+         }
+@@ -630,15 +661,20 @@ impl AtlasPlan {
+                     .outputs
+                     .iter()
+                     .find(|planned| planned.id == output.id)?;
++                let mut raster = output.clone();
++                raster.transform = atlas_output.raster_transform;
++                if raster.transform.swaps_axes() != output.transform.swaps_axes() {
++                    raster.mode = PixelSize::new(output.mode.height, output.mode.width);
++                }
+                 Some(RenderOutputPlan {
+                     output_id: output.id,
+                     render_view_id: RenderViewId::for_output(output.id)?,
+                     configuration_generation: snapshot.epoch,
+                     source_rect: atlas_output.source_rect,
+-                    target_size: output.mode,
++                    target_size: raster.mode,
+                     scale_120: output.scale_120,
+                     source_to_target_transform: OutputProjection::for_output(
+-                        output,
++                        &raster,
+                         atlas_output.source_rect,
+                     ),
+                 })
+diff --git a/compositor/core/tests/wuji_mount.rs b/compositor/core/tests/wuji_mount.rs
+new file mode 100644
+index 0000000..8b4eb5e
+--- /dev/null
++++ b/compositor/core/tests/wuji_mount.rs
+@@ -0,0 +1,126 @@
++use denial_core::topology::*;
++
++fn spec(name: &str, mode: PixelSize, transform: OutputTransform) -> OutputSpec {
++    OutputSpec {
++        id: OutputId(1),
++        name: name.into(),
++        mode,
++        position: LogicalPoint::new(0, 0),
++        scale_120: 210,
++        refresh_millihz: 120_000,
++        transform,
++    }
++}
++
++fn plan(output: OutputSpec) -> RenderOutputPlan {
++    let snapshot = TopologyManager::new([output]).unwrap().snapshot();
++    let atlas = AtlasPlan::for_snapshot(&snapshot).unwrap();
++    atlas.render_outputs(&snapshot).unwrap()[0]
++}
++
++fn panel_mount_is_removed_from_flutter_only() {
++    let panel = PixelSize::new(1600, 2560);
++    let p = plan(spec("DSI-1", panel, OutputTransform::Rotate270));
++    assert_eq!(p.target_size, PixelSize::new(2560, 1600));
++    assert_eq!(p.source_rect.size(), p.target_size);
++    let m = p.source_to_target_transform;
++    assert_eq!(
++        [
++            m.scale_x,
++            m.skew_x,
++            m.translate_x,
++            m.skew_y,
++            m.scale_y,
++            m.translate_y
++        ],
++        [1., 0., 0., 0., 1., 0.]
++    );
++}
++
++fn all_orientations_still_invert_input_after_scanout() {
++    use OutputTransform::*;
++    let panel = PixelSize::new(1600, 2560);
++    for transform in [
++        Normal, Rotate90, Rotate180, Rotate270, Flipped, Flipped90, Flipped180, Flipped270,
++    ] {
++        let p = plan(spec("DSI-1", panel, transform));
++        assert_eq!(p.target_size, PixelSize::new(2560, 1600));
++        let m = p.source_to_target_transform;
++        for (u, v) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.), (0.31, 0.67)] {
++            let x = u * f64::from(p.source_rect.width);
++            let y = v * f64::from(p.source_rect.height);
++            let a = (x * m.scale_x + y * m.skew_x + m.translate_x) / 2560.;
++            let b = (x * m.skew_y + y * m.scale_y + m.translate_y) / 1600.;
++            let (px, py) = Rotate270.logical_to_native(a, b);
++            let (rx, ry) = transform.native_to_logical(px, py);
++            assert!(
++                (rx - u).abs() < 1e-7 && (ry - v).abs() < 1e-7,
++                "{transform:?} {rx} {ry}"
++            );
++        }
++    }
++}
++
++fn other_outputs_remain_native() {
++    for (name, w, h) in [
++        ("DP-1", 1600, 2560),
++        ("DSI-1", 1904, 3040),
++        ("HDMI-A-1", 1920, 1080),
++    ] {
++        let mode = PixelSize::new(w, h);
++        let p = plan(spec(name, mode, OutputTransform::Rotate270));
++        assert_eq!(p.target_size, mode);
++        assert_eq!(p.source_to_target_transform.scale_x, 0.);
++    }
++}
++
++#[test]
++fn check_mounted_output() {
++    // Cargo runs tests concurrently. Isolate this process-wide display policy.
++    if let Ok(scenario) = std::env::var("WUJI_TEST_SCENARIO") {
++        if scenario == "mounted" {
++            panel_mount_is_removed_from_flutter_only();
++            all_orientations_still_invert_input_after_scanout();
++            other_outputs_remain_native();
++            let mut left = spec("DP-1", PixelSize::new(1920, 1080), OutputTransform::Normal);
++            left.scale_120 = 120;
++            let mut panel = spec(
++                "DSI-1",
++                PixelSize::new(1600, 2560),
++                OutputTransform::Rotate270,
++            );
++            panel.id = OutputId(2);
++            panel.position = LogicalPoint::new(1920, 0);
++            let snapshot = TopologyManager::new([left, panel]).unwrap().snapshot();
++            let atlas = AtlasPlan::for_snapshot(&snapshot).unwrap();
++            let plans = atlas.render_outputs(&snapshot).unwrap();
++            let p = plans.iter().find(|p| p.output_id == OutputId(2)).unwrap();
++            assert_eq!(p.source_rect.x, 3360);
++            assert_eq!(p.source_to_target_transform.translate_x, -3360.);
++            assert_eq!(p.target_size, PixelSize::new(2560, 1600));
++            let output = atlas.outputs.iter().find(|p| p.id == OutputId(2)).unwrap();
++            assert_eq!(output.transform, OutputTransform::Rotate270);
++            assert_eq!(output.raster_transform, OutputTransform::Normal);
++        } else {
++            let panel = PixelSize::new(1600, 2560);
++            let p = plan(spec("DSI-1", panel, OutputTransform::Rotate270));
++            assert_eq!(p.target_size, panel);
++            assert_eq!(p.source_to_target_transform.skew_x, -1.);
++        }
++        return;
++    }
++    for (scenario, enabled, planes) in [
++        ("mounted", "1", "off"),
++        ("disabled", "0", "off"),
++        ("overlay", "1", "on"),
++    ] {
++        let status = std::process::Command::new(std::env::current_exe().unwrap())
++            .env("WUJI_TEST_SCENARIO", scenario)
++            .env("DENIAL_WUJI_DPU_ROTATION", enabled)
++            .env("DENIAL_PLANES", planes)
++            .args(["--exact", "check_mounted_output"])
++            .status()
++            .unwrap();
++        assert!(status.success(), "{scenario}");
++    }
++}
+diff --git a/compositor/kms/src/kms_render.rs b/compositor/kms/src/kms_render.rs
+index 0eb78d5..13478b3 100644
+--- a/compositor/kms/src/kms_render.rs
++++ b/compositor/kms/src/kms_render.rs
+@@ -117,7 +117,7 @@ pub fn output_plane_state(
+             width: size.width,
+             height: size.height,
+         },
+-        Transform::Normal,
++        smithay_output_transform(scanout.primary_transform()),
+     )
+ }
+ 
+diff --git a/compositor/kms/src/kms_state.rs b/compositor/kms/src/kms_state.rs
+index e2ea4c4..5618c30 100644
+--- a/compositor/kms/src/kms_state.rs
++++ b/compositor/kms/src/kms_state.rs
+@@ -479,6 +479,14 @@ impl AtlasPlaneProperties {
+ }
+ 
+ impl Scanout {
++    pub fn primary_transform(&self) -> OutputTransform {
++        let (width, height) = self.output.mode.size();
++        denial_core::topology::primary_plane_transform(
++            &self.output.name,
++            PixelSize::new(width.into(), height.into()),
++        )
++    }
++
+     /// The mode on screen: `output.mode`, or the refresh it switched to.
+     pub fn shown_mode(&self) -> Mode {
+         self.refresh_mode.unwrap_or(self.output.mode)
+@@ -1581,10 +1589,14 @@ impl OutputSwapchains {
+                     SceneTarget::None
+                 };
+                 let scene_code = hdr.map(|_| Fourcc::Abgr16161616f);
+-                let ordered = ordered_scanout_formats(
++                let mut ordered = ordered_scanout_formats(
+                     formats,
+                     prefer_eight_bit_scanout(is_amdgpu, planes_on, hdr.is_some(), scene_target),
+                 );
++                if scanout.primary_transform().swaps_axes() {
++                    // SM8850 VIG inline rotation only accepts UBWC surfaces.
++                    restrict_to_ubwc(&mut ordered);
++                }
+                 for (index, format) in ordered.iter().enumerate() {
+                     match allocate_scanout_pool(
+                         allocator,
+@@ -1599,6 +1611,8 @@ impl OutputSwapchains {
+                             info!(
+                                 output = %scanout.output.name,
+                                 format = ?format.code,
++                                plane_transform = ?scanout.primary_transform(),
++                                target = ?plan.target_size,
+                                 scanout = ?pool.first().map(ScanoutBuffer::format),
+                                 scene = ?pool.first().and_then(|buffer| buffer.render_target.as_ref()).map(|target| smithay::backend::allocator::Buffer::format(&target.dmabuf)),
+                                 gamut_correction = display_color.correction.is_some(),
+@@ -2086,6 +2100,13 @@ fn crtc_stages(
+     stages
+ }
+ 
++fn restrict_to_ubwc(formats: &mut Vec<AtlasFormat>) {
++    formats.retain_mut(|format| {
++        format.modifiers.retain(|m| *m == Modifier::Qcom_compressed);
++        !format.modifiers.is_empty()
++    });
++}
++
+ fn compatible_scanout_formats(
+     fourccs: &[Fourcc],
+     plane_formats: &[&FormatSet],
+diff --git a/compositor/kms/src/kms_state/tests.rs b/compositor/kms/src/kms_state/tests.rs
+index 2e42732..840685c 100644
+--- a/compositor/kms/src/kms_state/tests.rs
++++ b/compositor/kms/src/kms_state/tests.rs
+@@ -163,3 +163,18 @@ fn ordered_scanout_formats_promotes_xr24_only_when_requested() {
+         vec![Fourcc::Xrgb8888, Fourcc::Xrgb2101010]
+     );
+ }
++
++#[test]
++fn rotating_primary_uses_ubwc_and_drm_270() {
++    use denial_core::topology::OutputTransform;
++    let mut candidates = vec![
++        AtlasFormat { code: Fourcc::Xrgb2101010, modifiers: vec![Modifier::Linear, Modifier::Qcom_compressed] },
++        AtlasFormat { code: Fourcc::Xrgb8888, modifiers: vec![Modifier::Linear, Modifier::Invalid] },
++    ];
++    super::restrict_to_ubwc(&mut candidates);
++    assert_eq!(candidates.len(), 1);
++    assert_eq!(candidates[0].code, Fourcc::Xrgb2101010);
++    assert_eq!(candidates[0].modifiers, vec![Modifier::Qcom_compressed]);
++    assert_eq!(super::drm_rotation(OutputTransform::Rotate270), 8);
++    assert_eq!(super::drm_rotation(OutputTransform::Normal), 1);
++}
+diff --git a/compositor/src/bin/deniald/dpms.rs b/compositor/src/bin/deniald/dpms.rs
+index 50ae700..e21516c 100644
+--- a/compositor/src/bin/deniald/dpms.rs
++++ b/compositor/src/bin/deniald/dpms.rs
+@@ -316,8 +316,26 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
+         return;
+     }
+     synchronize_phone_with_desk(events, now);
+-    if let Some(phone) = events.idle_policy.phone_output() {
+-        let inhibited = events.frontend_mut().phone_idle_inhibited();
++    // A contact that stands still has no motion events. Retain its
++    // inactivity hold while the destination is present and remains lit.
++    let pending_power = &events.output_power_requests;
++    events.screen_off_touch.retain_powered_outputs(|output| {
++        pending_power.get(&output) != Some(&false)
++            && scanouts
++                .iter()
++                .any(|scanout| scanout.output.id == output && scanout.powered)
++    });
++    let phone_output = events.idle_policy.phone_output();
++    let phone_touched = events
++        .screen_off_touch
++        .active_outputs()
++        .any(|output| Some(output) == phone_output);
++    let desk_touched = events
++        .screen_off_touch
++        .active_outputs()
++        .any(|output| Some(output) != phone_output);
++    if let Some(phone) = phone_output {
++        let inhibited = events.frontend_mut().phone_idle_inhibited() || phone_touched;
+         let powered = scanouts
+             .iter()
+             .any(|scanout| scanout.output.id == phone && scanout.powered);
+@@ -326,7 +344,7 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
+             info!("turned the phone's idle panel off beside the desk");
+         }
+     }
+-    let inhibited = events.frontend_mut().idle_inhibited();
++    let inhibited = events.frontend_mut().idle_inhibited() || desk_touched;
+     // A moving full-screen window holds only while it keeps drawing.
+     let motion_lapses = events.frontend().shown_motion(now).map(|(_, until)| until);
+     events.idle_policy.inhibition_lapses_at(motion_lapses);
+@@ -567,6 +585,9 @@ pub(super) fn apply_output_power_requests(
+             for &(output, scanout_index, _) in &targets {
+                 scheduler.power_off(runtime, output, scanouts)?;
+                 scanouts[scanout_index].powered = false;
++                events
++                    .screen_off_touch
++                    .retain_powered_outputs(|touched| touched != output);
+                 // Gamma control gives the dark CRTC the identity matrix.
+                 events.gamma_reapply_requested = true;
+                 events.dpms_topology.note_powered_off(output);
+diff --git a/compositor/src/bin/deniald/flutter_runtime/engine_session.rs b/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
+index 032781b..830209c 100644
+--- a/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
++++ b/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
+@@ -196,7 +196,8 @@ impl FlutterRuntime {
+                     output_id: output.output_id,
+                     render_view_id: output.render_view_id,
+                     configuration_generation: output.configuration_generation,
+-                    target_size: output.target_size,
++                    // Pointer coordinates and the cursor plane use native CRTC axes.
++                    target_size: snapshot_output.mode,
+                     transform: snapshot_output.transform,
+                     logical_x: atlas_output.logical_rect.x - atlas.logical_origin.0,
+                     logical_y: atlas_output.logical_rect.y - atlas.logical_origin.1,
+diff --git a/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs b/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
+index 3532ae8..0ca4343 100644
+--- a/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
++++ b/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
+@@ -39,7 +39,7 @@ impl FlutterRuntime {
+                 .find(|output| output.id == plan.output_id)
+                 .ok_or("updated Flutter output is absent from its topology")?;
+             if resident.render_view_id != plan.render_view_id
+-                || resident.target_size != plan.target_size
++                || resident.target_size != snapshot_output.mode
+             {
+                 return Err("updated topology changed a resident physical render target".into());
+             }
+diff --git a/compositor/src/bin/deniald/flutter_session.rs b/compositor/src/bin/deniald/flutter_session.rs
+index 8c3f053..42b1f7e 100644
+--- a/compositor/src/bin/deniald/flutter_session.rs
++++ b/compositor/src/bin/deniald/flutter_session.rs
+@@ -178,7 +178,7 @@ pub(super) fn screenshot_composite_sources(
+             Ok(wayland_frontend::OutputCompositeSource {
+                 dmabuf,
+                 destination: physical_rect(output.source_rect)?,
+-                transform: smithay_output_transform(output.transform),
++                transform: smithay_output_transform(output.raster_transform),
+             })
+         })
+         .collect()
+diff --git a/compositor/src/bin/deniald/output_scheduler.rs b/compositor/src/bin/deniald/output_scheduler.rs
+index c9bf5d2..305b2b9 100644
+--- a/compositor/src/bin/deniald/output_scheduler.rs
++++ b/compositor/src/bin/deniald/output_scheduler.rs
+@@ -833,7 +833,8 @@ impl VolitionEvents {
+ 
+ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<dyn Error>> {
+     let properties = scanout.plane_properties;
+-    Ok(PlaneCommit::new(
++    let transform = scanout.primary_transform();
++    let request = PlaneCommit::new(
+         scanout.surface.plane(),
+         PlaneProperties {
+             framebuffer: properties.framebuffer,
+@@ -845,7 +846,7 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
+             crtc_y: properties.crtc_y,
+             crtc_width: properties.crtc_width,
+             crtc_height: properties.crtc_height,
+-            rotation: scanout.rotation_property(OutputTransform::Normal)?,
++            rotation: scanout.rotation_property(transform)?,
+             in_fence_fd: properties.in_fence_fd,
+         },
+         PixelRect {
+@@ -854,6 +855,15 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
+             width: size.width,
+             height: size.height,
+         },
++    );
++    if transform == OutputTransform::Normal {
++        return Ok(request);
++    }
++    let (width, height) = scanout.output.mode.size();
++    Ok(request.with_primary(
++        [0, 0, u64::from(size.width) << 16, u64::from(size.height) << 16],
++        [0, 0, u64::from(width), u64::from(height)],
++        &[],
+     ))
+ }
+ 
+diff --git a/compositor/src/bin/deniald/screen_off_touch.rs b/compositor/src/bin/deniald/screen_off_touch.rs
+index 498f9e6..b060143 100644
+--- a/compositor/src/bin/deniald/screen_off_touch.rs
++++ b/compositor/src/bin/deniald/screen_off_touch.rs
+@@ -1,7 +1,9 @@
+ //! Raw touchscreen contacts do not wake a powered-off display, nor reach one
+ //! lit only to draw the always-on clock. Remember their slots through a later
+ //! independent wake so an orphan motion/up cannot enter UI.
+-use std::collections::HashSet;
++use std::collections::{HashMap, HashSet};
++
++use denial_core::topology::OutputId;
+ 
+ #[derive(Clone, Copy)]
+ pub(super) enum Event {
+@@ -15,6 +17,8 @@ pub(super) enum Event {
+ #[derive(Default)]
+ pub(super) struct Filter {
+     held: HashSet<(String, i32)>,
++    /// Accepted direct touches live until their terminal input event.
++    active_contacts: HashMap<(String, i32), OutputId>,
+     /// A display lit only to draw the always-on clock.
+     dark: bool,
+ }
+@@ -22,10 +26,49 @@ pub(super) struct Filter {
+ impl Filter {
+     pub(super) fn remove_device(&mut self, device: &str) {
+         self.held.retain(|(name, _)| name != device);
++        self.active_contacts.retain(|(name, _), _| name != device);
++    }
++
++    pub(super) fn cancel_active_contacts(&mut self) {
++        self.active_contacts.clear();
++    }
++
++    pub(super) fn retain_powered_outputs(&mut self, mut powered: impl FnMut(OutputId) -> bool) {
++        self.active_contacts.retain(|_, output| powered(*output));
++    }
++
++    pub(super) fn active_outputs(&self) -> impl Iterator<Item = OutputId> + '_ {
++        self.active_contacts.values().copied()
++    }
++
++    pub(super) fn note_contact(
++        &mut self,
++        device: &str,
++        event: Event,
++        routed_to: Option<OutputId>,
++    ) {
++        match event {
++            Event::Down(slot) => {
++                let key = (device.to_owned(), slot);
++                if let Some(output) = routed_to {
++                    self.active_contacts.insert(key, output);
++                } else {
++                    self.active_contacts.remove(&key);
++                }
++            }
++            Event::Up(slot) => {
++                self.active_contacts.remove(&(device.to_owned(), slot));
++            }
++            Event::Cancel => self.active_contacts.retain(|(name, _), _| name != device),
++            Event::Motion(_) | Event::Frame => {}
++        }
+     }
+ 
+     pub(super) fn set_dark(&mut self, dark: bool) {
+         self.dark = dark;
++        if dark {
++            self.cancel_active_contacts();
++        }
+     }
+ 
+     pub(super) fn suppress(&mut self, device: &str, event: Event, powered: bool) -> bool {
+@@ -53,6 +96,44 @@ impl Filter {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn accepted_static_contacts_hold_only_their_lit_outputs() {
++        let mut f = Filter::default();
++        let internal = OutputId(1);
++        let external = OutputId(2);
++        f.note_contact("internal", Event::Down(0), Some(internal));
++        f.note_contact("internal", Event::Down(1), Some(internal));
++        f.note_contact("external", Event::Down(0), Some(external));
++        f.note_contact("internal", Event::Up(0), None);
++        f.note_contact("dark", Event::Down(0), None);
++        assert_eq!(f.active_outputs().count(), 2);
++        f.retain_powered_outputs(|output| output == internal);
++        assert_eq!(f.active_outputs().collect::<Vec<_>>(), [internal]);
++        f.note_contact("external", Event::Motion(0), Some(external));
++        assert_eq!(f.active_outputs().collect::<Vec<_>>(), [internal]);
++        f.note_contact("internal", Event::Up(1), None);
++        assert_eq!(f.active_outputs().next(), None);
++    }
++
++    #[test]
++    fn cancel_hot_remove_and_seat_reset_release_holds() {
++        let mut f = Filter::default();
++        let internal = OutputId(1);
++        f.note_contact("a", Event::Down(0), Some(internal));
++        f.note_contact("a", Event::Down(1), Some(internal));
++        f.note_contact("b", Event::Down(0), Some(internal));
++        f.note_contact("a", Event::Cancel, None);
++        assert_eq!(f.active_outputs().count(), 1);
++        f.remove_device("b");
++        assert_eq!(f.active_outputs().next(), None);
++        f.note_contact("a", Event::Down(0), Some(internal));
++        f.cancel_active_contacts();
++        assert_eq!(f.active_outputs().next(), None);
++        f.note_contact("a", Event::Down(0), Some(internal));
++        f.set_dark(true);
++        assert_eq!(f.active_outputs().next(), None);
++    }
++
+     #[test]
+     fn screen_off_contact_stays_quarantined_after_power_button_wake() {
+         let mut f = Filter::default();
+diff --git a/compositor/src/bin/deniald/wayland_frontend/input.rs b/compositor/src/bin/deniald/wayland_frontend/input.rs
+index 786bcb6..8c0352c 100644
+--- a/compositor/src/bin/deniald/wayland_frontend/input.rs
++++ b/compositor/src/bin/deniald/wayland_frontend/input.rs
+@@ -2687,10 +2687,20 @@ fn process_input_event(
+             // The root fingerprint listener has its own read-only evdev stream.
+             // Only its bounded presentation or an explicit wake gesture/button
+             // may wake this panel; raw DOWN/MOTION must not expose the lock UI.
+-            if state
++            let suppressed = state
+                 .screen_off_touch
+-                .suppress(device.sysname(), touch, powered)
+-            {
++                .suppress(device.sysname(), touch, powered);
++            let routed_to = if suppressed || state.fingerprint.active() {
++                None
++            } else {
++                output_id
++            };
++            // Update terminal events even when a power transition quarantines
++            // this input. Only a routed Down can begin holding an output.
++            state
++                .screen_off_touch
++                .note_contact(device.sysname(), touch, routed_to);
++            if suppressed {
+                 return false;
+             }
+         }
+@@ -2828,6 +2838,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
+     // End direct-touch shortcut lifecycles before a seat-wide reset clears
+     // their shortcut owner; otherwise the window switcher cannot finish.
+     if reset.touch {
++        state.screen_off_touch.cancel_active_contacts();
+         super::input_deck::cancel_screen_gestures(state);
+         let actions = state
+             .wayland
+diff --git a/compositor/system-controls/src/idle_policy.rs b/compositor/system-controls/src/idle_policy.rs
+index 479a1b3..a0f91a9 100644
+--- a/compositor/system-controls/src/idle_policy.rs
++++ b/compositor/system-controls/src/idle_policy.rs
+@@ -607,6 +607,7 @@ struct PhoneScreen {
+     output: OutputId,
+     last_touch: Instant,
+     dpms_triggered: bool,
++    inhibited: bool,
+ }
+ 
+ #[derive(Debug)]
+@@ -678,6 +679,7 @@ impl IdlePolicy {
+             output,
+             last_touch: now,
+             dpms_triggered: false,
++            inhibited: false,
+         });
+         match (current, phone) {
+             (Some(output), None) if self.blanked_outputs.contains(&output) => {
+@@ -713,7 +715,10 @@ impl IdlePolicy {
+     ) -> Option<IdlePowerRequest> {
+         let timeout = self.configuration.dpms_timeout;
+         let phone = self.phone.as_mut()?;
+-        if inhibited {
++        let was_inhibited = std::mem::replace(&mut phone.inhibited, inhibited);
++        if inhibited || was_inhibited {
++            // Start a full idle interval when the last hold ends, even if
++            // the compositor was not otherwise running while it was held.
+             phone.last_touch = now;
+             phone.dpms_triggered = false;
+             return None;
+@@ -977,7 +982,7 @@ impl IdlePolicy {
+     /// polling; this deadline is the only timer it contributes.
+     pub fn next_deadline(&self) -> Option<Instant> {
+         let phone = self.phone.as_ref().and_then(|phone| {
+-            (!phone.dpms_triggered)
++            (!phone.dpms_triggered && !phone.inhibited)
+                 .then_some(self.configuration.dpms_timeout?)
+                 .map(|timeout| phone.last_touch + timeout)
+         });
+diff --git a/compositor/system-controls/src/idle_policy/tests.rs b/compositor/system-controls/src/idle_policy/tests.rs
+index f1d2d09..4d64762 100644
+--- a/compositor/system-controls/src/idle_policy/tests.rs
++++ b/compositor/system-controls/src/idle_policy/tests.rs
+@@ -1026,6 +1026,29 @@ fn phone_panel_idles_on_its_own_clock_beside_a_desk() {
+     assert_eq!(policy.evaluate_phone(later, true, true), None);
+ }
+ 
++#[test]
++fn releasing_a_phone_hold_starts_a_full_display_timeout() {
++    let start = Instant::now();
++    let timeout = Duration::from_secs(30);
++    let mut policy = IdlePolicy::default();
++    policy.configure(configuration(None, Some(timeout), None), start);
++    policy.set_phone_with_desk(Some(output(2)), start);
++    assert_eq!(policy.evaluate_phone(start, true, true), None);
++    let released = start + Duration::from_secs(38);
++    assert_eq!(policy.evaluate_phone(released, false, true), None);
++    assert_eq!(
++        policy.evaluate_phone(released + timeout - Duration::from_millis(1), false, true),
++        None
++    );
++    assert_eq!(
++        policy.evaluate_phone(released + timeout, false, true),
++        Some(IdlePowerRequest {
++            output: output(2),
++            powered: false,
++        })
++    );
++}
++
+ #[test]
+ fn desk_idle_leaves_the_phone_to_its_own_clock_and_never_suspends_while_lit() {
+     let now = Instant::now();
