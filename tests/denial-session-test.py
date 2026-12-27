@@ -24,7 +24,14 @@ class DenialSessionTest(unittest.TestCase):
         self.compatible.write_bytes(b"lenovo,wuji\0qcom,kaanapali\0")
         self.panel = board / "compatible"
         self.panel.write_bytes(b"lenovo,wuji-rm693a0-dvt2\0")
-        login = self.script("loginctl", 'printf "%s\\n" "$LOGIN_SERVICE"\n')
+        login = self.script(
+            "loginctl",
+            'case "$*" in\n'
+            '    *--property=Service*) printf "%s\\n" "$LOGIN_SERVICE" ;;\n'
+            '    *) printf "User=%s\\nActive=%s\\nRemote=%s\\nSeat=seat0\\nDesktop=gamescope\\nLockedHint=%s\\n" '
+            '"$(id -u)" "${GAME_ACTIVE:-yes}" "${GAME_REMOTE:-no}" "${GAME_LOCKED:-no}" ;;\n'
+            'esac\n',
+        )
         steam_language = self.work / "steam-language.py"
         steam_language.write_text('import os\nprint(os.environ["STEAM_LANGUAGE"])\n')
         steamos = self.script(
@@ -93,6 +100,29 @@ class DenialSessionTest(unittest.TestCase):
         self.assertEqual((self.work / "session.log").read_text().strip(),
                          "mobile|/usr/share/armada/denial/outputs.conf|")
         self.assertEqual((self.work / "switch.log").read_text(), "switch-to-game-mode\n")
+
+    def test_local_game_switch_starts_unlocked_once(self):
+        self.assertEqual(self.launch("--switch-from-game").returncode, 0)
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|"))
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))
+
+    def test_locked_remote_or_inactive_game_does_not_mark_switch(self):
+        marker = self.work / "armada-denial-game-switch"
+        for flags in ({"GAME_ACTIVE": "no"}, {"GAME_REMOTE": "yes"}, {"GAME_LOCKED": "yes"}):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.launch("--switch-from-game", **flags).returncode, 0)
+                self.assertFalse(marker.exists())
+
+    def test_unsuccessful_or_expired_switch_keeps_autologin_locked(self):
+        marker = self.work / "armada-denial-game-switch"
+        self.assertEqual(self.launch("--switch-from-game", SWITCH_STATUS="3").returncode, 3)
+        self.assertFalse(marker.exists())
+        marker.write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME) - 120))
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))
+        self.assertFalse(marker.exists())
 
     def test_wuji_composes_the_entire_scene_before_scanout(self):
         self.assertEqual(self.launch().returncode, 0)

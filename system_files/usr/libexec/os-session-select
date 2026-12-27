@@ -23,8 +23,11 @@ fi
 case "${1:-gamescope}" in
     desktop|plasma)
         selected=$("${steamosctl}" get-default-desktop-session 2>/dev/null) || selected=
-        if [[ "$selected" == armada-denial-mobile.desktop ]] &&
-                ! "${ARMADA_DENIAL_SESSION:-/usr/libexec/armada/armada-denial-session}" --available 2>/dev/null; then
+        if [[ "$selected" == armada-denial-mobile.desktop ]]; then
+            denial=${ARMADA_DENIAL_SESSION:-/usr/libexec/armada/armada-denial-session}
+            if "$denial" --available 2>/dev/null; then
+                exec "$denial" --switch-from-game
+            fi
             exec "${steamosctl}" switch-to-desktop-mode armada-plasma-mobile.desktop
         fi
         exec "${steamosctl}" switch-to-desktop-mode

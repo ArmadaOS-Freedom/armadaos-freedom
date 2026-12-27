@@ -14,7 +14,11 @@ fi
 EOF
 cat >"$work/denial" <<'EOF'
 #!/bin/bash
-[[ "$*" == --available && "${DENIAL_AVAILABLE:-0}" == 1 ]]
+case "$1" in
+    --available) [[ "${DENIAL_AVAILABLE:-0}" == 1 ]] ;;
+    --switch-from-game) printf '%s\n' "$*" >"$SELECT_LOG" ;;
+    *) exit 2 ;;
+esac
 EOF
 chmod 0755 "$work/steamosctl" "$work/denial"
 export SELECT_LOG="$work/log" ARMADA_STEAMOSCTL="$work/steamosctl" ARMADA_DENIAL_SESSION="$work/denial"
@@ -27,6 +31,6 @@ check() {
 }
 check 'switch-to-desktop-mode'
 check 'switch-to-desktop-mode' SELECTED_SESSION=armada-plasma.desktop
-check 'switch-to-desktop-mode' SELECTED_SESSION=armada-denial-mobile.desktop DENIAL_AVAILABLE=1
+check '--switch-from-game' SELECTED_SESSION=armada-denial-mobile.desktop DENIAL_AVAILABLE=1
 check 'switch-to-desktop-mode armada-plasma-mobile.desktop' SELECTED_SESSION=armada-denial-mobile.desktop
 printf '%s\n' 'Desktop choice tests passed'

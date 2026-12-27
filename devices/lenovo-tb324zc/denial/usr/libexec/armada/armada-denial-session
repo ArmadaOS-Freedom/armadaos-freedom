@@ -6,6 +6,8 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 
 
 DT = Path(os.environ.get("ARMADA_DT_ROOT", "/sys/firmware/devicetree/base"))
@@ -16,6 +18,7 @@ SYSTEMCTL = os.environ.get("ARMADA_DENIAL_SYSTEMCTL", "/usr/bin/systemctl")
 STEAMOSCTL = os.environ.get("ARMADA_STEAMOSCTL", "/usr/bin/steamosctl")
 STEAM_LANGUAGE = os.environ.get("ARMADA_DENIAL_STEAM_LANGUAGE", "/usr/lib/armada/plasma-locale.py")
 OUTPUT_CONFIG = "/usr/share/armada/denial/outputs.conf"
+GAME_SWITCH_TTL = 90
 
 
 def compatible(path, name):
@@ -43,6 +46,61 @@ def desktop_session():
         ).strip()
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def local_unlocked_game():
+    try:
+        output = subprocess.check_output(
+            [LOGINCTL, "show-session", os.environ.get("XDG_SESSION_ID", "self"),
+             "-p", "User", "-p", "Active", "-p", "Remote", "-p", "Seat",
+             "-p", "Desktop", "-p", "LockedHint"], text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    fields = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    return all(fields.get(key) == value for key, value in {
+        "User": str(os.getuid()), "Active": "yes", "Remote": "no", "Seat": "seat0",
+        "Desktop": "gamescope", "LockedHint": "no",
+    }.items())
+
+
+def game_switch_marker():
+    return Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-game-switch"
+
+
+def switch_from_game():
+    if not local_unlocked_game():
+        return switch("switch-to-desktop-mode")
+
+    marker = game_switch_marker()
+    with tempfile.NamedTemporaryFile(mode="w", dir=marker.parent, delete=False) as pending:
+        stamp = Path(pending.name)
+        try:
+            pending.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
+            pending.flush()
+            stamp.replace(marker)
+        finally:
+            stamp.unlink(missing_ok=True)
+    status = 1
+    try:
+        status = switch("switch-to-desktop-mode")
+        return status
+    finally:
+        if status:
+            marker.unlink(missing_ok=True)
+
+
+def start_locked(service):
+    # The switch marker is valid once and stays in the user's runtime directory.
+    marker = game_switch_marker()
+    try:
+        stamp = marker.read_text(encoding="ascii")
+        marker.unlink()
+        age = time.clock_gettime(time.CLOCK_BOOTTIME) - float(stamp)
+        switched = 0 <= age <= GAME_SWITCH_TTL
+    except (OSError, ValueError):
+        switched = False
+    return service != "sddm" and not (service == "sddm-autologin" and switched)
 
 
 def clear_old_display():
@@ -90,7 +148,7 @@ def run_compositor(lock, service):
     os.environ["DENIAL_PLANES"] = "off"
     os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
     command = [LAUNCHER]
-    if service != "sddm":
+    if start_locked(service):
         command.append("--start-locked")
 
     child = subprocess.Popen(command)
@@ -165,9 +223,11 @@ def return_to_game(lock):
 def main(args):
     if args == ["--available"]:
         return 0 if available() else 1
-    if args not in ([], ["--return-to-game-mode"]):
+    if args not in ([], ["--return-to-game-mode"], ["--switch-from-game"]):
         return 2
     try:
+        if args == ["--switch-from-game"]:
+            return switch_from_game()
         path = Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-session.lock"
         if args:
             with path.open("r+") as lock:
