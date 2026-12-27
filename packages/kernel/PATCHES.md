@@ -1,7 +1,15 @@
 # Patches
 
 The original series targets Linux 7.2.6. The [Linux 7.4 queues](patches/7.4/)
-reuse unchanged files from this catalogue. Each queue documents its own
+reuse unchanged files from this catalogue. The common queue follows the driver and its DT matches, including fallback
+compatibles. Elden and Baldur share AW86937 haptics, the NT36536 touchscreen
+and the ath12k range-scan fixes. Keep shared QMP, DisplayPort and clock
+error handling available in standalone builds. The SM8650 LPASS LPI driver also binds via a
+fallback on SM8750 and Kaanapali. Linux 7.4 already has PMIC5 Gen3 ADC, the
+shared SDAM interrupt and the auxiliary thermal driver. Only the Baldur queue
+adds support for the PMK8850 Gen4 ADC.
+
+Each queue documents its own
 new and rebased patches in the PATCHES.md next to its series.
 
 ## Building a kernel

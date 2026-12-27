@@ -72,4 +72,3 @@
 0744-ASoC-qcom-q6apm-four-speakers.patch
 7.4/tb710fu/0745-ASoC-dt-bindings-qcom-sm8250-add-tb710fu-card.patch
 7.4/tb710fu/0746-ASoC-qcom-sc8280xp-add-tb710fu-card.patch
-0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
