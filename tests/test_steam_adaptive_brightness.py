@@ -61,6 +61,10 @@ class AdaptiveBrightnessTests(unittest.TestCase):
         self.assertEqual(self.write.call_count, 2)
 
 
+class ProbeError(Exception):
+    message = "GetAll timed out"
+
+
 class SensorStartupTests(unittest.TestCase):
     def setUp(self):
         self.owner = ":1.2"
@@ -74,13 +78,22 @@ class SensorStartupTests(unittest.TestCase):
         proxy.get_name_owner.side_effect = lambda: self.owner
         proxy.get_cached_property.side_effect = self.cache.get
         proxy.set_cached_property.side_effect = self.cache.__setitem__
-        proxy.call_sync.return_value.unpack.side_effect = lambda: (self.live.copy(),)
-        self.read = proxy.call_sync
+        self.proxy = proxy
+        self.read = proxy.call
+        gio = Mock()
+        gio.Cancellable.side_effect = Mock
         glib = Mock()
+        glib.Error = ProbeError
         glib.Variant.side_effect = lambda _signature, value: value
         glib.timeout_add.side_effect = self.schedule
         glib.source_remove.side_effect = self.pending.pop
-        brightness.watch_sensor(proxy, lambda: self.states.append(self.cache.copy()), Mock(), glib)
+        brightness.watch_sensor(proxy, lambda: self.states.append(self.cache.copy()), gio, glib)
+
+    def reply(self, index=-1, error=None):
+        callback, request = self.read.call_args_list[index].args[-2:]
+        self.proxy.call_finish.side_effect = error
+        self.proxy.call_finish.return_value.unpack.return_value = (self.live.copy(),)
+        callback(self.proxy, Mock(), request)
 
     def schedule(self, delay, callback):
         self.assertFalse(self.pending)
@@ -100,9 +113,38 @@ class SensorStartupTests(unittest.TestCase):
         self.assertFalse(self.pending)
         self.replace(":1.3")
         self.pending.pop(1)()
+        self.reply()
         self.live.update(HasAmbientLight=True, LightLevelUnit="lux", LightLevel=42.0)
         self.pending.pop(1)()
+        self.reply()
         self.assertEqual(self.states[-1], self.live)
+        self.assertFalse(self.pending)
+
+    def test_timeout_retries_without_overlapping_probes(self):
+        self.replace(":1.3")
+        self.pending.pop(1)()
+        self.proxy.call_sync.assert_not_called()
+        self.assertEqual(self.read.call_args.args[3], 1000)
+        self.signals["g-properties-changed"](None, None, [])
+        self.assertFalse(self.pending)
+        self.reply(error=ProbeError())
+        self.assertTrue(self.pending)
+
+    def test_old_reply_cannot_replace_new_owner_or_ready_signal(self):
+        self.replace(":1.3")
+        self.pending.pop(1)()
+        first = self.read.call_args.args[4]
+        self.replace(":1.4")
+        first.cancel.assert_called_once()
+        self.pending.pop(1)()
+        self.live.update(HasAmbientLight=True, LightLevel=1.0)
+        self.reply(index=0)
+        self.assertFalse(self.cache["HasAmbientLight"])
+        self.cache.update(HasAmbientLight=True, LightLevel=42.0)
+        self.signals["g-properties-changed"](None, None, [])
+        self.read.call_args.args[4].cancel.assert_called_once()
+        self.reply()
+        self.assertEqual(self.cache["LightLevel"], 42.0)
         self.assertFalse(self.pending)
 
     def test_stop_probing_when_owner_disappears_or_signal_arrives(self):
@@ -122,7 +164,8 @@ class SensorStartupTests(unittest.TestCase):
             if not self.pending:
                 break
             self.pending.pop(1)()
-        self.assertGreater(self.read.call_count, 0)
+            self.reply()
+        self.assertEqual(self.read.call_count, len(brightness.DISCOVERY_DELAYS_MS))
         self.assertFalse(self.pending)
         self.assertFalse(self.states[-1]["HasAmbientLight"])
 
