@@ -1,0 +1,124 @@
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Sat, 26 Sep 2026 01:28:20 +0000
+Subject: [PATCH] ASoC: qcom: baldur: preserve playback and microphone board settings
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retain the two board settings needed on Linux 7.4 from the audio series
+(0034, 0035 and 0037) in tb323fu-linux at
+11a25bf89b65fff48112a91a0b25bc247e7736d8.
+
+- sc8280xp: opt into S32_LE on the MI2S backends with the board's
+  qcom,mi2s-s32le property.  The AW882xx amplifiers are tuned for
+  32-bit slots (64 fs BCLK); at S16_LE their boost converter never
+  reports finished and the driver refuses to start them.  The front
+  end stays S16_LE and the DSP converts.
+- lpass-tx-macro: replay the optional qcom,dec-tuning-reg-values pairs
+  into each decimator's 0x800 + 0x80 * n filter block at PRE_PMU.
+  The block is outside the regmap and is lost with the LPASS power,
+  so it is written on every enable.  Existing regmap, PM and mux
+  handling is unchanged.
+
+Linux 7.4 already tracks each WCD939x channel's mask, and 0073 resolves
+the headphone channel ID for HiFi PCM before selecting that mask.
+---
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -111,6 +111,7 @@
+ 	struct clk *i2s_clk;
+ 	int mi2s_clk_count;
+ 	bool jack_setup;
++	bool mi2s_s32;
+ };
+ 
+ static const struct sc8280xp_dai_data *
+@@ -349,6 +350,7 @@
+ 				     struct snd_pcm_hw_params *params)
+ {
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_interval *rate = hw_param_interval(params,
+ 					SNDRV_PCM_HW_PARAM_RATE);
+ 	struct snd_interval *channels = hw_param_interval(params,
+@@ -366,6 +368,14 @@
+ 	case TX_CODEC_DMA_TX_3:
+ 		channels->min = 1;
+ 		break;
++	case PRIMARY_MI2S_RX ... QUATERNARY_MI2S_TX:
++	case QUINARY_MI2S_RX ... QUINARY_MI2S_TX:
++		/* amplifiers set up for 32-bit slots (64 fs BCLK) */
++		if (data->mi2s_s32) {
++			snd_mask_none(fmt);
++			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
++		}
++		break;
+ 	default:
+ 		break;
+ 	}
+@@ -634,6 +644,7 @@
+ 		return dev_err_probe(dev, PTR_ERR(data->i2s_clk), "unable to get i2s clock\n");
+ 
+ 	card->driver_name = data->priv->driver_name;
++	data->mi2s_s32 = of_property_read_bool(dev->of_node, "qcom,mi2s-s32le");
+ 	sc8280xp_add_be_ops(card);
+ 	return devm_snd_soc_register_card(dev, card);
+ }
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -108,6 +108,7 @@
+ #define CDC_TX0_TX_PATH_SEC5		(0x0424)
+ #define CDC_TX0_TX_PATH_SEC6		(0x0428)
+ #define CDC_TX0_TX_PATH_SEC7		(0x042C)
++#define CDC_TXn_TUNING_BLOCK(n)		(0x0800 + 0x80 * (n))
+ #define CDC_TX0_MBHC_CTL_EN_MASK	BIT(6)
+ #define CDC_TX1_TX_PATH_CTL		(0x0480)
+ #define CDC_TX1_TX_PATH_CFG0		(0x0484)
+@@ -286,6 +287,9 @@
+ 	int dec_mode[NUM_DECIMATORS];
+ 	struct lpass_macro *pds;
+ 	bool bcs_clk_en;
++	void __iomem *base;
++	u32 *dec_tuning;
++	int dec_tuning_n;
+ };
+ #define to_tx_macro(_hw) container_of(_hw, struct tx_macro, hw)
+ 
+@@ -929,6 +933,15 @@
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
++		/*
++		 * Board tuning of the decimator's filter block (0x800 + 0x80 * n),
++		 * outside the regmap and lost with the LPASS power, so written on
++		 * every enable.  Pairs of <offset value> within the block.
++		 */
++		for (int i = 0; i + 1 < tx->dec_tuning_n; i += 2)
++			writel(tx->dec_tuning[i + 1],
++			       tx->base + CDC_TXn_TUNING_BLOCK(decimator) +
++			       tx->dec_tuning[i]);
+ 		adc_mux_reg = CDC_TX_INP_MUX_ADC_MUXn_CFG1(decimator);
+ 		if (snd_soc_component_read(component, adc_mux_reg) & SWR_MIC) {
+ 			adc_reg = CDC_TX_INP_MUX_ADC_MUXn_CFG0(decimator);
+@@ -2304,6 +2317,19 @@
+ 		}
+ 	}
+ 
++	tx->base = base;
++	ret = of_property_count_u32_elems(np, "qcom,dec-tuning-reg-values");
++	if (ret > 0 && !(ret % 2)) {
++		tx->dec_tuning = devm_kcalloc(dev, ret, sizeof(u32), GFP_KERNEL);
++		if (!tx->dec_tuning) {
++			ret = -ENOMEM;
++			goto err;
++		}
++		tx->dec_tuning_n = ret;
++		of_property_read_u32_array(np, "qcom,dec-tuning-reg-values",
++					   tx->dec_tuning, ret);
++	}
++
+ 	tx->regmap = devm_regmap_init_mmio(dev, base, &tx_regmap_config);
+ 	if (IS_ERR(tx->regmap)) {
+ 		ret = PTR_ERR(tx->regmap);
