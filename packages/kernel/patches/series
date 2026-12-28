@@ -291,6 +291,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
 0169-arm64-dts-qcom-kaanapali-add-the-second-DSI-controll.patch
 0170-drm-panel-nt36523-add-DSC-and-the-Lenovo-TB323FU-CSO.patch
+0170a-drm-panel-nt36523-baldur-report-the-panel-physical-size.patch
 0171-backlight-aw99706-replay-board-registers-after-the-H.patch
 0172-iommu-arm-smmu-qcom-kaanapali-MDSS-identity-domain.patch
 0173-drm-panel-nt36523-baldur-CSOT-60-and-30-Hz-modes.patch
