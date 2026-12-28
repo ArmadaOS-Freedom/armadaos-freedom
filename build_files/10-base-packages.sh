@@ -118,6 +118,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
 dnf5 -y install --setopt=install_weak_deps=False \
     e2fsprogs \
     erofs-utils \
+    device-mapper \
     /packages/iio-sensor-proxy/libssc-[0-9]*.aarch64.rpm \
     /packages/iio-sensor-proxy/iio-sensor-proxy-[0-9]*.aarch64.rpm \
     /packages/hexagonrpc/hexagonrpc-[0-9]*.aarch64.rpm

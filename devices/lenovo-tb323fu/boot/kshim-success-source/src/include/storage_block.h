@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef KSHIM_STORAGE_BLOCK_H
 #define KSHIM_STORAGE_BLOCK_H
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +31,11 @@ struct kshim_partition {
     uint64_t last_lba; /* inclusive */
     uint8_t uuid[16]; /* canonical RFC 4122 byte order */
 };
+struct kshim_gpt_identity {
+    uint32_t header_crc; /* CRC of the complete logical block, including padding. */
+    uint32_t entries_crc;
+    uint8_t disk_uuid[16];
+};
 #define KSHIM_STORAGE_SCRATCH_BYTES 8192u
 /* All callbacks return zero on success. A nonzero result becomes IO. */
 int kshim_block_read(const struct kshim_blockdev *, uint64_t, uint32_t, void *);
@@ -45,4 +51,9 @@ int kshim_gpt_find_backup(const struct kshim_blockdev *, struct kshim_partition 
  * UTF-16LE partition name ARMADA_BOOT (the Linux boot partition). */
 int kshim_gpt_find_linux_boot(const struct kshim_blockdev *, struct kshim_partition *,
                               void *scratch, size_t scratch_bytes);
+/* Read-only check of the stock userdata entry in either validated GPT copy.
+ * Selecting the secondary copy explicitly never falls back to the primary. */
+int kshim_gpt_find_userdata(const struct kshim_blockdev *, bool secondary,
+                           struct kshim_partition *, struct kshim_gpt_identity *,
+                           void *scratch, size_t scratch_bytes);
 #endif

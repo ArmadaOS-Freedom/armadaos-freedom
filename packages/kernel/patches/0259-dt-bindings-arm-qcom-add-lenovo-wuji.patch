@@ -1,0 +1,15 @@
+Subject: [PATCH] dt-bindings: arm: qcom: Add Lenovo Legion Y700 Wuji
+
+The TB324ZC is Lenovo's Kaanapali tablet with cellular connectivity.
+Identify it independently from the Wi-Fi-only Baldur board.
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -374,5 +374,6 @@
+       - items:
+           - enum:
++              - lenovo,wuji
+               - qcom,kaanapali-mtp
+               - qcom,kaanapali-qrd
+           - const: qcom,kaanapali

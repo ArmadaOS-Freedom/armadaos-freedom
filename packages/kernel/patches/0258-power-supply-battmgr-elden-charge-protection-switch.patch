@@ -4,8 +4,8 @@ The Lenovo stock charger driver uses BATT_CHG_CTRL_EN as a separate
 battery property to enable and disable charge protection. Writing the
 generic thresholds alone can leave the battery charging past the
 reported limit on TB322FC. Expose charge_control_en on Elden, Baldur
-and TB710FU so userspace can toggle protection without programming the
-thresholds. TB710FU's stock qti_battery_charger reads and writes the
+TB710FU, and Wuji so userspace can toggle protection without programming
+the thresholds. TB710FU's stock qti_battery_charger reads and writes the
 same battery property (24) for its charge_control_en attribute.
 
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
@@ -87,13 +87,14 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
  		case BATT_CHG_CTRL_START_THR:
  			battmgr->info.charge_ctrl_start = le32_to_cpu(resp->intval.value);
  			break;
-@@ -1984,6 +2039,10 @@
+@@ -1984,6 +2039,11 @@
  
  	psy_cfg.drv_data = battmgr;
  	psy_cfg.fwnode = dev_fwnode(&adev->dev);
 +	if (of_machine_is_compatible("lenovo,elden") ||
 +	    of_machine_is_compatible("lenovo,baldur") ||
-+	    of_machine_is_compatible("lenovo,tb710fu"))
++	    of_machine_is_compatible("lenovo,tb710fu") ||
++	    of_machine_is_compatible("lenovo,wuji"))
 +		psy_cfg.attr_grp = qcom_battmgr_lenovo_battery_groups;
  
  	psy_cfg_supply.drv_data = battmgr;

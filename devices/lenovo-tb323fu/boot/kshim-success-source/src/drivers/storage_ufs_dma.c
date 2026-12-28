@@ -185,9 +185,7 @@ bool kshim_ufs_dma_is_identity(const struct storage_probe_snapshot *snapshot,
         (STORAGE_PROBE_VALID_UFS | STORAGE_PROBE_VALID_SMMU_IDS |
          STORAGE_PROBE_VALID_SMMU_LAYOUT))
         return false;
-    if (snapshot->board != DEVICE_BOARD_TB323FU &&
-        snapshot->board != DEVICE_BOARD_TB322FC &&
-        snapshot->board != DEVICE_BOARD_TB710FU)
+    if (!storage_probe_board_supported(snapshot->board))
         return false;
     if (snapshot->entry_count > STORAGE_PROBE_MAX_ENTRIES)
         return false;

@@ -6,7 +6,7 @@ BindsTo=gamescope-session-plus@steam.service
 ConditionPathExists=/run/armada-steam-guard/ready
 
 [Service]
-ExecCondition=/usr/bin/grep -azFxq -e lenovo,elden -e lenovo,baldur /sys/firmware/devicetree/base/compatible
+ExecCondition=/usr/bin/grep -azFxq -e lenovo,elden -e lenovo,baldur -e lenovo,wuji /sys/firmware/devicetree/base/compatible
 ExecStart=/usr/bin/python3 /usr/libexec/armada/armada-steam-adaptive-brightness
 Restart=on-failure
 RestartSec=3

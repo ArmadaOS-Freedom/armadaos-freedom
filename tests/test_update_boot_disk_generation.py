@@ -160,7 +160,7 @@ class BootDiskGenerationBoardTests(unittest.TestCase):
 
     def test_board_ids_follow_the_capability_table(self):
         self.assertEqual(
-            dict(boot_disk_generation._MODEL_BOARD), {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3})
+            dict(boot_disk_generation._MODEL_BOARD), {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3, "TB324ZC": 4})
         self.assertEqual(set(boot_disk_generation._MODEL_BOARD), set(models.DISK_BOOT_MODELS))
 
     def test_every_disk_boot_model_stages_and_verifies_its_own_board(self):

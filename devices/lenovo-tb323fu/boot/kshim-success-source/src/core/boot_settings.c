@@ -53,6 +53,7 @@ static bool detected_valid(enum device_board board)
     case DEVICE_BOARD_TB322FC:
     case DEVICE_BOARD_TB323FU:
     case DEVICE_BOARD_TB710FU:
+    case DEVICE_BOARD_TB324ZC:
         return true;
     default:
         return false;
@@ -95,9 +96,8 @@ int boot_settings_effective_board(const struct boot_settings *settings,
         return BOOT_SETTINGS_INVALID;
     }
 
-    /* The manual choices only disambiguate the two Y700 generations that
-     * share one boot image; they never retarget a detected TB710FU. */
-    if (detected == DEVICE_BOARD_TB710FU) {
+    /* Only the legacy shared Gen4/Gen5 image allows manual disambiguation. */
+    if (detected == DEVICE_BOARD_TB710FU || detected == DEVICE_BOARD_TB324ZC) {
         *out = detected;
         return BOOT_SETTINGS_OK;
     }

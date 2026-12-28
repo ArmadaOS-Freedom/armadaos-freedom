@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build a 4 MiB Manifest runtime from any capability profile, without UEFI."""
 import argparse
+from collections import deque
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 def main():
@@ -26,8 +28,14 @@ def main():
                        "-DKSHIM_UEFI_PAYLOAD=", "-DCMAKE_BUILD_TYPE=Release"]),
         ("build", ["cmake", "--build", out, "-j", str(args.jobs)]),
     ):
-        with (out / (label + ".log")).open("w") as log:
-            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+        log_path = out / (label + ".log")
+        try:
+            with log_path.open("w") as log:
+                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+        except subprocess.CalledProcessError:
+            with log_path.open() as log:
+                sys.stderr.writelines(deque(log, maxlen=100))
+            raise
     binary = out / "kShimC.bin"
     if binary.stat().st_size != 0x400000:
         raise ValueError("Manifest runtime must occupy exactly 4 MiB")

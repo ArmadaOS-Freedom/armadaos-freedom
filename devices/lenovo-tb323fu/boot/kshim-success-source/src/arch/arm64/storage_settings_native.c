@@ -26,8 +26,12 @@ static struct kshim_ufs_ops Ops={
  * ARMADA_BACKUP descriptor carrying their board id. */
 static bool native_board(uint32_t board)
 {
-    return board==DEVICE_BOARD_TB322FC || board==DEVICE_BOARD_TB323FU ||
-           board==DEVICE_BOARD_TB710FU;
+#if CONFIG_KSHIM_TB324ZC_DISK_BOOT
+    return board == DEVICE_BOARD_TB324ZC;
+#else
+    return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
+           board == DEVICE_BOARD_TB710FU;
+#endif
 }
 static int preflight(void *ctx,uint64_t *physical)
 {
@@ -70,6 +74,8 @@ int storage_settings_native_open(enum device_board actual_board,
 }
 int storage_settings_native_note_boot(uint32_t target)
 {
+    if (Backend.board == DEVICE_BOARD_TB324ZC)
+        return KSHIM_STORAGE_NOT_FOUND;
     struct kshim_settings_session *s=&Backend.settings;
     if (target<1 || target>3) return KSHIM_STORAGE_ARG;
     if (!kshim_ufs_settings_handoff_safe(&Backend)) return KSHIM_UFS_QUARANTINED;
@@ -107,7 +113,8 @@ int storage_settings_native_export(void *fdt)
 }
 bool storage_settings_native_ab_supported(void)
 {
-    return Backend.preflight && native_board(Backend.board)
+    return Backend.board != DEVICE_BOARD_TB324ZC &&
+        Backend.preflight && native_board(Backend.board)
         && kshim_ufs_settings_handoff_safe(&Backend);
 }
 static int ab_transaction(struct kshim_ab_status *status,bool change,

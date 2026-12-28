@@ -23,8 +23,8 @@ from its vendor devicetree so the sensor hub can load physical sensor drivers.
 fw/ is extracted again when the slot, the dsp partition or the vendor sensor
 files change; a stamp records what it was made from. Every copy is checked
 against the source listing before it replaces the previous one. Each invocation
-is restricted to its corresponding board. Elden is selected with --elden,
-and Baldur with --baldur.
+is restricted to its corresponding board. Elden, Baldur and Wuji use --elden, --baldur and --wuji respectively.
+Wuji uses a read-only device-mapper view of the vendor extents.
 """
 
 import hashlib
@@ -36,10 +36,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 
 MODEL = b'lenovo,tb710fu'
 ELDEN_MODEL = b'lenovo,elden'
 BALDUR_MODEL = b'lenovo,baldur'
+WUJI_MODEL = b'lenovo,wuji'
 BALDUR_SOCINFO = {
     'soc_id': '661\n',
     'revision': '2.0\n',
@@ -49,6 +51,12 @@ BALDUR_SOCINFO = {
     'platform_version': '131072\n',
     'platform_subtype_id': '0\n',
     'platform_subtype': 'Default\n',
+}
+WUJI_SOCINFO = {
+    **BALDUR_SOCINFO,
+    'soc_id': '660\n',
+    'machine': 'CANOE\n',
+    'platform_subtype': 'QRD\n',
 }
 DT_COMPATIBLE = os.environ.get('TB710FU_DT_COMPATIBLE',
                                '/sys/firmware/devicetree/base/compatible')
@@ -193,8 +201,8 @@ def lp_tables(meta):
     return entries, extents
 
 
-def lp_partition_extent(super_path, name, metadata_slot):
-    """Byte offset and size of a dynamic partition stored in one linear extent.
+def lp_partition_extents(super_path, name, metadata_slot, single=False):
+    """Ordered byte ranges of a dynamic partition stored on super.
 
     Like liblp, the backup copy of the slot's metadata is used when the
     primary copy cannot be read or does not validate.
@@ -226,16 +234,45 @@ def lp_partition_extent(super_path, name, metadata_slot):
     for raw, _, first, count, _ in entries:
         if raw.rstrip(b'\0').decode('ascii', 'replace') != name:
             continue
-        if count != 1 or first >= len(extents):
+        if single and (count != 1 or first >= len(extents)):
             raise PrepareError('%s is not one extent (%d)' % (name, count))
-        sectors, target, sector, source = extents[first]
-        if target != LP_TARGET_LINEAR or source != 0:
-            raise PrepareError(name + ' is not a linear extent of super')
-        offset, length = sector * LP_SECTOR, sectors * LP_SECTOR
-        if offset + length > size:
-            raise PrepareError(name + ' extends past super')
-        return offset, length
+        if not count or first + count > len(extents):
+            raise PrepareError('%s has an invalid extent range' % name)
+        ranges = []
+        for sectors, target, sector, source in extents[first:first + count]:
+            if target != LP_TARGET_LINEAR or source != 0 or not sectors:
+                raise PrepareError(name + ' is not a linear extent of super')
+            offset, length = sector * LP_SECTOR, sectors * LP_SECTOR
+            if offset + length > size:
+                raise PrepareError(name + ' extends past super')
+            ranges.append((offset, length))
+        return ranges
     raise PrepareError('no dynamic partition ' + name)
+
+
+def lp_partition_extent(super_path, name, metadata_slot):
+    return lp_partition_extents(super_path, name, metadata_slot, single=True)[0]
+
+
+@contextmanager
+def linear_vendor_view(super_path, ranges):
+    device = os.stat(super_path)
+    if not stat.S_ISBLK(device.st_mode):
+        raise PrepareError('the vendor mapping requires a block device')
+    source = '%d:%d' % (os.major(device.st_rdev), os.minor(device.st_rdev))
+    start = 0
+    entries = []
+    for offset, length in ranges:
+        sectors = length // LP_SECTOR
+        entries.append('%d %d linear %s %d' % (start, sectors, source, offset // LP_SECTOR))
+        start += sectors
+    name = 'armada-wuji-ssc-%d' % os.getpid()
+    subprocess.run(['dmsetup', 'create', name, '--readonly', '--table', '\n'.join(entries)],
+                   check=True)
+    try:
+        yield '/dev/mapper/' + name
+    finally:
+        subprocess.run(['dmsetup', 'remove', '--retry', name], check=True)
 
 
 def file_sha256(path):
@@ -373,16 +410,27 @@ def vendor_sensor_files(super_path, offset):
     return files
 
 
-def vendor_ext4_sensor_files(super_path, offset, size, state):
+@contextmanager
+def vendor_ext4_view(super_path, offset, size):
+    if offset is None:
+        yield super_path
+        return
     loop = subprocess.check_output(
         [LOSETUP, '--find', '--show', '--read-only', '--offset', str(offset),
          '--sizelimit', str(size), super_path], text=True).strip()
     try:
+        yield loop
+    finally:
+        subprocess.run([LOSETUP, '--detach', loop], check=True)
+
+
+def vendor_ext4_sensor_files(super_path, offset, size, state):
+    with vendor_ext4_view(super_path, offset, size) as device:
         config_root = '/etc/sensors'
         with tempfile.TemporaryDirectory(prefix='.vendor-', dir=state) as tmp:
-            config = debugfs_rdump(loop, config_root + '/config', tmp)
+            config = debugfs_rdump(device, config_root + '/config', tmp)
             registry_config = os.path.join(tmp, 'sns_reg.conf')
-            debugfs(loop, 'dump %s/sns_reg_config %s' % (config_root, registry_config))
+            debugfs(device, 'dump %s/sns_reg_config %s' % (config_root, registry_config))
             with open(registry_config, 'rb') as source:
                 files = {'sns_reg.conf': source.read()}
             if not files['sns_reg.conf']:
@@ -393,18 +441,14 @@ def vendor_ext4_sensor_files(super_path, offset, size, state):
                     with open(path, 'rb') as source:
                         files['config/' + os.path.relpath(path, config)] = source.read()
             return files
-    finally:
-        subprocess.run([LOSETUP, '--detach', loop], check=True)
+
 
 
 def vendor_ext4_adsp_files(super_path, offset, size, state):
     """Vendor RFSA libraries, keyed by path below fw/dsp/adsp."""
-    loop = subprocess.check_output(
-        [LOSETUP, '--find', '--show', '--read-only', '--offset', str(offset),
-         '--sizelimit', str(size), super_path], text=True).strip()
-    try:
+    with vendor_ext4_view(super_path, offset, size) as device:
         with tempfile.TemporaryDirectory(prefix='.rfsa-', dir=state) as tmp:
-            root = debugfs_rdump(loop, '/lib/rfsa/adsp', tmp)
+            root = debugfs_rdump(device, '/lib/rfsa/adsp', tmp)
             files = {}
             for parent, _, names in os.walk(root):
                 for name in names:
@@ -412,8 +456,6 @@ def vendor_ext4_adsp_files(super_path, offset, size, state):
                     with open(path, 'rb') as source:
                         files[os.path.relpath(path, root)] = source.read()
             return files
-    finally:
-        subprocess.run([LOSETUP, '--detach', loop], check=True)
 
 
 def files_sha256(files):
@@ -520,10 +562,11 @@ def copy_registry(registry, persist):
 
 
 def main(args):
-    if args not in ([], ['--elden'], ['--baldur']):
-        raise PrepareError('usage: tb710fu-sensors-prepare [--elden|--baldur]')
-    model = (ELDEN_MODEL if args == ['--elden'] else
-             BALDUR_MODEL if args == ['--baldur'] else MODEL)
+    models = {(): MODEL, ('--elden',): ELDEN_MODEL, ('--baldur',): BALDUR_MODEL,
+              ('--wuji',): WUJI_MODEL}
+    model = models.get(tuple(args))
+    if model is None:
+        raise PrepareError('usage: tb710fu-sensors-prepare [--elden|--baldur|--wuji]')
     if not model_matches(model):
         log('skip: not ' + model.decode())
         return 0
@@ -532,6 +575,7 @@ def main(args):
         MODEL: '/var/lib/tb710fu-sensors',
         ELDEN_MODEL: '/var/lib/tb322fc-sensors',
         BALDUR_MODEL: '/var/lib/tb323fu-sensors',
+        WUJI_MODEL: '/var/lib/tb324zc-sensors',
     }
     default_state = state_defaults[model]
     state = os.environ.get('ARMADA_SSC_STATE', os.environ.get('TB710FU_SENSORS_STATE', default_state))
@@ -541,27 +585,35 @@ def main(args):
     slot = active_slot()
     dsp = partition('dsp_' + slot)
     super_path = partition('super')
-    vendor_offset, vendor_size = lp_partition_extent(super_path, 'vendor_' + slot,
-                                                     0 if slot == 'a' else 1)
-    # The vendor sensor files are small; read them every time so the stamp
-    # covers their contents, not only the image they came from.
-    filesystem = vendor_filesystem(super_path, vendor_offset)
-    if filesystem == 'erofs':
-        sensor_files = vendor_sensor_files(super_path, vendor_offset)
-    elif filesystem == 'ext4' and model in (ELDEN_MODEL, BALDUR_MODEL):
-        sensor_files = vendor_ext4_sensor_files(super_path, vendor_offset, vendor_size, state)
+    vendor_name = 'vendor_' + slot
+    metadata_slot = 0 if slot == 'a' else 1
+    if model == WUJI_MODEL:
+        ranges = lp_partition_extents(super_path, vendor_name, metadata_slot)
+        with linear_vendor_view(super_path, ranges) as vendor:
+            if vendor_filesystem(vendor, 0) != 'ext4':
+                raise PrepareError('Wuji vendor filesystem is not ext4')
+            sensor_files = vendor_ext4_sensor_files(vendor, None, None, state)
+            adsp_files = vendor_ext4_adsp_files(vendor, None, None, state)
+        socinfo = WUJI_SOCINFO
     else:
-        raise PrepareError('vendor is not erofs (%s)' % filesystem)
-    adsp_files = vendor_ext4_adsp_files(super_path, vendor_offset, vendor_size, state) \
-        if model == BALDUR_MODEL else {}
-    socinfo = BALDUR_SOCINFO if model == BALDUR_MODEL else {}
+        vendor_offset, vendor_size = lp_partition_extent(super_path, vendor_name, metadata_slot)
+        filesystem = vendor_filesystem(super_path, vendor_offset)
+        if filesystem == 'erofs':
+            sensor_files = vendor_sensor_files(super_path, vendor_offset)
+        elif filesystem == 'ext4' and model in (ELDEN_MODEL, BALDUR_MODEL):
+            sensor_files = vendor_ext4_sensor_files(super_path, vendor_offset, vendor_size, state)
+        else:
+            raise PrepareError('vendor is not erofs (%s)' % filesystem)
+        adsp_files = vendor_ext4_adsp_files(super_path, vendor_offset, vendor_size, state) \
+            if model == BALDUR_MODEL else {}
+        socinfo = BALDUR_SOCINFO if model == BALDUR_MODEL else {}
     stamp = {
         'version': STAMP_VERSION,
         'slot': slot,
         'dsp_sha256': file_sha256(dsp),
         'vendor_sensors_sha256': files_sha256(sensor_files),
     }
-    if model == BALDUR_MODEL:
+    if socinfo:
         stamp.update({
             'vendor_adsp_sha256': files_sha256(adsp_files),
             'socinfo_sha256': files_sha256({name: text.encode() for name, text in socinfo.items()}),

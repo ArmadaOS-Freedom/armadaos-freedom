@@ -10,7 +10,7 @@
 # matrix here.
 if [[ -z "${ORIENTATION:-}" ]]; then
     case "${ARMADA_DEVICE_ID:-}" in
-        lenovo-tb322fc|lenovo-tb323fu)
+        lenovo-tb322fc|lenovo-tb323fu|lenovo-tb324zc)
             ORIENTATION="${ARMADA_PANEL_ORIENTATION:-right}"
             ;;
     esac

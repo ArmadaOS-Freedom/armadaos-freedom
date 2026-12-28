@@ -3,6 +3,7 @@
 #include <config.h>
 #endif
 #include <storage_ufs_read_probe.h>
+#include <device_info.h>
 #include <string.h>
 
 /* Read-only diagnostic sequence: NOP, capacity, backup-GPT lookup, then one
@@ -100,6 +101,31 @@ static int partition_geometry(const struct kshim_partition *p,
     if (span * block_size != ARMADA_PARTITION_BYTES) return KSHIM_STORAGE_FORMAT;
     return 0;
 }
+static int check_stock_gpt(const struct kshim_blockdev *block, void *scratch,
+                           size_t scratch_size, struct kshim_ufs_read_report *r)
+{
+    struct kshim_partition primary, secondary;
+    struct kshim_gpt_identity a, b;
+    int rc = kshim_gpt_find_userdata(block, false, &primary, &a, scratch, scratch_size);
+    if (rc)
+        return rc;
+    r->header_crc = a.header_crc;
+    r->gpt_table_crc = a.entries_crc;
+    r->first_lba = primary.first_lba;
+    r->last_lba = primary.last_lba;
+    memcpy(r->partition_uuid, primary.uuid, sizeof(r->partition_uuid));
+    rc = kshim_gpt_find_userdata(block, true, &secondary, &b, scratch, scratch_size);
+    if (rc)
+        return rc;
+    r->tail_crc = b.header_crc;
+    if (a.entries_crc != b.entries_crc || memcmp(a.disk_uuid, b.disk_uuid, sizeof(a.disk_uuid)) ||
+        primary.first_lba != secondary.first_lba || primary.last_lba != secondary.last_lba ||
+        memcmp(primary.uuid, secondary.uuid, sizeof(primary.uuid)))
+        return KSHIM_STORAGE_CONFLICT;
+    r->stage = KSHIM_UFS_READ_STAGE_DONE;
+    return KSHIM_STORAGE_OK;
+}
+
 bool kshim_ufs_read_probe(struct kshim_ufs_host *host,
                           const struct kshim_ufs_ops *ops, void *arena,
                           uint64_t physical, void *scratch,
@@ -146,6 +172,10 @@ bool kshim_ufs_read_probe(struct kshim_ufs_host *host,
         report->block_size = lun.block.block_size;
         report->block_count = lun.block.block_count;
         report->stage = KSHIM_UFS_READ_STAGE_GPT;
+        if (report->board == DEVICE_BOARD_TB324ZC) {
+            rc = check_stock_gpt(&lun.block, scratch, scratch_bytes, report);
+            goto finish;
+        }
         if ((rc = kshim_gpt_find_backup(&lun.block, &part, scratch,
                                         scratch_bytes))) goto finish;
         if ((rc = partition_geometry(&part, lun.block.block_size,

@@ -74,7 +74,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/steamos-manager/steamos-manager-[0-9]*.rpm
 
 # Patched NetworkManager: /etc/NetworkManager/ignore-sleep keeps wifi up across fake-suspend.
-dnf5 -y install --setopt=install_weak_deps=False /packages/networkmanager/*.rpm
+dnf5 -y install --setopt=install_weak_deps=False /packages/networkmanager/*.rpm ModemManager
 
 dnf5 -y install --setopt=install_weak_deps=False /packages/wpa_supplicant/*.rpm
 

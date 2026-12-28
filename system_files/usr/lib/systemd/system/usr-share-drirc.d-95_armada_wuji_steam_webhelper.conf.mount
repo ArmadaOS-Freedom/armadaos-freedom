@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Use Zink for Steam WebHelper on Lenovo Y700 Wuji
+ConditionFirmware=device-tree-compatible(lenovo,wuji)
+Before=sddm.service
+
+[Mount]
+What=/usr/share/armada/drirc.d/95_armada_wuji_steam_webhelper.conf
+Where=/usr/share/drirc.d/95_armada_wuji_steam_webhelper.conf
+Type=none
+Options=bind,ro

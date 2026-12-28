@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Ambient light is shared with the older framebuffer configuration.
+ACTION=="remove", GOTO="armada_tb324zc_sensors_end"
+SUBSYSTEM!="misc", GOTO="armada_tb324zc_sensors_end"
+KERNEL!="fastrpc-adsp-secure", GOTO="armada_tb324zc_sensors_end"
+PROGRAM=="/usr/bin/grep -azFxq lenovo,wuji /sys/firmware/devicetree/base/compatible", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tb324zc-hexagonrpcd.service iio-sensor-proxy.service"
+# Expose acceleration only on the native DVT2 panel; do not reuse another model's mount matrix.
+PROGRAM=="/usr/bin/grep -azFxq lenovo,wuji /sys/firmware/devicetree/base/compatible", PROGRAM=="/usr/bin/grep -azFxq lenovo,wuji-rm693a0-dvt2 /sys/firmware/devicetree/base/soc@0/display-subsystem@9800000/dsi@9ac0000/panel@0/compatible", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light ssc-accel"
+LABEL="armada_tb324zc_sensors_end"

@@ -14,13 +14,14 @@ import unittest
 import zipfile
 
 import test_update_package_builder as fixture
-from updates.package_contract import load_package, require_operation
+from updates.package_contract import PackageError, load_package, require_operation
 from updates.package_media import verify_parts
 from updates.signature import verify_document
 
 SCRIPT = fixture.ROOT / "build_files/sign-pr-offline.py"
 sys.path.insert(0, str(SCRIPT.parent))
 VERSION = "20261219.aaaaaaa"
+SHIPPED_MODELS = ("TB322FC", "TB323FU", "TB710FU", "TB324ZC")
 
 
 def load_signer():
@@ -59,7 +60,7 @@ class PreviewPackageTests(unittest.TestCase):
                 members[f"pr-offline-boot/{model}.dtb"] = dtb
 
         return fixture.UpdatePackageBuilderTests()._make_bundle(
-            root, models=("TB322FC", "TB323FU", "TB710FU"), mutate=candidate,
+            root, models=SHIPPED_MODELS, mutate=candidate,
             archive_name=f"ArmadaOS-Freedom-{VERSION}.zip")
 
     @unittest.skipUnless(shutil.which("dtc") and shutil.which("fdtget"), "device tree tools are required")
@@ -79,7 +80,7 @@ class PreviewPackageTests(unittest.TestCase):
             self.assertEqual(["offline-upgrade"], plan["operations"])
             self.assertEqual(VERSION, plan["version"])
             self.assertEqual(fixture.REV, plan["sourceRevision"])
-            self.assertEqual({"TB322FC", "TB323FU", "TB710FU"}, set(plan["supportedModels"]))
+            self.assertEqual(set(SHIPPED_MODELS), set(plan["supportedModels"]))
 
             key, pub = root / "test.key", root / "test.pub"
             subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
@@ -100,7 +101,7 @@ class PreviewPackageTests(unittest.TestCase):
             self.assertEqual([], list(out.iterdir()))
             volume.write_bytes(original)
             signer.sign_candidate(prepared, out, signer=sign, public_key=pub)
-            self.assertEqual(4, len(signed))
+            self.assertEqual(len(SHIPPED_MODELS) + 1, len(signed))
             doc = out / f"{archive.name}.update.json"
             sig = out / f"{archive.name}.update.json.sig"
             # GitHub wraps the split files and descriptor in a single downloadable ZIP.
@@ -121,6 +122,9 @@ class PreviewPackageTests(unittest.TestCase):
             for model in ("TB322FC", "TB323FU", "TB710FU"):
                 require_operation(package, model, "offline-upgrade", installer_version="1.2.1",
                                   updater_version="0.8.2")
+            with self.assertRaisesRegex(PackageError, "restricted to models with dual-slot support"):
+                require_operation(package, "TB324ZC", "offline-upgrade", updater_version="0.8.2")
+            for model in SHIPPED_MODELS:
                 capsule = package["armadaBootCapsules"][model]
                 verify_document(base64.b64decode(capsule["manifest.bin"]),
                                 capsule["manifest.sig"].encode(), trusted_key=pub)

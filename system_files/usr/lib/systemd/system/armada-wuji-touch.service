@@ -1,0 +1,21 @@
+[Unit]
+Description=Armada Wuji GT9976N touchscreen
+ConditionPathExists=/usr/libexec/armada/wuji-touch/decoder-stream
+ConditionPathExists=/var/lib/armada/wuji-touch/stock-runtime.tar.gz
+ConditionPathExists=/proc/device-tree/soc@0/geniqup@1ac0000/spi@1a80000/touchscreen@0
+ConditionPathExists=!/proc/device-tree/chosen/armada,boot-recovery
+After=local-fs.target systemd-udevd.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+RuntimeDirectory=wuji-touch
+ExecStart=/usr/bin/python3 -sB /usr/libexec/armada/wuji-touch/bridge.py
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical.target

@@ -161,6 +161,11 @@ static void test_gen4_profile(void)
     assert(s.board == DEVICE_BOARD_TB322FC && s.matching_streams == 1U);
     check_value(&s, UFS, 0x4000001fU);
     check_value(&s, SMMU + 0xc00U, 0x00010000U);
+    init_fixture(&f, 1U);
+    set_stream(&f, 0U, 0x80000060U, 0x00010000U);
+    assert(storage_probe_collect(DEVICE_BOARD_TB324ZC, fixture_read, &f, &s) ==
+           STORAGE_PROBE_OK);
+    assert(s.board == DEVICE_BOARD_TB324ZC && s.matching_streams == 1U);
 }
 
 /* Gen4 entry snapshot: ID0=0x4c017e84 reports 132 SMRs, independently

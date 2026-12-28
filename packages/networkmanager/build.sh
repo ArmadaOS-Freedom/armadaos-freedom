@@ -12,7 +12,7 @@ DIST=".fc44.armada" # sorts above stock .fc44 so dnf upgrades to the armada buil
 
 # Every NM subpackage the image installs must ship at one EVR: they cross-require
 # each other by exact version-release.
-SUBPKGS="NetworkManager NetworkManager-libnm NetworkManager-wifi NetworkManager-tui NetworkManager-cloud-setup"
+SUBPKGS="NetworkManager NetworkManager-libnm NetworkManager-wifi NetworkManager-wwan NetworkManager-tui NetworkManager-cloud-setup"
 
 rm -rf out
 mkdir -p out
@@ -44,6 +44,7 @@ LAST=$(grep -nE "^(Patch|Source)[0-9]*:" "$SPEC" | tail -1 | cut -d: -f1)
 [ -n "$LAST" ] || { echo "ERROR: no Source/Patch line to anchor on"; exit 1; }
 sed -i "${LAST}a Patch9001:       0001-armada-keep-devices-active-on-suspend.patch" "$SPEC"
 sed -i "$((LAST + 1))a Patch9002:       0002-wifi-scan-only-last-associated-freq-after-resume.patch" "$SPEC"
+sed -i "$((LAST + 2))a Patch9003:       0003-wwan-preserve-ip-on-route-metric-reapply.patch" "$SPEC"
 
 # The patches land only if the spec auto-applies them; assert it so a spec
 # change cannot silently drop them (a non-matching patch fails rpmbuild itself).

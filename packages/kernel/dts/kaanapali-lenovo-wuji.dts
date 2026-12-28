@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include <dt-bindings/clock/qcom,rpmh.h>
+#include "kaanapali.dtsi"
+
+/ {
+	model = "Lenovo Legion Y700 Wuji (TB324ZC)";
+	compatible = "lenovo,wuji", "qcom,kaanapali";
+	chassis-type = "tablet";
+
+	clocks {
+		xo_board: xo-board {
+			compatible = "fixed-clock";
+			clock-frequency = <76800000>;
+			#clock-cells = <0>;
+		};
+
+		sleep_clk: sleep-clk {
+			compatible = "fixed-clock";
+			clock-frequency = <32000>;
+			#clock-cells = <0>;
+		};
+
+		bi_tcxo_div2: bi-tcxo-div2-clk {
+			compatible = "fixed-factor-clock";
+			#clock-cells = <0>;
+			clocks = <&rpmhcc RPMH_CXO_CLK>;
+			clock-mult = <1>;
+			clock-div = <2>;
+		};
+
+		bi_tcxo_ao_div2: bi-tcxo-ao-div2-clk {
+			compatible = "fixed-factor-clock";
+			#clock-cells = <0>;
+			clocks = <&rpmhcc RPMH_CXO_CLK_A>;
+			clock-mult = <1>;
+			clock-div = <2>;
+		};
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* kShimC fills this from the live firmware scanout. */
+		framebuffer {
+			compatible = "simple-framebuffer";
+			status = "disabled";
+		};
+	};
+};
+
+/* Defer Adreno and its firmware until the display path is independent. */
+&adreno_smmu {
+	status = "disabled";
+};
+
+&gmu {
+	status = "disabled";
+};
+
+&gpu {
+	status = "disabled";
+};
+
+&remoteproc_soccp {
+	status = "disabled";
+};
+
+&tlmm {
+	/* Reserved by the Wuji firmware, including the secure SPI pins. */
+	gpio-reserved-ranges = <38 6>, <74 1>, <119 2>, <144 4>;
+};
+
+/* Use Wuji's firmware IDs so AMBA need not read the trace ID registers. */
+&{/soc@0/tpdm@10003000} {
+	arm,primecell-periphid = <0x000f0e00>;
+};
+
+&{/soc@0/tn@111b8000} {
+	arm,primecell-periphid = <0x000f0c00>;
+};

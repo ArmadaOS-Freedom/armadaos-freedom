@@ -1,0 +1,13 @@
+[Unit]
+Description=TB324ZC modem firmware file service
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@4080000/compatible
+PartOf=armada-wuji-cellular.service
+
+[Service]
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var/lib/tqftpserv:mode=0700
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+ExecStart=/usr/bin/tqftpserv -d

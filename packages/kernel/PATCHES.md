@@ -1064,7 +1064,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0188-wifi-ath12k-baldur-range-scans.patch`
   source: armada
   upstream: local
-  notes: Merges runtime fixes 1022 and 1023 and the three band-index corrections of reg-three-fix.diff.txt onto the unified ath12k scan lifecycle. WCN7860 on Baldur and Elden splits range scans at the firmware boundary and runs associated scans as drained TX batches, and firmware recovery takes over an interrupted TX pause. Elden needs this extension after the WCN7860 support and firmware-initialization patches switch it from the older `PEACH/hw2.0` firmware path to the newer `WCN7860/hw2.0` firmware. The extension retains the WCN7860 HW2.0, single-pdev, single-radio and DBS_OR_SBS guards; other machines and hardware keep the existing scan path.
+  notes: Merges runtime fixes 1022 and 1023 and the three band-index corrections of reg-three-fix.diff.txt onto the unified ath12k scan lifecycle. WCN7860 on Baldur, Elden and Wuji splits range scans at the firmware boundary and runs associated scans as drained TX batches, and firmware recovery takes over an interrupted TX pause. Elden needs this extension after the WCN7860 support and firmware-initialization patches switch it from the older `PEACH/hw2.0` firmware path to the newer `WCN7860/hw2.0` firmware. The extension retains the WCN7860 HW2.0, single-pdev, single-radio and DBS_OR_SBS guards; other machines and hardware keep the existing scan path.
 - `patches/0188a-wifi-ath12k-fix-range-scan-cancellation.patch`
   source: armada
   upstream: local
@@ -1385,6 +1385,19 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Exposes `charge_control_en` on Elden (TB322FC), Baldur (TB323FU) and TB710FU (its stock `qti_battery_charger` uses the same battery property 24 for `charge_control_en`). Userspace can toggle firmware charge protection and continue using the thresholds configured by Lenovo.
+- `patches/0259-dt-bindings-arm-qcom-add-lenovo-wuji.patch`
+  source: armada
+  upstream: local
+- `patches/0260-dt-bindings-clock-kaanapali-gcc-cx-domain.patch`
+  source: armada
+  upstream: local
+- `patches/0261-dt-bindings-remoteproc-kaanapali-soccp-pas.patch`
+  source: https://git.kernel.org/torvalds/c/8b54bacadc0c17e735ea8cb45e78ff360803a302
+  upstream: https://lore.kernel.org/r/20260623-knp-soccp-v7-3-1ec7bb5c9fec@oss.qualcomm.com
+  notes: Adapts the pong interrupt and SMP2P properties to the 7.2.6 PAS bindings.
+- `patches/0262-dt-bindings-arm-coresight-primecell-ids.patch`
+  source: armada
+  upstream: local
 - `patches/0263-remoteproc-qcom-manage-sm8750-soccp.patch`
   source: armada
   upstream: https://github.com/armada-os/armada/pull/723

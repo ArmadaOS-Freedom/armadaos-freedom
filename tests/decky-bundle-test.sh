@@ -33,6 +33,7 @@ sed \
     -e "s|/packages/decky-dist|$FAKE/packages/decky-dist|g" \
     -e "s|/packages/decky-store-dist|$FAKE/packages/decky-store-dist|g" \
     -e "s|/packages/decky-emulation-dist|$FAKE/packages/decky-emulation-dist|g" \
+    -e "s|/packages/decky-mobile-dist|$FAKE/packages/decky-mobile-dist|g" \
     -e "s|/usr/share/decky-plugins|$FAKE/usr/share/decky-plugins|g" \
     -e "s|/usr/share/decky-loader|$FAKE/usr/share/decky-loader|g" \
     -e "s|/usr/lib/armada|$FAKE/usr/lib/armada|g" \
@@ -375,7 +376,7 @@ setup_case() {
     cp -a "$ROOT/system_files/usr/lib/armada/updates" "$FAKE/usr/lib/armada/updates"
 
     local plugin dist
-    for plugin in armada-control armada-store armada-emulation; do
+    for plugin in armada-control armada-store armada-emulation armada-mobile; do
         mkdir -p "$FAKE/ctx/decky/$plugin/py_modules"
         printf '{"name":"%s"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/plugin.json"
         printf '{"name":"%s","version":"1.0.0"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/package.json"
@@ -403,7 +404,7 @@ setup_case() {
     printf '{}\n' >"$FAKE/ctx/decky/armada-emulation/catalog.json"
     printf 'template\n' >"$FAKE/ctx/decky/armada-emulation/templates/example"
 
-    for dist in decky-dist decky-store-dist decky-emulation-dist; do
+    for dist in decky-dist decky-store-dist decky-emulation-dist decky-mobile-dist; do
         mkdir -p "$FAKE/packages/$dist"
         printf 'js:%s\n' "$dist" >"$FAKE/packages/$dist/index.js"
         printf 'map:%s\n' "$dist" >"$FAKE/packages/$dist/index.js.map"
@@ -534,14 +535,14 @@ PY
         case_fail "plugin_loader.service not enabled"
 
     local plugin rel
-    for plugin in armada-control armada-store armada-emulation; do
+    for plugin in armada-control armada-store armada-emulation armada-mobile; do
         for rel in plugin.json package.json main.py py_modules/__init__.py dist/index.js; do
             assert_exists "$FAKE/usr/share/decky-plugins/$plugin/$rel"
         done
         assert_absent "$FAKE/usr/share/decky-plugins/$plugin/dist/index.js.map"
     done
 
-    for plugin in armada-store armada-emulation; do
+    for plugin in armada-store armada-emulation armada-mobile; do
         assert_exists "$FAKE/usr/share/decky-plugins/$plugin/py_modules/armada_apps/__init__.py"
     done
     assert_absent "$FAKE/usr/share/decky-plugins/armada-control/py_modules/armada_apps"

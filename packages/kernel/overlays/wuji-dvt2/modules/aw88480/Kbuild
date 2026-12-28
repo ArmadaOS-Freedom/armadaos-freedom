@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := snd-soc-aw88480.o
+snd-soc-aw88480-y := aw882xx.o aw882xx_bin_parse.o aw882xx_calib.o \
+	aw882xx_device.o aw882xx_dsp.o aw882xx_init.o aw882xx_monitor.o aw882xx_spin.o

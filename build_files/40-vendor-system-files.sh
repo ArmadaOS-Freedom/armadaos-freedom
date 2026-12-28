@@ -8,6 +8,18 @@ command -v nft >/dev/null 2>&1 \
     || { echo "ERROR: nft is required for armada-steam-bridge-guard" >&2; exit 1; }
 
 cp -a /ctx/system_files/. /
+if [ -f /run/secrets/wuji_touch_decoder ]; then
+    printf '%s  %s\n' 42327d09cc8d65c019abddce1fa348a21b6fcfde415cba1dac5df6fc19169fcc /run/secrets/wuji_touch_decoder | sha256sum -c -
+    install -m 0555 /run/secrets/wuji_touch_decoder /usr/libexec/armada/wuji-touch/decoder-stream
+fi
+if [ -e /run/secrets/wuji_audio_firmware ] || [ -n "${WUJI_AUDIO_FIRMWARE_SHA256:-}" ]; then
+    python3 -B /ctx/build_files/install-wuji-audio-firmware.py \
+        /run/secrets/wuji_audio_firmware "${WUJI_AUDIO_FIRMWARE_SHA256:?Set the Wuji firmware archive SHA-256}" \
+        /usr/lib/firmware/qcom/kaanapali/lenovo/wuji
+    # The primary MI2S playback topology is shared with TB323FU.
+    install -Dpm 0644 /ctx/tb323fu-audio/LENOVO-TB323FU-tplg.bin \
+        /usr/lib/firmware/qcom/kaanapali/LENOVO-TB324ZC-tplg.bin
+fi
 
 # The task-card overlay targets the exact stock QML shipped by Fedora.
 mobile_task_card=/usr/share/kwin/effects/mobiletaskswitcher/contents/ui/Task.qml
@@ -178,6 +190,7 @@ systemctl enable tb322fc-cdsp-prepare.service
 systemctl enable tb323fu-btaddr.service
 systemctl enable tb323fu-usb-port.service
 systemctl enable tb323fu-audio.service
+systemctl enable wuji-audio.service
 systemctl enable tb323fu-audio-prepare.service
 systemctl enable tb323fu-cdsp-prepare.service
 systemctl enable tb323fu-bluetooth-firmware.service
@@ -192,7 +205,7 @@ systemctl enable inputplumber.service
 systemctl enable armada-g9-double-home.service
 systemctl enable armada-guestos.service
 systemctl enable usr-share-guestos-android.mount
-systemctl enable armada-device-quirks.service
+systemctl enable armada-device-quirks.service armada-wuji-network.service
 systemctl enable armada-rgb.service
 systemctl enable armada-rgb-brightness-watch.service
 systemctl enable armada-rgb-brightness-watch.path

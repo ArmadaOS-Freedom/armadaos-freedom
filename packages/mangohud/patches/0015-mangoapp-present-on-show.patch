@@ -1,0 +1,55 @@
+Subject: [PATCH] mangoapp: present the HUD before announcing it on show
+
+A paused game may never supply a new frame. Allow one presentation on
+show, and publish the overlay property after the swap so Gamescope does
+not select a cleared buffer while switching away from its placeholder.
+
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -390,12 +390,10 @@
+         real_params = get_params();
+         check_keybinds(*real_params);
+         if (!real_params->no_display){
+-            if (mangoapp_paused){
++            const bool just_shown = mangoapp_paused;
++            if (just_shown){
+                 glfwShowWindow(window);
+                 render(window, *real_params);
+-                uint32_t value = 1;
+-                XChangeProperty(x11_display, x11_window, overlay_atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&value, 1);
+-                XSync(x11_display, 0);
+                 mangoapp_paused = false;
+                 // resume all GPU threads
+                 if (gpus)
+@@ -403,14 +401,14 @@
+                         gpu->resume();
+             }
+
+-            // throttle to one render per game frame, else we render flat-out
++            // Present the first HUD frame even if the game is paused, then follow game frames.
+             {
+                 std::unique_lock<std::mutex> lk(mangoapp_m);
+-                mangoapp_cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
+-                    return new_frame || real_params->no_display;
++                const bool ready = mangoapp_cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
++                    return just_shown || new_frame || real_params->no_display;
+                 });
+                 // no_display can flip mid-wait so re-check
+-                if (real_params->no_display || !new_frame)
++                if (!ready || real_params->no_display)
+                     continue;
+                 new_frame = false;
+             }
+@@ -439,6 +437,12 @@
+             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+             glfwSwapBuffers(window);
++            if (just_shown) {
++                // Publish the new buffer before Gamescope switches away from its placeholder.
++                uint32_t value = 1;
++                XChangeProperty(x11_display, x11_window, overlay_atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&value, 1);
++                XSync(x11_display, 0);
++            }
+         } else if (!mangoapp_paused) {
+             glClearColor(0, 0, 0, 0);
+             glClear(GL_COLOR_BUFFER_BIT);
