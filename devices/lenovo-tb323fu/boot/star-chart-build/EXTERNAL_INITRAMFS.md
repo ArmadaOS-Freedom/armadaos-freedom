@@ -9,8 +9,8 @@
 ```text
 python3 -B build_external_initramfs.py \
   --template-initrd inputs/initramfs-template.cpio.gz \
-  --module-dir inputs/staging/lib/modules/7.2.6-... \
-  --kernel-release 7.2.6-... \
+  --module-dir inputs/staging/lib/modules/<KVER> \
+  --kernel-release <KVER> \
   --out initramfs-candidate \
   [--early-only]
 ```
