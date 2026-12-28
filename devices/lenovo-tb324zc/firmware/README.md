@@ -21,9 +21,11 @@ python3 -B build_files/wuji_dvt2.py install-firmware "$(mktemp -d)"
 ```
 
 Panel build data is separate: see the [kernel overlay](../../../packages/kernel/overlays/wuji-dvt2/README.md).
-The signed EDL job checks the installed files and the active boot tree. After
-signing, `build_files/verify_wuji_package.py` verifies all split volumes and
-expanded payloads, then compares the normal, diagnostic and signed disk boot
-trees, including the binding to the installed OSTree deployment. It runs
-before artifact upload. The descriptor and boot signatures use the repository
+The universal EDL job checks the installed files, split volumes and expanded
+payloads. Before issuing a descriptor for signing, it verifies the normal,
+diagnostic and signed disk boot trees and the active `ARMADA_BOOT` seed's
+binding to the installed OSTree deployment. CI then signs and verifies the
+descriptor before upload. To recheck the signed media, use
+`python3 build_files/verify_wuji_package.py --help` with the reassembled ZIP
+and the original volumes. The descriptor and boot signatures use the repository
 public key; no private key or optional Android touch decoder belongs here.

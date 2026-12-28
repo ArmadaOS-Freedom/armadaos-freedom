@@ -178,15 +178,23 @@ def verify_boot(zf, package, work):
     check_dtb(seed / MODEL / 'board.dtb', static, 'os', package['ostreeCommit'])
 
 
+def verify_universal_boot(archive, package, source_commit, manifest_digest, version):
+    """Check boot media after either building or authenticating its descriptor."""
+    check_identity(package, source_commit, manifest_digest, version)
+    if not package['parts']:
+        raise ValueError('missing universal package volumes')
+    with tempfile.TemporaryDirectory(prefix='wuji-verify-') as tmp, zipfile.ZipFile(archive) as zf:
+        verify_boot(zf, package, Path(tmp).resolve())
+    print('Verified Wuji DVT2 boot trees and signed ARMADA_BOOT seed')
+
+
 def verify_package(descriptor, archive, source_commit, manifest_digest, version):
     package = package_contract.load_package(descriptor.read_bytes(),
                                             Path(str(descriptor) + '.sig').read_bytes(),
                                             trusted_key=KEY)
-    check_identity(package, source_commit, manifest_digest, version)
     package_media.verify_parts(descriptor.parent, package)
     package_media.verify_archive(archive, package, verify_expanded=True)
-    with tempfile.TemporaryDirectory(prefix='wuji-verify-') as tmp, zipfile.ZipFile(archive) as zf:
-        verify_boot(zf, package, Path(tmp).resolve())
+    verify_universal_boot(archive, package, source_commit, manifest_digest, version)
 
 
 def main():

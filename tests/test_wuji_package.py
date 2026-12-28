@@ -113,6 +113,24 @@ class WujiPackageTests(unittest.TestCase):
     def test_signed_universal_package(self):
         self.verify()
 
+    def test_descriptor_cli_will_not_emit_unverified_boot_media(self):
+        output = self.work / 'unsigned.json'
+        parts = self.descriptor.parent / (self.archive.name + '.parts.json')
+        args = [sys.executable, '-B', ROOT / 'build_files/make-universal-update-descriptor.py',
+                'make', '--archive', self.archive, '--parts-manifest', parts,
+                '--release-id', VERSION, '--offline-upgrade', '--output', output,
+                '--verify-universal-boot', fixtures.REV, fixtures.DIGEST]
+        # Real descriptor, parts and ZIP, but the fixture DTBs are not valid FDTs.
+        result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('fdtget', result.stderr)
+        self.assertFalse(output.exists())
+        result = subprocess.run([*args[:-1], fixtures.ALT_DIGEST], capture_output=True,
+                                text=True, timeout=30)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('unexpected descriptor ociDigest', result.stderr)
+        self.assertFalse(output.exists())
+
     def test_wuji_upgrade_must_be_denied(self):
         with mock.patch.object(verifier.package_contract, 'require_operation'), \
                 self.assertRaisesRegex(ValueError, 'must not allow offline-upgrade'):
