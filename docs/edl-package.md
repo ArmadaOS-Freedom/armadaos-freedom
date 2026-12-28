@@ -48,9 +48,8 @@ with a newer image.
 The recipe takes these four positional arguments and forwards no model or
 configuration options, so it packages one artifact containing every profile
 registered in `build_files/edl-devices.json`. That single package installs all
-of them, including `TB710FU`, and its descriptor also declares
-`offline-upgrade` for the selected models with the dual-slot backend (every
-shipped model: TB322FC, TB323FU and TB710FU). It writes the package to
+of them, including Y700 Wuji DVT2 (`TB324ZC`). Only TB322FC, TB323FU and
+TB710FU support `offline-upgrade`. The recipe writes the package to
 `output/edl/<version>/` and uses a fresh `_build-edl.*` work directory under
 the checkout, which is ignored by Git.
 
@@ -205,8 +204,8 @@ GitHub Actions on download as
 which maps to the internal `testing` channel. Beta and stable promotions reuse
 the immutable signed payloads without renaming the signed inner contents. A
 previous completed build's `edl-package-<run id>` artifact remains consumable.
-It contains every registered profile, including
-`TB710FU`, and its signed descriptor declares both `install` and
+It contains every registered profile, including `TB324ZC`, and its signed
+descriptor declares both `install` and
 `offline-upgrade`: installation is available for every listed model, while an
 offline-upgrade request is accepted only for the selected models with the
 dual-slot backend. This is the official artifact, and **Publish update
@@ -224,6 +223,14 @@ requested revision with submodules, and runs the same all-profile build,
 uploading the split package, `parts.json`, `SHA256SUMS`, and the package
 README under `ArmadaOS-Freedom-<version>-preview` (or, for older completed
 builds, the legacy `edl-package-<run id>`).
+
+For Wuji DVT2 the image must contain the native display, GPU, touch, audio,
+Wi-Fi and cellular stack, including the [stock firmware](../devices/lenovo-tb324zc/firmware/README.md).
+Before upload, CI verifies the descriptor, volumes, expanded images and
+normal, diagnostic and signed disk boot trees. It reads the active seed from
+`ARMADA_BOOT` and checks the binding to the deployment. A text-only image
+fails the build. Use an installer with explicit TB324ZC support; the minimum
+installer version in the universal descriptor is not a device support list.
 
 A fresh install selects the stable update channel regardless of the source
 package's channel. The deployment retains the signed source reference for the
@@ -482,7 +489,7 @@ Updater 0.8.1 and older cannot upgrade using this release, either online or
 offline. This release provides no bridge for such installations; do not use
 overwrite if Linux data must be preserved.
 
-Offline upgrade is supported on every shipped model: the Lenovo Legion Y700
+Offline upgrade is supported on the Lenovo Legion Y700
 Gen 4 (TB322FC) and Gen 5 (TB323FU) and the Lenovo Xiaoxin Pad Pro GT
 (TB710FU). TB710FU uses a mirrored dual-slot policy without a GBL
 envelope: an update rebuilds `boot_a` and `boot_b` from each slot's own

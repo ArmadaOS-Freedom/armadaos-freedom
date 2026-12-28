@@ -46,7 +46,8 @@ omitted_modules=(
     clevis-pin-tang clevis-pin-tpm2
     fido2 pkcs11 tpm2-tss systemd-pcrphase walinuxagent
 )
-omit_args=(--omit "${omitted_modules[*]}")
+# Wuji loads IPA from the deployed system after QRTR modem discovery.
+omit_args=(--omit "${omitted_modules[*]}" --omit-drivers 'ipa')
 
 # --xz: the Zstd default exceeds the 96MiB Android boot partition envelope;
 # XZ keeps the early CPIO bytes and main CPIO content unchanged.

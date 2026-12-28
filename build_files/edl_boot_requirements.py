@@ -420,9 +420,11 @@ class _ModuleIndex:
     def _loadable(self):
         if self._loadable_names is None:
             names = set()
-            kernel_dir = self.modules_root / "kernel"
-            if kernel_dir.is_dir():
-                for path in kernel_dir.rglob("*"):
+            # Wuji's panel and native touch modules are built out of tree.
+            for directory in (self.modules_root / "kernel", self.modules_root / "extra/wuji"):
+                if not directory.is_dir():
+                    continue
+                for path in directory.rglob("*"):
                     if not path.is_file():
                         continue
                     stem = _module_filename_stem(path.name)
@@ -651,6 +653,10 @@ def verify_initramfs(image, kver, requirements, work_parent=None, *, expected_fi
             ) from error
 
         verify_tree(Path(workdir), kver, requirements)
+        if "TB324ZC" in requirements:
+            modules = Path(workdir) / "usr/lib/modules" / kver
+            if any(_module_filename_stem(p.name) == "ipa" for p in modules.rglob("ipa.ko*")):
+                raise ValueError("IPA must load after Wuji modem discovery, not in initramfs")
         if expected_files is not None:
             if not isinstance(expected_files, dict):
                 raise ValueError("expected_files must be a mapping")

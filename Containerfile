@@ -191,8 +191,17 @@ RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_block.c \
         -o /runtime-build/libarmada-update-ab.so
 
+# Fedora 44 package builder, pinned as in packages/toolchain.env. Build the
+# matching ModemManager daemon and library without changing unrelated packages.
+FROM registry.fedoraproject.org/fedora@sha256:0c6072366ebf8ea1c8c0f3a118aad3e9a9247d3065d499e54d62968f69351966 AS wuji-modemmanager
+COPY devices/lenovo-tb324zc/cellular/modemmanager/ /input/
+RUN bash /input/build.sh
+
 FROM scratch AS ctx
 COPY build_files /build_files/
+COPY --from=wuji-modemmanager /output/ /wuji-rpms/
+COPY devices/lenovo-tb324zc/firmware/ /devices/lenovo-tb324zc/firmware/
+COPY devices/lenovo-tb324zc/cellular/system_files/ /wuji-cellular/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/

@@ -1,22 +1,23 @@
 # Lenovo Y700 Wuji DVT2 (TB324ZC)
 
-Build the native RM693A0 panel and GT9976N SPI module with the unified
-kernel. The panel module needs a merged stock DVT2 DTB. The
-extractor checks the board wiring, timing and DCS tables against the
-validated profile. Keep the input DTB and generated header in private
-build storage.
+The shared kernel package builds the RM693A0 panel, GT9976N SPI touch,
+AW88480 amplifiers and modem support together. `rm693a0-dvt2.dtb` is a
+panel-only extract from the stock DVT2 tree, not a bootable device tree.
+The extractor checks wiring, timings and DCS sequences for 60, 120, 144
+and 165 Hz. The generated header stays in the module build directory.
+To reproduce the kernel build directly from the repository root:
 
 ```sh
-KERNEL_OVERLAYS=wuji-dvt2 WUJI_STOCK_DTB=/path/to/merged-stock.dtb \
+KERNEL_OVERLAYS='wuji-dvt2 wuji-dvt2-cellular' \
+    WUJI_STOCK_DTB="$PWD/packages/kernel/overlays/wuji-dvt2/rm693a0-dvt2.dtb" \
     WUJI_AW88480_SOURCE=/path/to/AW882XX_Driver_Qcom_Android_V2.0.13.zip \
     bash packages/kernel/scripts/build-kernel.sh
 ```
 
-Use `devices/lenovo-tb324zc/boot/dvt2-edl-config.py` with
-`build_files/edl-devices.json` to generate the DVT2 build configuration.
-Include the matching Wuji ZAP firmware from the local device backup in the
-system image and initramfs. Build the TB324ZC package with the existing
-signed ARMADA_BOOT workflow and the generated configuration.
+`build_files/edl-devices.json` selects the kernel-built DVT2 device tree for
+TB324ZC. The image, initramfs, update manifest and signed ARMADA_BOOT seed
+use that same profile. The normal boot follows the graphical default. The
+universal package supports installation, but not offline upgrade, on Wuji.
 
 The DVT2 touch node `lenovo,tb324zc-gt9976n` uses the native Wuji SPI driver.
 It decodes the verified GT9976N THP4 mutual grid and registers a 10-slot input
@@ -48,12 +49,7 @@ For the AW88480 amplifier module, use Awinic's
 [AW882XX V2.0.13 source archive](https://doc.awinic.com/soft/20260922092610408/AW882XX_Driver_Qcom_Android_V2.0.13.zip).
 The build checks the archive digest and applies the Wuji driver patch.
 
-To enable the speakers in the system image, recover the firmware files
-listed in [the manifest](../../../../build_files/wuji-audio-firmware.manifest)
-from the matching stock system. Create an uncompressed tar with those
-files at its root. Pass it as the `wuji_audio_firmware` build secret and set
-the `WUJI_AUDIO_FIRMWARE_SHA256` build argument to the tar's SHA-256.
-The image build checks each file before installing the bundle.
-
-For a TB324ZC-only image with the optional modem support, see the
+The [stock firmware bundles](../../../../devices/lenovo-tb324zc/firmware/README.md)
+are verified before installation. Normal CI needs no private firmware input.
+For modem startup and service ordering see the
 [TB324ZC cellular build notes](../../../../devices/lenovo-tb324zc/cellular/README.md).
