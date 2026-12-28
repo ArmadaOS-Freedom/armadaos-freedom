@@ -243,6 +243,9 @@ COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.c
 FROM ${BASE_IMAGE} AS armada-rootfs
 ARG WUJI_AUDIO_FIRMWARE_SHA256
 ARG ARMADA_VERSION=unknown
+ARG ARMADA_DROIDLOOM=0
+ARG ARMADA_DROIDLOOM_RPMS
+ARG ARMADA_DROIDLOOM_RPMS_SHA256
 LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # CI sets the published labels through the chunkah config; this one is for
 # local builds, so build-edl-package-local can pass the image's revision on.
@@ -290,6 +293,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=secret,id=wuji_audio_firmware \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
+    --mount=type=bind,source=build-inputs,target=/packages/droidloom,ro \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     mkdir -p /usr/lib/armada && \
