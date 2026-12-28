@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Initialize Steam Game Mode's built-in display scale without changing its modes."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+BOARDS = {b"lenovo,elden", b"lenovo,baldur", b"lenovo,tb323fu"}
+DEFAULT_SCALE = 2.1
+STAMP = ".armada-y700-steam-ui-default-v1"
+SCRIPT = Path(__file__).resolve().parents[2] / "share/armada/steam-ui-scale-default.js"
+FINISHED = ("applied", "user-setting")
+
+
+def built_in_only(drm):
+    connected = [path.parent.name for path in drm.glob("card*-*/status")
+                 if path.read_text().strip() == "connected"]
+    return len(connected) == 1 and "-DSI-" in connected[0]
+
+
+def evaluate(bridge, expression):
+    bridge._verify_guard(os.geteuid())
+    pages = bridge._http_get_discovery()
+    if not isinstance(pages, list):
+        return None
+    for page in pages:
+        if (isinstance(page, dict) and page.get("type") == "page"
+                and page.get("title") == "SharedJSContext"
+                and bridge._valid_target_url(page.get("url"))
+                and bridge._valid_ws_url(page.get("webSocketDebuggerUrl"))):
+            ws = bridge._default_ws_factory(page["webSocketDebuggerUrl"])()
+            break
+    else:
+        return None
+
+    try:
+        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+            "expression": expression, "returnByValue": True, "awaitPromise": True,
+        }}))
+        deadline = time.monotonic() + 4
+        while (remaining := deadline - time.monotonic()) > 0:
+            ws.settimeout(remaining)
+            reply = json.loads(ws.recv())
+            if reply.get("id") != 1:
+                continue
+            result = reply.get("result", {})
+            if "error" in reply or "exceptionDetails" in result:
+                raise bridge.BridgeError("Steam rejected the UI scale request")
+            return result.get("result", {}).get("value")
+    finally:
+        ws.close()
+    return None
+
+
+def apply_once(stamp, drm, run):
+    if stamp.exists() or not built_in_only(drm):
+        return None
+    result = run()
+    if not isinstance(result, dict):
+        return None
+    status = result.get("status")
+    if status not in FINISHED:
+        return None
+    if status == "applied":
+        scale = result.get("scale")
+        if not (type(scale) in (int, float) and abs(scale - DEFAULT_SCALE) <= 0.02
+                and result.get("auto") is False):
+            return None
+    stamp.touch(exist_ok=True)
+    return status
+
+
+def main():
+    if os.geteuid() == 0:
+        return
+    compatible = Path("/sys/firmware/devicetree/base/compatible")
+    if not compatible.is_file() or not BOARDS.intersection(compatible.read_bytes().split(b"\0")):
+        return
+    steam = Path(os.environ.get("STEAM_ROOT") or Path.home() / ".local/share/Steam")
+    stamp = steam / STAMP
+    if stamp.exists():
+        return
+    drm = Path("/sys/class/drm")
+    if not built_in_only(drm):
+        return
+
+    sys.path.insert(0, "/usr/lib/armada")
+    from updates import steam_bridge as bridge
+    from websocket import WebSocketException
+
+    expression = f"({SCRIPT.read_text(encoding='utf-8')})({json.dumps(DEFAULT_SCALE)})"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not stamp.exists():
+        try:
+            if not built_in_only(drm):
+                return
+            status = apply_once(stamp, drm, lambda: evaluate(bridge, expression))
+            if status:
+                print(f"steam-ui-scale-default: {status}", flush=True)
+                return
+        except (OSError, ValueError, bridge.BridgeError, WebSocketException):
+            pass  # Steam may still be starting; leave its preference alone if it never becomes ready.
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
