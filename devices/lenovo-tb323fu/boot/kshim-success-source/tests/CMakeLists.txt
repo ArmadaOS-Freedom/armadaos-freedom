@@ -500,6 +500,7 @@ target_sources(storage_ufs_settings_test PRIVATE "${KSHIM_ROOT}/src/drivers/stor
 
 kshim_test(storage_settings_export_test storage_settings_export_test.c)
 target_link_libraries(storage_settings_export_test PRIVATE kshim_dt)
+target_compile_definitions(storage_settings_export_test PRIVATE CONFIG_KSHIM_MENU_SESSION_SETTINGS=1)
 
 target_sources(storage_settings_export_test PRIVATE "${KSHIM_ROOT}/src/dt/storage_settings_export.c")
 

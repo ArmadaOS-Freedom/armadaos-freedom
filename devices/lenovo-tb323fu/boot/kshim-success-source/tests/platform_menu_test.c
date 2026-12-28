@@ -2546,6 +2546,52 @@ static void test_settings_pending_menu(void)
         assert(session.values.default_target==BOOT_TARGET_INTERNAL && session.values.last_target==BOOT_TARGET_INTERNAL);
         kshim_platform_bind_settings(NULL);
     }
+    const enum device_board wuji = DEVICE_BOARD_TB324ZC;
+    const enum device_board boards[] = {DEVICE_BOARD_UNKNOWN, wuji, wuji};
+    struct device_info info = settings_info(wuji);
+    struct kshim_settings_session session = {0};
+    struct kshim_blockdev dev = {0};
+    struct kshim_config_store *store = &session.medium[0].config;
+    memset(menu_storage_bytes, 0, sizeof(menu_storage_bytes));
+    dev.block_size = 4096;
+    dev.block_count = 16;
+    dev.read = menu_storage_read;
+    dev.write = menu_storage_write;
+    dev.flush = menu_storage_flush;
+    session.source = KSHIM_SETTINGS_INTERNAL;
+    store->dev = &dev;
+    store->ready = 1;
+    store->descriptor_version = 3;
+    store->board_id = wuji;
+    store->scratch = session.medium[0].scratch;
+    memset(store->partition.uuid, 1, 16);
+    memset(store->installation_uuid, 2, 16);
+    const struct kshim_config_values values = {
+        0, BOOT_TARGET_ANDROID, 0, BOOT_TARGET_ANDROID, KSHIM_FLAG_NO_BOOT_LOG
+    };
+    assert(kshim_settings_save(&session, &values) == 0);
+    kshim_platform_bind_settings(&session);
+    struct menu_selection menu = {0};
+    size_t selected = 99;
+    const char *failure = NULL;
+    assert(menu_build(&menu, names, NULL, roles, &info, boards, 3, 0,
+                      UINT64_C(1) << 2, 1, 1, 1) == 0);
+    assert(menu.boot_log_row == 0 && menu.next_boot_row != 0);
+    menu.page = MENU_PAGE_SETTINGS;
+    assert(menu_activate(&menu, menu.next_boot_row, &selected, &failure) == 2);
+    struct kshim_config_values read = {0};
+    uint64_t sequence = 0;
+    assert(kshim_config_load(store, &read, &sequence) == 0);
+    assert(read.next_action == (KSHIM_ACTION_LINUX | KSHIM_FLAG_NO_BOOT_LOG));
+    assert(read.default_target == BOOT_TARGET_ANDROID && read.last_target == BOOT_TARGET_ANDROID);
+    assert(selected == 99);
+    uint32_t action = 0;
+    assert(kshim_settings_take_action(&session, &action, 0) == 0);
+    assert(action == KSHIM_ACTION_LINUX);
+    assert(kshim_settings_take_action(&session, &action, 0) == 0 && action == KSHIM_ACTION_NONE);
+    assert(kshim_config_load(store, &read, &sequence) == 0);
+    assert(read.next_action == KSHIM_FLAG_NO_BOOT_LOG);
+    kshim_platform_bind_settings(NULL);
 }
 static void test_settings_default_page(void)
 {

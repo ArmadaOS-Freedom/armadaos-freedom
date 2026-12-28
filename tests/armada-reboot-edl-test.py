@@ -8,11 +8,11 @@ loader=importlib.machinery.SourceFileLoader('edl',str(root/'system_files/usr/bin
 spec=importlib.util.spec_from_loader(loader.name,loader);edl=importlib.util.module_from_spec(spec);loader.exec_module(edl)
 PART='11111111-2222-4333-8444-555555555555';INSTALL='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 def seal(b):struct.pack_into('<I',b,4092,zlib.crc32(b[:4092]))
-def fixture(version=1,descriptor_version=1):
-    meta={'kind':'armada-board-recovery-image','schemaVersion':3,'imageBytes':edl.SIZE,'headerBytes':65536,'payloadOffset':65536,'compressedBytes':1024,'installationId':INSTALL,'configRegionOffset':edl.REGION_OFFSET,'configRegionBytes':65536,'configPartitionUuid':PART,'configBoardId':1}
+def fixture(version=1,descriptor_version=1,board=1):
+    meta={'kind':'armada-board-recovery-image','schemaVersion':3,'imageBytes':edl.SIZE,'headerBytes':65536,'payloadOffset':65536,'compressedBytes':1024,'installationId':INSTALL,'configRegionOffset':edl.REGION_OFFSET,'configRegionBytes':65536,'configPartitionUuid':PART,'configBoardId':board}
     header=json.dumps(meta).encode().ljust(65536,b' ')
     d=bytearray(4096);d[:8]=b'KSCFGV3\0';struct.pack_into('<IIQQQII',d,8,descriptor_version,4096,edl.SIZE,65536+1024,edl.REGION_OFFSET,65536,4096)
-    d[48:64]=uuid.UUID(PART).bytes;d[64:80]=uuid.UUID(INSTALL).bytes;struct.pack_into('<III',d,80,4096,8192,1)
+    d[48:64]=uuid.UUID(PART).bytes;d[64:80]=uuid.UUID(INSTALL).bytes;struct.pack_into('<III',d,80,4096,8192,board)
     if descriptor_version==3:struct.pack_into('<III',d,92,28672,32768,4096)
     seal(d)
     rec=bytearray(4096);rec[:8]=b'KSCFGR1\0';struct.pack_into('<IIQ',rec,8,version,4096,7);rec[24:40]=d[48:64];rec[40:56]=d[64:80]
@@ -44,9 +44,9 @@ class Tests(unittest.TestCase):
                 with patch.object(edl.Path,'read_bytes',return_value=compatible):
                     with self.assertRaisesRegex(edl.Refuse,'Unsupported board'):
                         edl.device_context()
-    def makefile(self,version=1,descriptor_version=1):
+    def makefile(self,version=1,descriptor_version=1,board=1):
         f=tempfile.NamedTemporaryFile(dir=os.environ['TMPDIR']);f.truncate(edl.SIZE)
-        h,r=fixture(version,descriptor_version);os.pwrite(f.fileno(),h,0);os.pwrite(f.fileno(),b'backup payload stays',65536);os.pwrite(f.fileno(),r,edl.REGION_OFFSET)
+        h,r=fixture(version,descriptor_version,board);os.pwrite(f.fileno(),h,0);os.pwrite(f.fileno(),b'backup payload stays',65536);os.pwrite(f.fileno(),r,edl.REGION_OFFSET)
         self.addCleanup(f.close);return f,h,r
     def test_descriptor_versions_and_opaque_regions(self):
         for dver in (1,2,3):
@@ -140,6 +140,26 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(edl.Refuse,'no EDL'):
                 edl.main(['--next','edl'])
         write.assert_not_called()
+    def test_wuji_linux_request_and_readback(self):
+        board = edl.DISK_BOOT_BOARDS['TB324ZC']
+        f, header, region = self.makefile(3, 3, board)
+        with patch.object(edl, 'launcher_settings_available', return_value=True), \
+             patch.object(edl, 'device_context', return_value=(Path(f.name), PART, board, 0)), \
+             patch.object(edl.subprocess, 'run') as reboot:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(edl.main(['--next', 'linux']), 0)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(edl.main(['--check']), 0)
+            self.assertEqual(json.loads(out.getvalue())['nextAction'], 3)
+            with self.assertRaisesRegex(edl.Refuse, 'only the one-shot internal Linux'):
+                edl.main(['--next', 'android'])
+            reboot.assert_not_called()
+        written = os.pread(f.fileno(), edl.REGION_BYTES, edl.REGION_OFFSET)
+        self.assertEqual(written[:8192], region[:8192])
+        self.assertEqual(written[12288:], region[12288:])
+        self.assertEqual(os.pread(f.fileno(), edl.REGION_BYTES, 0), header)
+
     def test_legacy_check_requires_edl_and_next_fails_read_only(self):
         f,h,r=self.makefile()
         gates=[]

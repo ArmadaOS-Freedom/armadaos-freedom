@@ -30,7 +30,7 @@
 #else
 #define KSHIM_AB_MENU 0
 #endif
-#if CONFIG_KSHIM_MENU_ADVANCED_ACTIONS
+#if CONFIG_KSHIM_QCOM_REBOOT
 #include <qcom_reboot.h>
 #endif
 
@@ -887,8 +887,7 @@ static int menu_fill_device_info(struct menu_selection *menu)
 /* Boards a payload or the session can name; UNKNOWN is never one of them. */
 static int known_board(enum device_board board)
 {
-    return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
-           board == DEVICE_BOARD_TB710FU;
+    return device_board_has_disk_boot(board);
 }
 /* Localized marketing name for a board; UNKNOWN is never guessed. */
 static const char *settings_board_name(enum device_board board)
@@ -1162,6 +1161,19 @@ static int settings_boot_log_open(const struct kshim_config_values *v)
 {
     return kshim_next_action_flags(v->next_action) & KSHIM_FLAG_NO_BOOT_LOG ? 0 : 1;
 }
+
+static int settings_next_boot_available(const struct menu_selection *menu)
+{
+    if (menu->info && menu->info->board == DEVICE_BOARD_TB324ZC) {
+        size_t caller;
+        return menu->store && menu->store->source == KSHIM_SETTINGS_INTERNAL &&
+            menu->store->sequence != 0 &&
+            menu->store->medium[0].config.ready &&
+            settings_role_match(menu, KSHIM_MENU_ROLE_INTERNAL, &caller);
+    }
+    return settings_boot_log_row_eligible(menu) &&
+        settings_boot_log_open(&menu->store->values);
+}
 /* Fill the Settings "default system" row name with the current value. */
 static const char *settings_system_name(kshim_menu_role_t role)
 {
@@ -1302,14 +1314,17 @@ static int menu_fill_settings(struct menu_selection *menu)
     if (menu->advanced) {
         menu->advanced_row = menu->pages[MENU_PAGE_MAIN].count;
         if (menu_append(&menu->pages[MENU_PAGE_MAIN], KSHIM_STR_ADVANCED, KSHIM_MENU_DESC_ADVANCED,
-                        MENU_ADVANCED, 0, KSHIM_MENU_ROLE_ADVANCED) ||
-            menu_append(&menu->pages[MENU_PAGE_ADVANCED], KSHIM_STR_RECOVERY, KSHIM_MENU_DESC_RECOVERY,
+                        MENU_ADVANCED, 0, KSHIM_MENU_ROLE_ADVANCED))
+            return -1;
+#if CONFIG_KSHIM_QCOM_REBOOT
+        if (menu_append(&menu->pages[MENU_PAGE_ADVANCED], KSHIM_STR_RECOVERY, KSHIM_MENU_DESC_RECOVERY,
                         MENU_RECOVERY, 0, KSHIM_MENU_ROLE_RECOVERY) ||
             menu_append(&menu->pages[MENU_PAGE_ADVANCED], KSHIM_STR_FASTBOOT, KSHIM_MENU_DESC_FASTBOOT,
                         MENU_FASTBOOT, 0, KSHIM_MENU_ROLE_FASTBOOT) ||
             menu_append(&menu->pages[MENU_PAGE_ADVANCED], KSHIM_STR_EDL, KSHIM_MENU_DESC_EDL,
                         MENU_EDL, 0, KSHIM_MENU_ROLE_EDL))
             return -1;
+#endif
 #if KSHIM_AB_MENU && CONFIG_KSHIM_MENU_POWER_ACTIONS
         menu->ab_entry_row = menu->pages[MENU_PAGE_ADVANCED].count;
         if (storage_settings_native_ab_supported() &&
@@ -1385,16 +1400,16 @@ static int menu_fill_settings(struct menu_selection *menu)
                             MENU_BOOT_LOG_TOGGLE, 0, KSHIM_MENU_ROLE_DEFAULT))
                 return -1;
         }
-        if (menu->boot_log_row && settings_boot_log_open(&menu->store->values)) {
-            snprintf(menu->setting_next_boot_name, sizeof(menu->setting_next_boot_name),
-                     kshim_menu_text(KSHIM_TEXT_SETTINGS_NEXT_BOOT_FMT),
-                     settings_next_boot_value(&menu->store->values));
-            menu->next_boot_row = menu->pages[MENU_PAGE_SETTINGS].count;
-            if (menu_append(&menu->pages[MENU_PAGE_SETTINGS], menu->setting_next_boot_name,
-                            kshim_menu_text(KSHIM_TEXT_SETTINGS_NEXT_BOOT_DESC),
-                            MENU_NEXT_BOOT_CYCLE, 0, KSHIM_MENU_ROLE_DEFAULT))
-                return -1;
-        }
+    }
+    if (settings_next_boot_available(menu)) {
+        snprintf(menu->setting_next_boot_name, sizeof(menu->setting_next_boot_name),
+                 kshim_menu_text(KSHIM_TEXT_SETTINGS_NEXT_BOOT_FMT),
+                 settings_next_boot_value(&menu->store->values));
+        menu->next_boot_row = menu->pages[MENU_PAGE_SETTINGS].count;
+        if (menu_append(&menu->pages[MENU_PAGE_SETTINGS], menu->setting_next_boot_name,
+                        kshim_menu_text(KSHIM_TEXT_SETTINGS_NEXT_BOOT_DESC),
+                        MENU_NEXT_BOOT_CYCLE, 0, KSHIM_MENU_ROLE_DEFAULT))
+            return -1;
     }
     if (menu_append(&menu->pages[MENU_PAGE_SETTINGS], KSHIM_STR_BACK,
                     KSHIM_MENU_DESC_BACK,
@@ -1516,14 +1531,18 @@ static int menu_fill(struct menu_selection *menu)
     if (menu->advanced) {
         menu->advanced_row = menu->pages[0].count;
         if (menu_append(&menu->pages[0], KSHIM_STR_ADVANCED, KSHIM_MENU_DESC_ADVANCED,
-                        MENU_ADVANCED, 0, KSHIM_MENU_ROLE_ADVANCED) ||
-            menu_append(&menu->pages[1], KSHIM_STR_RECOVERY, KSHIM_MENU_DESC_RECOVERY,
+                        MENU_ADVANCED, 0, KSHIM_MENU_ROLE_ADVANCED))
+            return -1;
+#if CONFIG_KSHIM_QCOM_REBOOT
+        if (menu_append(&menu->pages[1], KSHIM_STR_RECOVERY, KSHIM_MENU_DESC_RECOVERY,
                         MENU_RECOVERY, 0, KSHIM_MENU_ROLE_RECOVERY) ||
             menu_append(&menu->pages[1], KSHIM_STR_FASTBOOT, KSHIM_MENU_DESC_FASTBOOT,
                         MENU_FASTBOOT, 0, KSHIM_MENU_ROLE_FASTBOOT) ||
             menu_append(&menu->pages[1], KSHIM_STR_EDL, KSHIM_MENU_DESC_EDL,
-                        MENU_EDL, 0, KSHIM_MENU_ROLE_EDL) ||
-            menu_append(&menu->pages[1], KSHIM_STR_BACK, KSHIM_MENU_DESC_BACK,
+                        MENU_EDL, 0, KSHIM_MENU_ROLE_EDL))
+            return -1;
+#endif
+        if (menu_append(&menu->pages[1], KSHIM_STR_BACK, KSHIM_MENU_DESC_BACK,
                         MENU_BACK, 0, KSHIM_MENU_ROLE_BACK)) return -1;
     }
 #if KSHIM_MENU_LANGUAGE_ENABLED
@@ -1784,8 +1803,7 @@ static int menu_activate(struct menu_selection *menu, size_t index,
     }
 #endif
     if (action == MENU_NEXT_BOOT_CYCLE) {
-        if (!settings_boot_log_row_eligible(menu) || !menu->boot_log_row ||
-            !settings_boot_log_open(&menu->store->values)) {
+        if (!settings_next_boot_available(menu) || !menu->next_boot_row) {
             *failure = KSHIM_STR_UNAVAILABLE;
             return 0;
         }
@@ -1800,6 +1818,9 @@ static int menu_activate(struct menu_selection *menu, size_t index,
             unsigned cand = (a == KSHIM_ACTION_EDL ? 4u : a) + (unsigned)step;
             cand %= 5;
             if (cand == KSHIM_ACTION_EDL) continue;
+            if (menu->info->board == DEVICE_BOARD_TB324ZC &&
+                cand != KSHIM_ACTION_NONE && cand != KSHIM_ACTION_LINUX)
+                continue;
             size_t caller;
             if (cand == KSHIM_ACTION_ANDROID) {
                 if (!settings_system_caller(menu, BOOT_TARGET_ANDROID, &caller))
@@ -1916,7 +1937,7 @@ static int menu_activate(struct menu_selection *menu, size_t index,
         return 2;
     }
 #endif
-#if CONFIG_KSHIM_MENU_ADVANCED_ACTIONS
+#if CONFIG_KSHIM_QCOM_REBOOT
     if (action == MENU_RECOVERY || action == MENU_FASTBOOT || action == MENU_EDL) {
         enum kshim_qcom_reboot_target target = action == MENU_RECOVERY ?
             KSHIM_QCOM_REBOOT_RECOVERY : action == MENU_FASTBOOT ?

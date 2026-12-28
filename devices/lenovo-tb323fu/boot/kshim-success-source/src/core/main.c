@@ -1445,9 +1445,7 @@ int kshim_main(
                 }
             }
         }
-#if !CONFIG_KSHIM_TB324ZC_DISK_BOOT
         kshim_platform_bind_settings(storage_settings_native_session());
-#endif
 #endif
         uint32_t boot_target=0;
         bool one_shot=false;

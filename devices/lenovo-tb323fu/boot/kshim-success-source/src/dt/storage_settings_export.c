@@ -3,6 +3,7 @@
 #include <config.h>
 #endif
 #include <storage_settings_export.h>
+#include <device_info.h>
 #include <libfdt.h>
 int storage_settings_export(void *fdt,const struct kshim_ufs_settings *b,
                              uint32_t test_performed,int test_status)
@@ -29,7 +30,10 @@ int storage_settings_export(void *fdt,const struct kshim_ufs_settings *b,
     if (rc) return rc;
 #if defined(CONFIG_KSHIM_MENU_SESSION_SETTINGS) && CONFIG_KSHIM_MENU_SESSION_SETTINGS
     if (b->settings.source==KSHIM_SETTINGS_INTERNAL &&
-        (b->board==1||b->board==2) &&
+        (b->board==1 || b->board==2 ||
+         (b->board==DEVICE_BOARD_TB324ZC && b->load_status==0 &&
+          b->settings.sequence!=0 && !b->unsafe && !b->host.owned &&
+          !b->settings.save_uncertain)) &&
         b->settings.medium[0].config.ready) {
         rc=fdt_setprop_u32(fdt,node,"kshim,launcher-settings-version",4);
         if (rc) return rc;

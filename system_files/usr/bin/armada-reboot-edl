@@ -14,6 +14,7 @@ import zlib
 
 sys.path.insert(0, "/usr/lib/armada")
 from updates.recovery_device import locate_recovery_partition
+from updates.models import DISK_BOOT_BOARDS
 from updates.recovery_layout import (
     SIZE,
     REGION_BYTES,
@@ -123,6 +124,9 @@ def main(argv=None):
     writing = args.reboot or args.cancel or args.next is not None or args.log is not None
     dev, part_uuid, board, device_number = device_context(
         require_edl=(not v4 or args.reboot or args.next == 'edl'))
+    if board == DISK_BOOT_BOARDS['TB324ZC']:
+        require(args.next in (None, 'linux') and args.log is None,
+                'TB324ZC supports only the one-shot internal Linux request')
     fd = os.open(dev, (os.O_RDWR if writing else os.O_RDONLY) | os.O_CLOEXEC)
     try:
         require(os.fstat(fd).st_rdev == device_number, 'Backup device changed')

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <storage_settings_export.h>
+#include <device_info.h>
 #include <libfdt.h>
 #include <assert.h>
 #include <stdio.h>
@@ -36,6 +37,18 @@ int main(void){
     assert(storage_settings_export(tree,NULL,0,0)==-FDT_ERR_BADVALUE);
     p=fdt_getprop(tree,node,KSHIM_SETTINGS_FDT_PROPERTY,&length);assert(memcmp(before,p,64)==0);
     assert(storage_settings_export(NULL,&b,0,0)==-FDT_ERR_BADVALUE);
+    assert(!fdt_getprop(tree,node,"kshim,launcher-settings-version",&length));
+    b.board=DEVICE_BOARD_TB324ZC;
+    b.load_status=0;
+    b.host.owned=0;
+    b.settings.save_uncertain=0;
+    b.settings.medium[0].config.ready=1;
+    b.settings.values.next_action=KSHIM_ACTION_LINUX;
+    assert(storage_settings_export(tree,&b,0,0)==0);
+    const uint8_t *capability=fdt_getprop(tree,node,"kshim,launcher-settings-version",&length);
+    assert(capability && length==4 && u32(capability)==4);
+    action=fdt_getprop(tree,node,"kshim,next-action",&length);
+    assert(action && length==4 && u32(action)==KSHIM_ACTION_LINUX);
     assert(fdt_delprop(tree,node,KSHIM_SETTINGS_FDT_PROPERTY)==0);
     assert(fdt_pack(tree)==0);
     assert(storage_settings_export(tree,&b,0,0)==-FDT_ERR_NOSPACE);
