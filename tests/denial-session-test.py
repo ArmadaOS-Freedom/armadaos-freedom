@@ -47,6 +47,7 @@ class DenialSessionTest(unittest.TestCase):
             "denial-session",
             'trap \'printf "stopped\\n" >>"$SESSION_LOG"; exit 143\' TERM\n'
             'printf "%s\\n" "${WAYLAND_DISPLAY-}" >"$RESTORE_DISPLAY"\n'
+            'printf "%s\\n" "${XDG_CONFIG_DIRS-}" >"$XDG_RUNTIME_DIR/config-dirs"\n'
             'printf "%s\\n" "${DENIAL_PLANES-}" "${LC_MESSAGES-}" >"$SESSION_DEFAULTS"\n'
             'printf "%s|%s|%s\\n" "$DENIAL_SHELL_PROFILE" "$DENIAL_SYSTEM_OUTPUT_CONFIG" "$*" >"$SESSION_LOG"\n'
             'if [ "${HOLD_SESSION:-0}" = 1 ]; then while :; do sleep .05; done; fi\n'
@@ -195,6 +196,14 @@ esac
         self.assertEqual(self.launch().returncode, 0)
         self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))
         self.assertFalse(marker.exists())
+
+    def test_wuji_power_defaults_follow_the_administrators_config_dirs(self):
+        fallback = '/usr/share/armada/denial/xdg'
+        for dirs in ('', '/managed/xdg:/etc/xdg'):
+            with self.subTest(dirs=dirs):
+                self.assertEqual(self.launch(XDG_CONFIG_DIRS=dirs).returncode, 0)
+                actual = (self.work / 'config-dirs').read_text().strip()
+                self.assertEqual(actual, (dirs or '/etc/xdg') + ':' + fallback)
 
     def test_wuji_composes_the_entire_scene_before_scanout(self):
         self.assertEqual(self.launch().returncode, 0)
