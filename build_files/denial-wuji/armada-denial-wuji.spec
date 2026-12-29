@@ -1,6 +1,6 @@
 Name:           armada-denial-wuji
 Version:        0.7.10
-Release:        1
+Release:        2
 Summary:        Denial compositor for the Lenovo Y700 Wuji DVT2 preview
 License:        GPL-3.0-or-later
 URL:            https://github.com/denialwm/denial
@@ -22,7 +22,7 @@ Requires:       denial-flutter-engine = 1:0.7.10-1
 
 %description
 Compositor with DPU rotation for the built-in Wuji panel and touch-aware
-idle handling. Uses the upstream Denial launcher, Flutter engine and UI.
+idle handling and fresh input-method key timestamps. Uses the upstream Denial launcher, Flutter engine and UI.
 
 %install
 install -Dpm 0755 %{SOURCE0} %{buildroot}%{_libexecdir}/armada/deniald-wuji
