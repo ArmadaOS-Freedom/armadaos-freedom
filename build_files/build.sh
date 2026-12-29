@@ -42,4 +42,7 @@ run_step bash ./56-install-update-boot.sh
 run_step ./60-set-default-target.sh
 run_step ./70-cleanup.sh
 run_step ./80-finalize-update-state.sh
+if [[ "${ARMADA_DENIAL_MOBILE:-1}" == 1 ]]; then
+    run_step python3 -B ./verify_denial.py --runtime
+fi
 run_step python3 ./verify_plasma_runtime.py --check-runtime

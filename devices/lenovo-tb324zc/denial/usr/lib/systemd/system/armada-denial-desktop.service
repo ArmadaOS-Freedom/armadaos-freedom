@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 danyi and the armadaos-freedom contributors
+[Unit]
+Description=Expose the Denial desktop entry on the Wuji DVT2 panel
+ConditionFirmware=device-tree-compatible(lenovo,wuji)
+ConditionDirectoryNotEmpty=!/usr/local/share/wayland-sessions
+Before=armada-session-default.service armada-control.service steamos-manager.service sddm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/libexec/armada/armada-denial-session --supported
+ExecStart=/usr/bin/mount -o bind,ro /usr/share/armada/denial/wayland-sessions /usr/local/share/wayland-sessions
+ExecStop=/usr/bin/umount /usr/local/share/wayland-sessions
+
+[Install]
+WantedBy=sddm.service armada-session-default.service armada-control.service steamos-manager.service

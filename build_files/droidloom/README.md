@@ -1,6 +1,6 @@
 # DroidLoom preview inputs
 
-This optional integration uses the Denial Mobile session. Apply that feature before enabling DroidLoom. The default image leaves both features off.
+This optional integration uses the bundled Denial Mobile session. DroidLoom stays off by default and requires its own inputs.
 
 `build-rpms.sh SOURCES OUTPUT` converts the pinned upstream aarch64 runtime,
 Android image and base image to Fedora 44 RPMs. Run it in a Fedora 44 aarch64

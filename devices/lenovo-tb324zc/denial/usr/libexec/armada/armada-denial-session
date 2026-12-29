@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import fcntl
+import json
 import os
 from pathlib import Path
 import signal
@@ -12,13 +13,14 @@ import time
 
 DT = Path(os.environ.get("ARMADA_DT_ROOT", "/sys/firmware/devicetree/base"))
 PANEL = DT / "soc@0/display-subsystem@9800000/dsi@9ac0000/panel@0/compatible"
-LAUNCHER = os.environ.get("ARMADA_DENIAL_LAUNCHER", "/usr/bin/denial-session")
+LAUNCHER = os.environ.get("ARMADA_DENIAL_LAUNCHER", "/usr/bin/armada-denial-wuji-session")
+ENTRY = Path(os.environ.get("ARMADA_DENIAL_ENTRY", "/usr/local/share/wayland-sessions/armada-denial-mobile.desktop"))
 LOGINCTL = os.environ.get("ARMADA_DENIAL_LOGINCTL", "/usr/bin/loginctl")
 SYSTEMCTL = os.environ.get("ARMADA_DENIAL_SYSTEMCTL", "/usr/bin/systemctl")
 STEAMOSCTL = os.environ.get("ARMADA_STEAMOSCTL", "/usr/bin/steamosctl")
 STEAM_LANGUAGE = os.environ.get("ARMADA_DENIAL_STEAM_LANGUAGE", "/usr/lib/armada/plasma-locale.py")
 OUTPUT_CONFIG = "/usr/share/armada/denial/outputs.conf"
-WUJI_COMPOSITOR = "/usr/libexec/armada/deniald-wuji"
+WUJI_COMPOSITOR = os.environ.get("ARMADA_DENIAL_COMPOSITOR", "/usr/libexec/armada/deniald-wuji")
 GAME_SWITCH_TTL = 90
 
 
@@ -29,10 +31,14 @@ def compatible(path, name):
         return False
 
 
-def available():
-    return (os.access(LAUNCHER, os.X_OK)
+def supported():
+    return (os.access(LAUNCHER, os.X_OK) and os.access(WUJI_COMPOSITOR, os.X_OK)
             and compatible(DT / "compatible", b"lenovo,wuji")
             and compatible(PANEL, b"lenovo,wuji-rm693a0-dvt2"))
+
+
+def available():
+    return supported() and ENTRY.is_file()
 
 
 def switch(*args):
@@ -138,6 +144,53 @@ def set_default_messages_locale():
         os.environ["LC_MESSAGES"] = "zh_CN.UTF-8"
 
 
+def manager_environment():
+    try:
+        raw = subprocess.check_output([SYSTEMCTL, '--user', 'show-environment', '-o', 'json'],
+                                      text=True, timeout=3)
+        return json.loads(raw)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def release_environment(before):
+    # Denial may restore its activation variables after the user unit has
+    # stopped. Wait for the launcher, then match only values this session set.
+    if before is None:
+        return
+    current = manager_environment()
+    if not current:
+        return
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    owned = {'DENIAL_SOCKET': str(runtime / 'denial/control.sock'),
+             'DENIAL_SHELL_PROFILE': 'mobile', 'QT_QPA_PLATFORMTHEME': 'xdgdesktopportal',
+             'XCURSOR_THEME': 'Denial-Sentinel'}
+    path = current.get('XCURSOR_PATH', '')
+    if path.split(':')[0] == str(runtime / 'denial/xcursor-themes'):
+        owned.update(XCURSOR_PATH=path, XCURSOR_THEME_CORE='1')
+    wayland = current.get('WAYLAND_DISPLAY', '')
+    if wayland.startswith('wayland-') and wayland[8:].isdigit():
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(0.3)
+            try:
+                sock.connect(str(runtime / wayland))
+            except (FileNotFoundError, ConnectionRefusedError):
+                owned['WAYLAND_DISPLAY'] = wayland
+            except OSError:
+                pass
+    changed = [k for k, v in owned.items() if current.get(k) == v and before.get(k) != v]
+    if not changed:
+        return
+    try:
+        subprocess.run([SYSTEMCTL, '--user', 'unset-environment',
+                        *(f'{k}={owned[k]}' for k in changed)], check=True, timeout=3)
+        restore = [f'{k}={before[k]}' for k in changed if k in before]
+        if restore:
+            subprocess.run([SYSTEMCTL, '--user', 'set-environment', *restore], check=True, timeout=3)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f'armada-denial-session: handoff cleanup: {error}', file=sys.stderr)
+
+
 def run_compositor(lock, service):
     if not available():
         raise RuntimeError("Denial Mobile requires the native Wuji DVT2 panel")
@@ -148,14 +201,14 @@ def run_compositor(lock, service):
     # display when Denial splits the scene across hardware planes.
     os.environ["DENIAL_PLANES"] = "off"
     # The Wuji compositor can rotate the primary plane with overlays disabled.
-    if os.access(WUJI_COMPOSITOR, os.X_OK):
-        os.environ["DENIAL_COMPOSITOR_BINARY"] = WUJI_COMPOSITOR
-        os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
+    os.environ["DENIAL_COMPOSITOR_BINARY"] = WUJI_COMPOSITOR
+    os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
     os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
     command = [LAUNCHER]
     if start_locked(service):
         command.append("--start-locked")
 
+    before = manager_environment()
     child = subprocess.Popen(command)
     interrupted = False
 
@@ -173,6 +226,7 @@ def run_compositor(lock, service):
     lock.write(str(os.getpid()))
     lock.flush()
     status = child.wait()
+    release_environment(before)
     return status, interrupted
 
 
@@ -226,6 +280,8 @@ def return_to_game(lock):
 
 
 def main(args):
+    if args == ["--supported"]:
+        return 0 if supported() else 1
     if args == ["--available"]:
         return 0 if available() else 1
     if args not in ([], ["--return-to-game-mode"], ["--switch-from-game"]):

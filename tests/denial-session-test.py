@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import json
 import os
 from pathlib import Path
 import signal
@@ -50,8 +51,12 @@ class DenialSessionTest(unittest.TestCase):
             "systemctl", '[ "$*" = "--user unset-environment WAYLAND_DISPLAY" ] || exit 2\n'
             'printf "unset\\n" >"$MANAGER_LOG"\nexit "${MANAGER_STATUS:-0}"\n',
         )
+        self.entry = self.work / 'armada-denial-mobile.desktop'
+        self.entry.touch()
         self.env = {
             **os.environ,
+            'ARMADA_DENIAL_COMPOSITOR': str(self.script('deniald-wuji', 'exit 0\n')),
+            'ARMADA_DENIAL_ENTRY': str(self.entry),
             "ARMADA_DT_ROOT": str(self.work / "dt"),
             "ARMADA_DENIAL_LAUNCHER": str(self.denial),
             "ARMADA_DENIAL_LOGINCTL": str(login),
@@ -91,6 +96,41 @@ class DenialSessionTest(unittest.TestCase):
         self.compatible.write_bytes(b"lenovo,wuji\0")
         self.denial.unlink()
         self.assertNotEqual(self.launch("--available").returncode, 0)
+
+    def test_hidden_until_the_session_is_registered(self):
+        self.entry.unlink()
+        self.assertEqual(self.launch('--supported').returncode, 0)
+        self.assertEqual(self.launch('--available').returncode, 1)
+        Path(self.env['ARMADA_DENIAL_COMPOSITOR']).unlink()
+        self.assertEqual(self.launch('--supported').returncode, 1)
+        self.entry.touch()
+        self.assertEqual(self.launch('--available').returncode, 1)
+
+    def test_environment_is_released_after_the_compositor_exits(self):
+        state = self.work / 'manager.json'
+        state.write_text(json.dumps({'XCURSOR_THEME': 'Breeze'}))
+        manager = self.script('manager', '''case "$2" in
+  show-environment) cat "$STATE" ;;
+  unset-environment|set-environment) printf '%s\\n' "$*" >>"$MANAGER_LOG" ;;
+esac
+''')
+        child = self.script('session', 'printf "%s" "$LEFTOVER" >"$STATE"\n')
+        leftover = {'XCURSOR_THEME': 'Denial-Sentinel', 'DENIAL_SHELL_PROFILE': 'mobile',
+                    'DENIAL_SOCKET': str(self.work / 'denial/control.sock'),
+                    'QT_QPA_PLATFORMTHEME': 'another-theme', 'WAYLAND_DISPLAY': 'wayland-8'}
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(self.work / 'wayland-8'))
+            sock.listen()
+            self.assertEqual(self.launch(ARMADA_DENIAL_LAUNCHER=str(child),
+                                         ARMADA_DENIAL_SYSTEMCTL=str(manager),
+                                         STATE=str(state), LEFTOVER=json.dumps(leftover)).returncode, 0)
+        log = (self.work / 'manager.log').read_text()
+        self.assertIn('DENIAL_SHELL_PROFILE=mobile', log)
+        self.assertIn('DENIAL_SOCKET=', log)
+        self.assertIn('XCURSOR_THEME=Denial-Sentinel', log)
+        self.assertIn('set-environment XCURSOR_THEME=Breeze', log)
+        self.assertNotIn('another-theme', log)
+        self.assertNotIn('WAYLAND_DISPLAY=', log)
 
     def test_autologin_locks_but_authenticated_sddm_does_not(self):
         self.assertEqual(self.launch().returncode, 0)
