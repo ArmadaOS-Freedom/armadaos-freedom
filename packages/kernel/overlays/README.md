@@ -1,7 +1,8 @@
 # Kernel overlays
 
-Board support that should not touch the shared kernel lives here, one directory
-per board. Nothing in this directory is used by the default build.
+The package entry point (`../build.sh`) selects `wuji-dvt2` and
+`wuji-dvt2-cellular` for the shared kernel. The low-level script below has
+no implicit overlays; pass the desired list when building it directly.
 
 ```sh
 KERNEL_OVERLAYS="<name> [<name>...]" bash scripts/build-kernel.sh

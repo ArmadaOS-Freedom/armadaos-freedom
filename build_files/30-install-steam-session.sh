@@ -74,7 +74,15 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/steamos-manager/steamos-manager-[0-9]*.rpm
 
 # Patched NetworkManager: /etc/NetworkManager/ignore-sleep keeps wifi up across fake-suspend.
-dnf5 -y install --setopt=install_weak_deps=False /packages/networkmanager/*.rpm ModemManager
+dnf5 -y install --setopt=install_weak_deps=False /packages/networkmanager/*.rpm \
+    /ctx/wuji-rpms/ModemManager-*.aarch64.rpm qrtr rmtfs tqftpserv libqmi-utils
+# Never silently pair the patched daemon with a different library or WWAN plugin.
+evr() { rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$1"; }
+[[ $(evr NetworkManager) == "$(evr NetworkManager-wwan)" ]]
+[[ $(evr ModemManager) == "$(evr ModemManager-glib)" ]]
+[[ $(evr ModemManager) == *.armada.wuji.netlink.aarch64 ]]
+rpm -q --requires libqmi | grep -F 'libqrtr-glib.so'
+test -s /usr/lib64/ModemManager/libmm-plugin-qcom-soc.so
 
 dnf5 -y install --setopt=install_weak_deps=False /packages/wpa_supplicant/*.rpm
 
