@@ -1,0 +1,337 @@
+Subject: [PATCH] session: hand off local game switches to Denial
+
+Steam uses SessionManagement1 directly, bypassing the session selector.
+Check the bus sender against the active local login for both explicit
+and default desktop switches. Publish the one-shot handoff after the
+logout job succeeds. Keep the public D-Bus signature unchanged.
+---
+diff --git a/steamos-manager/src/manager/user.rs b/steamos-manager/src/manager/user.rs
+index dbdd624..d3bce97 100644
+--- a/steamos-manager/src/manager/user.rs
++++ b/steamos-manager/src/manager/user.rs
+@@ -253,6 +253,11 @@ struct SessionManagement1 {
+     manager: SessionManager,
+ }
+
++#[cfg(test)]
++pub(crate) fn session_interface(proxy: Proxy<'static>, manager: SessionManager) -> impl Interface {
++    SessionManagement1 { proxy, manager }
++}
++
+ struct Storage1 {
+     proxy: Proxy<'static>,
+     job_manager: UnboundedSender<JobManagerCommand>,
+@@ -1296,31 +1301,44 @@ impl SessionManagement1 {
+             .map_err(to_zbus_fdo_error)
+     }
+
+-    async fn switch_to_login_mode(&self, login_mode: &str) -> fdo::Result<()> {
++    // Serialize changes to the one-shot login target. The sender is supplied
++    // by the bus, not by the caller or the long-lived manager's environment.
++    async fn switch_to_login_mode(
++        &mut self,
++        login_mode: &str,
++        #[zbus(header)] header: Header<'_>,
++    ) -> fdo::Result<()> {
+         let login_mode = LoginMode::try_from(login_mode).map_err(to_zbus_fdo_error)?;
+         self.manager
+-            .switch_to_login_mode(login_mode)
++            .switch_to_login_mode(login_mode, header.sender())
+             .await
+             .map_err(to_zbus_fdo_error)
+     }
+
+-    async fn switch_to_game_mode(&self) -> fdo::Result<()> {
++    async fn switch_to_game_mode(&mut self) -> fdo::Result<()> {
+         self.manager
+-            .switch_to_login_mode(LoginMode::Game)
++            .switch_to_login_mode(LoginMode::Game, None)
+             .await
+             .map_err(to_zbus_fdo_error)
+     }
+
+-    async fn switch_to_desktop_mode(&self) -> fdo::Result<()> {
++    async fn switch_to_desktop_mode(
++        &mut self,
++        #[zbus(header)] header: Header<'_>,
++    ) -> fdo::Result<()> {
+         self.manager
+-            .switch_to_login_mode(LoginMode::Desktop)
++            .switch_to_login_mode(LoginMode::Desktop, header.sender())
+             .await
+             .map_err(to_zbus_fdo_error)
+     }
+
+-    async fn switch_to_desktop_session(&self, session: &str) -> fdo::Result<()> {
++    async fn switch_to_desktop_session(
++        &mut self,
++        session: &str,
++        #[zbus(header)] header: Header<'_>,
++    ) -> fdo::Result<()> {
+         self.manager
+-            .switch_to_desktop_session(session)
++            .switch_to_desktop_session(session, header.sender())
+             .await
+             .map_err(to_zbus_fdo_error)
+     }
+diff --git a/steamos-manager/src/session.rs b/steamos-manager/src/session.rs
+index 1754f46..c513d6c 100644
+--- a/steamos-manager/src/session.rs
++++ b/steamos-manager/src/session.rs
+@@ -9,9 +9,10 @@
+ #[cfg(test)]
+ use anyhow::anyhow;
+ use anyhow::{Result, ensure};
++use nix::time::{ClockId, clock_gettime};
+ use serde::{Deserialize, Serialize};
+ use std::ffi::OsStr;
+-use std::io::ErrorKind;
++use std::io::{ErrorKind, Write};
+ use std::path::PathBuf;
+ use strum::{Display, EnumString};
+ #[cfg(test)]
+@@ -22,16 +23,24 @@ use tokio::sync::OnceCell;
+ use tokio::sync::mpsc::Sender;
+ use tokio::sync::{broadcast, oneshot};
+ use tokio_stream::StreamExt;
+-use tracing::debug;
++use tracing::{debug, warn};
+ use xdg::BaseDirectories;
++use zbus::names::{BusName, UniqueName};
+ use zbus::proxy::PropertyChanged;
+ use zbus::{Connection, fdo};
+
+ use crate::daemon::user::{Command as DaemonCommand, UserCommand};
+ use crate::manager::root::RootManagerProxy;
+-use crate::systemd::{ActiveState, JobMode, SystemdUnit};
++use crate::systemd::{ActiveState, JobMode, JobResult, SystemdUnit};
+ use crate::{Service, path};
+
++const DENIAL: &str = "armada-denial-mobile.desktop";
++
++fn handoff_path() -> PathBuf {
++    let uid = nix::unistd::getuid();
++    path(format!("/run/user/{uid}/armada-denial-game-switch"))
++}
++
+ const CONFIG_PREFIX_USR: &str = "/usr/lib/sddm/sddm.conf.d";
+ const CONFIG_PREFIX: &str = "/etc/sddm.conf.d";
+ const SESSION_CHECK_PATH_LEGACY: &str = "steamos.conf";
+@@ -280,28 +289,78 @@ impl SessionManager {
+         Ok(LoginMode::Desktop)
+     }
+
+-    async fn logout(&self) -> Result<()> {
+-        SystemdUnit::new(&self.connection, "graphical-session.target")
++    async fn prepare_handoff(&self, sender: &UniqueName<'_>) -> Result<tempfile::NamedTempFile> {
++        let pid = fdo::DBusProxy::new(&self.connection)
++            .await?
++            .get_connection_unix_process_id(BusName::Unique(sender.clone()))
++            .await?;
++        crate::process::run_script(
++            "/usr/libexec/armada/armada-denial-session",
++            &["--check-game-source", &pid.to_string()],
++        )
++        .await?;
++        let mut pending = tempfile::NamedTempFile::new_in(handoff_path().parent().unwrap())?;
++        let now = clock_gettime(ClockId::CLOCK_BOOTTIME)?;
++        write!(pending, "{}.{:09}", now.tv_sec(), now.tv_nsec())?;
++        Ok(pending)
++    }
++
++    async fn switch_session(&self, session: &str, sender: Option<&UniqueName<'_>>) -> Result<()> {
++        let marker = handoff_path();
++        if let Err(e) = tokio::fs::remove_file(&marker).await
++            && e.kind() != ErrorKind::NotFound
++        {
++            return Err(e.into());
++        }
++        self.manager.set_temporary_session(session).await?;
++        // Check the live game session before stopping it. A rejected logout
++        // drops the unpublished file; a failed check still gives a locked desktop.
++        let pending = match (session, sender) {
++            (DENIAL, Some(sender)) => self
++                .prepare_handoff(sender)
++                .await
++                .inspect_err(|e| {
++                    debug!("Starting Denial locked: {e}");
++                })
++                .ok(),
++            _ => None,
++        };
++        let logout = SystemdUnit::new(&self.connection, "graphical-session.target")
+             .await?
+             .stop(JobMode::Fail)
+             .await?;
++        if let Some(pending) = pending {
++            // Stop() only queues the job. Never leave an unlock behind on
++            // cancellation, a failed job or a missing completion signal.
++            let result =
++                tokio::time::timeout(std::time::Duration::from_secs(5), logout.wait()).await??;
++            ensure!(result == JobResult::Done, "Session logout: {result}");
++            if let Err(e) = pending.persist(&marker) {
++                warn!("Could not hand off to Denial: {e}");
++            }
++        }
+         Ok(())
+     }
+
+-    pub(crate) async fn switch_to_login_mode(&self, mode: LoginMode) -> Result<()> {
+-        self.manager
+-            .set_temporary_session(self.session_for_mode(mode).await?.as_str())
+-            .await?;
+-        self.logout().await
++    pub(crate) async fn switch_to_login_mode(
++        &self,
++        mode: LoginMode,
++        sender: Option<&UniqueName<'_>>,
++    ) -> Result<()> {
++        self.switch_session(&self.session_for_mode(mode).await?, sender)
++            .await
+     }
+
+-    pub(crate) async fn switch_to_desktop_session(&self, session: &str) -> Result<()> {
++    pub(crate) async fn switch_to_desktop_session(
++        &self,
++        session: &str,
++        sender: Option<&UniqueName<'_>>,
++    ) -> Result<()> {
+         ensure!(
+             is_valid_desktop_session(session).await?,
+             "Invalid desktop session {session}"
+         );
+-        self.manager.set_temporary_session(session).await?;
+-        self.logout().await
++        self.switch_session(session, sender).await
+     }
+
+     async fn get_state(&self) -> Result<SessionManagerState> {
+@@ -801,7 +860,7 @@ mod test {
+             .unwrap();
+
+         manager
+-            .switch_to_login_mode(LoginMode::Desktop)
++            .switch_to_login_mode(LoginMode::Desktop, None)
+             .await
+             .unwrap();
+         notify.notified().await;
+@@ -815,7 +874,10 @@ mod test {
+             unit.active = String::from("active");
+         }
+
+-        manager.switch_to_login_mode(LoginMode::Game).await.unwrap();
++        manager
++            .switch_to_login_mode(LoginMode::Game, None)
++            .await
++            .unwrap();
+         notify.notified().await;
+         assert_eq!(
+             root_manager.get().await.temporary_session,
+@@ -895,7 +957,7 @@ mod test {
+         );
+
+         manager
+-            .switch_to_desktop_session("city17.desktop")
++            .switch_to_desktop_session("city17.desktop", None)
+             .await
+             .unwrap();
+         notify.notified().await;
+@@ -905,6 +967,72 @@ mod test {
+             "plasma.desktop"
+         );
+
++        let marker = handoff_path();
++        create_dir_all(marker.parent().unwrap()).await.unwrap();
++        write(path("/usr/share/wayland-sessions").join(DENIAL), b"")
++            .await
++            .unwrap();
++        handle
++            .test
++            .set_process_cb(|exe, args| {
++                assert_eq!(exe, "/usr/libexec/armada/armada-denial-session");
++                assert_eq!(args[0], "--check-game-source");
++                assert_eq!(args[1], OsStr::new(&std::process::id().to_string()));
++                Ok((0, String::new()))
++            })
++            .await;
++        // Exercise the actual public methods from a separate bus connection;
++        // setting a preference alone must never create an unlocked login.
++        let interface =
++            crate::manager::user::session_interface(manager.manager.inner().clone(), manager);
++        object_server
++            .at(crate::manager::MANAGER_PATH, interface)
++            .await
++            .unwrap();
++        let client = handle.new_connection().await.unwrap();
++        let proxy = crate::proxy::SessionManagement1Proxy::new(&client)
++            .await
++            .unwrap();
++        proxy.set_default_desktop_session(DENIAL).await.unwrap();
++        assert!(!marker.exists());
++        proxy.switch_to_desktop_mode().await.unwrap();
++        assert!(marker.exists());
++        proxy.switch_to_game_mode().await.unwrap();
++        assert!(!marker.exists());
++        proxy.switch_to_desktop_session(DENIAL).await.unwrap();
++        assert!(marker.exists());
++        proxy
++            .switch_to_desktop_session("city17.desktop")
++            .await
++            .unwrap();
++        assert!(!marker.exists());
++        proxy.switch_to_login_mode("desktop").await.unwrap();
++        assert!(marker.exists());
++        handle.test.set_process_cb(crate::process::test::code).await;
++        proxy.switch_to_desktop_mode().await.unwrap();
++        assert!(!marker.exists());
++        handle.test.set_process_cb(crate::process::test::ok).await;
++        let unit_path = "/org/freedesktop/systemd1/unit/graphical_2dsession_2etarget";
++        let unit = object_server
++            .interface::<_, MockUnit>(unit_path)
++            .await
++            .unwrap();
++        unit.get_mut().await.stop_result = Some("canceled");
++        assert!(proxy.switch_to_desktop_session(DENIAL).await.is_err());
++        assert!(!marker.exists());
++        object_server
++            .remove::<MockUnit, _>(unit_path)
++            .await
++            .unwrap();
++        assert!(proxy.switch_to_desktop_session(DENIAL).await.is_err());
++        assert!(!marker.exists());
++        object_server
++            .remove::<MockRootManager, _>(crate::manager::MANAGER_PATH)
++            .await
++            .unwrap();
++        write(&marker, b"stale").await.unwrap();
++        assert!(proxy.switch_to_desktop_mode().await.is_err());
++        assert!(!marker.exists());
+         task.abort();
+     }
+
+diff --git a/steamos-manager/src/systemd.rs b/steamos-manager/src/systemd.rs
+index b55fe29..a21bf05 100644
+--- a/steamos-manager/src/systemd.rs
++++ b/steamos-manager/src/systemd.rs
+@@ -332,6 +332,7 @@ pub mod test {
+     pub struct MockUnit {
+         pub active: String,
+         pub unit_file: String,
++        pub stop_result: Option<&'static str>,
+         job: u32,
+     }
+
+@@ -418,7 +419,12 @@ pub mod test {
+                 .interface::<_, MockManager>("/org/freedesktop/systemd1")
+                 .await?;
+             manager
+-                .job_removed(self.job, path.clone(), "", "done")
++                .job_removed(
++                    self.job,
++                    path.clone(),
++                    "",
++                    self.stop_result.unwrap_or("done"),
++                )
+                 .await?;
+             self.job += 1;
+             self.active = String::from("inactive");

@@ -1,6 +1,10 @@
 # Denial Mobile on Lenovo Y700 Wuji
 
-The experimental `ARMADA_DENIAL_MOBILE=1 just build armada wuji-denial-preview` installs Denial Mobile for the Lenovo TB324ZC DVT2 native panel. Before building, place the verified companion package at `denial-inputs/armada-denial-wuji-0.7.10-1.aarch64.rpm` and use a Freedom Control revision that reads the desktop options from Freedom. Steam Game Mode, Plasma Desktop and Plasma Mobile remain installed. The choice of desktop does not change the choice of startup mode.
+The standard image bundles Denial Mobile. On the Lenovo TB324ZC with the native DVT2 panel, open Freedom Control → Settings → Desktop mode, choose Denial Mobile, then use Steam's Switch to Desktop. The selection does not change the startup mode. Return to Game Mode ends the desktop session. Both Plasma choices remain available.
+
+Switching from the active, unlocked local Game Mode session opens Denial without a second password prompt. This handoff works once and expires after 90 seconds. Starting directly in Denial via automatic login still locks the desktop, and normal idle locking is unchanged.
+
+At boot, the board and panel checks expose only the Armada session in the local Wayland session directory. Other boards keep their original choices. The separate Wuji launcher uses the pinned compositor for the internal panel; the generic upstream executable is unchanged. A local build can opt out with `ARMADA_DENIAL_MOBILE=0 just build armada local-no-denial`. It cannot be used as the standard four-model installation package.
 
 Denial Mobile uses the existing Freedom DRM, Mesa, touch, audio and network services. Its initial profile is 120 Hz at 1.75× scale. It composites the full frame to keep lock-screen controls visible. The Wuji compositor sends that frame to the DPU for primary-plane rotation on the built-in panel. A held touch on the awake screen counts as activity until release. Screen auto-rotation depends on the sensor support available on the device.
 

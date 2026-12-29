@@ -1,5 +1,6 @@
 #!/usr/bin/bash
-# Terra's steamos-session-select execs this hook (Steam "Switch to Desktop").
+# Terra's steamos-session-select execs this hook. Steam can also call the
+# manager directly, so both paths leave the one-shot handoff to the manager.
 # steamosctl talks to steamos-manager over the caller's own session bus, so
 # this needs no sudo/root escalation the way session-control does.
 set -euo pipefail
@@ -25,10 +26,9 @@ case "${1:-gamescope}" in
         selected=$("${steamosctl}" get-default-desktop-session 2>/dev/null) || selected=
         if [[ "$selected" == armada-denial-mobile.desktop ]]; then
             denial=${ARMADA_DENIAL_SESSION:-/usr/libexec/armada/armada-denial-session}
-            if "$denial" --available 2>/dev/null; then
-                exec "$denial" --switch-from-game
+            if ! "$denial" --available 2>/dev/null; then
+                exec "${steamosctl}" switch-to-desktop-mode armada-plasma-mobile.desktop
             fi
-            exec "${steamosctl}" switch-to-desktop-mode armada-plasma-mobile.desktop
         fi
         exec "${steamosctl}" switch-to-desktop-mode
         ;;

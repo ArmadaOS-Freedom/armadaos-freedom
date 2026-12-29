@@ -36,7 +36,7 @@
 
 系统功能与配套工具主要围绕以下方面：
 
-- **游戏模式与桌面模式**：提供 Steam 游戏模式与 KDE Plasma 桌面，通过 FEX 和 Proton 运行兼容的 PC 游戏。
+- **游戏模式与桌面模式**：提供 Steam 游戏模式、Plasma Desktop 和 Plasma Mobile，通过 FEX 和 Proton 运行兼容的 PC 游戏。联想 Y700 无极 DVT2 还可在 Freedom Control 中选择 [Denial Mobile](system_files/usr/share/armada/denial/README.md)。
 - **可选的多系统启动**：通过 kShimC 启动器让 Android 与 Linux 共存，按需选择要启动的系统。
 - **平板硬件适配**：共用内核，按机型维护设备树、驱动、显示档位、触屏、音频、网络、电源和 USB 配置，并提供电池与温度数据采集。
 - **触屏与手柄操作**：适配平板触屏，以及 G9／G9 2026 手柄按键映射、RGB 控制和双击 Home 打开右侧快捷菜单。
