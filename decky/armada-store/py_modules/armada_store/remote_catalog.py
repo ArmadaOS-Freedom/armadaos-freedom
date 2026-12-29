@@ -165,7 +165,8 @@ def fetch(base, relpath, limit, etag=None):
         raise Unavailable(str(error))
 
 
-WINDOWS_PROTON_IDS = {"armada-proton", "ge-proton", "droiddeck-proton"}
+CACHYOS_TOOL_ID = "proton-cachyos-11.0-arm64"
+WINDOWS_PROTON_IDS = {"armada-proton", "ge-proton", "droiddeck-proton", CACHYOS_TOOL_ID}
 
 
 def parse_catalog(data, upstream_default=False):
@@ -208,6 +209,9 @@ def parse_catalog(data, upstream_default=False):
             feed = feeds.get(app["id"])
             install = app.get("install")
             policy = proton.get(app["id"])
+            if policy and app["id"] == CACHYOS_TOOL_ID:
+                app.update(name=policy["name"], install=policy["install"])
+                continue
             if (policy and isinstance(install, dict) and install.get("type") == "compattool"
                     and install.get("from") == "windows"):
                 # Leave unfamiliar fields for the normal validation to reject.
