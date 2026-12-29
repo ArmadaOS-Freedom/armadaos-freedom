@@ -1,0 +1,11 @@
+#!/bin/bash
+# Chunkah 0.6.0's rpm-qa reader expects numeric sizes. RPM v6 omits
+# SIZE/FILESIZES; the 64-bit tags also read v4 packages (coreos/chunkah#189).
+args=("$@")
+for ((i = 1; i < ${#args[@]}; ++i)); do
+    if [[ ${args[i-1]} == --queryformat ]]; then
+        format=${args[i]//'%{SIZE}'/'%{LONGSIZE}'}
+        args[i]=${format//'%{FILESIZES}'/'%{LONGFILESIZES}'}
+    fi
+done
+exec /usr/bin/rpm "${args[@]}"

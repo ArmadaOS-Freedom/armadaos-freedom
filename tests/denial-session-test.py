@@ -2,12 +2,14 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import socket
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,8 +31,11 @@ class DenialSessionTest(unittest.TestCase):
             "loginctl",
             'case "$*" in\n'
             '    *--property=Service*) printf "%s\\n" "$LOGIN_SERVICE" ;;\n'
-            '    *) printf "User=%s\\nActive=%s\\nRemote=%s\\nSeat=seat0\\nDesktop=gamescope\\nLockedHint=%s\\n" '
-            '"$(id -u)" "${GAME_ACTIVE:-yes}" "${GAME_REMOTE:-no}" "${GAME_LOCKED:-no}" ;;\n'
+            '    "show-seat seat0 -p ActiveSession --value") echo 141 ;;\n'
+            '    "show-session 141 "*) printf "User=%s\\nActive=%s\\nRemote=%s\\nSeat=seat0\\nDesktop=%s\\nLockedHint=%s\\n" '
+            '"${GAME_UID:-$(id -u)}" "${GAME_ACTIVE:-yes}" "${GAME_REMOTE:-no}" '
+            '"${GAME_DESKTOP:-gamescope}" "${GAME_LOCKED:-no}" ;;\n'
+            '    *) exit 1 ;;\n'
             'esac\n',
         )
         steam_language = self.work / "steam-language.py"
@@ -48,7 +53,8 @@ class DenialSessionTest(unittest.TestCase):
             'exit "${SESSION_STATUS:-0}"\n',
         )
         systemctl = self.script(
-            "systemctl", '[ "$*" = "--user unset-environment WAYLAND_DISPLAY" ] || exit 2\n'
+            "systemctl", 'if [ "$2" = show ]; then echo "$GAME_GROUP"; exit 0; fi\n'
+            '[ "$*" = "--user unset-environment WAYLAND_DISPLAY" ] || exit 2\n'
             'printf "unset\\n" >"$MANAGER_LOG"\nexit "${MANAGER_STATUS:-0}"\n',
         )
         self.entry = self.work / 'armada-denial-mobile.desktop'
@@ -141,24 +147,50 @@ esac
                          "mobile|/usr/share/armada/denial/outputs.conf|")
         self.assertEqual((self.work / "switch.log").read_text(), "switch-to-game-mode\n")
 
+    def test_manager_checks_the_live_caller_not_its_own_stale_login(self):
+        proc = self.work / 'proc'
+        sender = proc / '42'
+        sender.mkdir(parents=True)
+        group = '/user.slice/user@1000.service/app.slice/gamescope-session-plus@steam.service'
+        scope = f'/user.slice/user-{os.getuid()}.slice/session-141.scope'
+        with mock.patch.dict(os.environ, self.env, XDG_SESSION_ID='1', GAME_GROUP=group):
+            check = runpy.run_path(str(SESSION))['local_unlocked_game']
+            for caller in (group, scope):
+                (sender / 'cgroup').write_text(f'0::{caller}\n')
+                self.assertTrue(check('42', proc))
+            for flags in ({'GAME_ACTIVE': 'no'}, {'GAME_REMOTE': 'yes'}, {'GAME_LOCKED': 'yes'},
+                          {'GAME_DESKTOP': 'Denial'}, {'GAME_UID': str(os.getuid() + 1)}):
+                with self.subTest(flags=flags), mock.patch.dict(os.environ, flags):
+                    self.assertFalse(check('42', proc))
+            for caller in (scope.replace('141', '142'), group + '/app-steam-app.scope', '/other'):
+                (sender / 'cgroup').write_text(f'0::{caller}\n')
+                self.assertFalse(check('42', proc))
+            (sender / 'cgroup').write_text(f'0::{group}\n')
+            self.panel.unlink()
+            self.assertFalse(check('42', proc))
+        self.assertFalse((self.work / 'armada-denial-game-switch').exists())
+
     def test_local_game_switch_starts_unlocked_once(self):
-        self.assertEqual(self.launch("--switch-from-game").returncode, 0)
+        marker = self.work / 'armada-denial-game-switch'
+        marker.write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
         self.assertEqual(self.launch().returncode, 0)
         self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|"))
         self.assertEqual(self.launch().returncode, 0)
         self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))
 
-    def test_locked_remote_or_inactive_game_does_not_mark_switch(self):
-        marker = self.work / "armada-denial-game-switch"
-        for flags in ({"GAME_ACTIVE": "no"}, {"GAME_REMOTE": "yes"}, {"GAME_LOCKED": "yes"}):
+    def test_failed_startup_or_other_service_spends_the_handoff(self):
+        marker = self.work / 'armada-denial-game-switch'
+        for flags in ({'MANAGER_STATUS': '1'}, {'LOGIN_SERVICE': 'sddm'}, {'LOGIN_SERVICE': 'sshd'}):
             with self.subTest(flags=flags):
-                self.assertEqual(self.launch("--switch-from-game", **flags).returncode, 0)
+                marker.write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
+                result = self.launch(**flags)
+                self.assertEqual(result.returncode, 2 if 'MANAGER_STATUS' in flags else 0)
+                if flags.get('LOGIN_SERVICE') == 'sshd':
+                    self.assertIn('--start-locked', (self.work / 'session.log').read_text())
                 self.assertFalse(marker.exists())
 
-    def test_unsuccessful_or_expired_switch_keeps_autologin_locked(self):
+    def test_expired_switch_keeps_autologin_locked(self):
         marker = self.work / "armada-denial-game-switch"
-        self.assertEqual(self.launch("--switch-from-game", SWITCH_STATUS="3").returncode, 3)
-        self.assertFalse(marker.exists())
         marker.write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME) - 120))
         self.assertEqual(self.launch().returncode, 0)
         self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))

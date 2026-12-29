@@ -312,12 +312,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 RUN bootc container lint
 
 FROM ${CHUNKAH_IMAGE} AS chunkah
+# Only the packager needs the RPM v4/v6 query adapter, not the installed OS.
+COPY --chmod=0755 build_files/chunkah-rpm /usr/local/bin/rpm
 ARG CHUNKAH_CONFIG_STR
 RUN --mount=from=armada-rootfs,target=/chunkah,ro \
     /bin/bash -o pipefail -c ' \
         set -e; \
         start=${SECONDS}; \
-        chunkah build --verbose --compressed --compression-level 6 \
+        PATH="/usr/local/bin:$PATH" chunkah build --verbose --compressed --compression-level 6 \
             --arch arm64 --max-layers 128 --source-date-epoch 0 \
             --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \

@@ -34,6 +34,18 @@ class DenialPackagingTest(unittest.TestCase):
         raw = (BUILD / 'make-edl-raw-package.py').read_text()
         self.assertLess(raw.index('denial.verify_deployment(deployment)'), raw.index('        _write_deployment_markers('))
 
+    def test_chunkah_reads_v4_and_v6_sizes_only_in_query_format(self):
+        recipe = (ROOT / 'Containerfile').read_text().split('FROM ${CHUNKAH_IMAGE} AS chunkah')
+        self.assertNotIn('chunkah-rpm', recipe[0])
+        self.assertIn('COPY --chmod=0755 build_files/chunkah-rpm /usr/local/bin/rpm', recipe[1])
+        self.assertIn('PATH="/usr/local/bin:$PATH" chunkah build', recipe[1])
+        script = (BUILD / 'chunkah-rpm').read_text().replace('exec /usr/bin/rpm', "printf '%s\\n'")
+        fmt = '%{NAME} %{SIZE} [%{FILENAMES} %{FILESIZES}] %{LONGSIZE}'
+        args = ['--root', '/a path/%{SIZE}', '--dbpath', '/usr/lib/sysimage/rpm', '-qa', '--queryformat', fmt]
+        result = subprocess.check_output(['bash', '-c', script, 'rpm', *args], text=True)
+        self.assertEqual(result.splitlines(), args[:-1] + [
+            '%{NAME} %{LONGSIZE} [%{FILENAMES} %{LONGFILESIZES}] %{LONGSIZE}'])
+
     def test_missing_corrupt_and_symlinked_input(self):
         with tempfile.TemporaryDirectory() as work:
             directory = Path(work)

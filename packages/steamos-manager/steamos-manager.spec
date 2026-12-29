@@ -10,7 +10,7 @@
 Name:           steamos-manager
 # overwritten from BASE.env by build.sh
 Version:        0
-Release:        1%{?dist}.armada
+Release:        2%{?dist}.armada
 Summary:        System daemon abstracting Steam's interactions with the OS
 
 License:        MIT
@@ -41,6 +41,7 @@ Patch13:        0013-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
 Patch14:        0014-power-Add-a-power_supply-battery-charge-limit-method.patch
 Patch15:        0015-power-Use-the-firmware-charge-protection-switch-on-Elden.patch
 Patch16:        0016-power-Set-Elden-battery-charge-end-threshold.patch
+Patch17:        0017-session-Hand-off-local-game-switches-to-Denial.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust

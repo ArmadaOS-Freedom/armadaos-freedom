@@ -7,7 +7,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 
@@ -55,46 +54,44 @@ def desktop_session():
         return ""
 
 
-def local_unlocked_game():
-    try:
-        output = subprocess.check_output(
-            [LOGINCTL, "show-session", os.environ.get("XDG_SESSION_ID", "self"),
-             "-p", "User", "-p", "Active", "-p", "Remote", "-p", "Seat",
-             "-p", "Desktop", "-p", "LockedHint"], text=True, timeout=5
-        )
-    except (OSError, subprocess.SubprocessError):
+def local_unlocked_game(pid, proc=Path('/proc')):
+    # The manager can outlive many logins. Check the D-Bus sender, not the
+    # manager's stale XDG_SESSION_ID or just whoever happens to own seat0.
+    if not available() or not pid.isdecimal() or int(pid) <= 0:
         return False
-    fields = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    caller = proc / pid
+    if caller.stat().st_uid != os.getuid():
+        return False
+    session = subprocess.check_output(
+        [LOGINCTL, 'show-seat', 'seat0', '-p', 'ActiveSession', '--value'], text=True, timeout=3
+    ).strip()
+    if not session:
+        return False
+    # Steam runs in the user manager's Gamescope unit, not session-N.scope.
+    # A terminal attached directly to the local login can also use the selector.
+    group = subprocess.check_output(
+        [SYSTEMCTL, '--user', 'show', 'gamescope-session-plus@steam.service',
+         '-p', 'ControlGroup', '--value'], text=True, timeout=3
+    ).strip()
+    groups = (caller / 'cgroup').read_text().splitlines()
+    if not group.endswith('/gamescope-session-plus@steam.service'):
+        return False
+    scope = f'/user.slice/user-{os.getuid()}.slice/session-{session}.scope'
+    if f'0::{group}' not in groups and f'0::{scope}' not in groups:
+        return False
+    output = subprocess.check_output(
+        [LOGINCTL, 'show-session', session, '-p', 'User', '-p', 'Active', '-p', 'Remote',
+         '-p', 'Seat', '-p', 'Desktop', '-p', 'LockedHint'], text=True, timeout=3
+    )
+    fields = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
     return all(fields.get(key) == value for key, value in {
-        "User": str(os.getuid()), "Active": "yes", "Remote": "no", "Seat": "seat0",
-        "Desktop": "gamescope", "LockedHint": "no",
+        'User': str(os.getuid()), 'Active': 'yes', 'Remote': 'no', 'Seat': 'seat0',
+        'Desktop': 'gamescope', 'LockedHint': 'no',
     }.items())
 
 
 def game_switch_marker():
     return Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-game-switch"
-
-
-def switch_from_game():
-    if not local_unlocked_game():
-        return switch("switch-to-desktop-mode")
-
-    marker = game_switch_marker()
-    with tempfile.NamedTemporaryFile(mode="w", dir=marker.parent, delete=False) as pending:
-        stamp = Path(pending.name)
-        try:
-            pending.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
-            pending.flush()
-            stamp.replace(marker)
-        finally:
-            stamp.unlink(missing_ok=True)
-    status = 1
-    try:
-        status = switch("switch-to-desktop-mode")
-        return status
-    finally:
-        if status:
-            marker.unlink(missing_ok=True)
 
 
 def start_locked(service):
@@ -191,7 +188,7 @@ def release_environment(before):
         print(f'armada-denial-session: handoff cleanup: {error}', file=sys.stderr)
 
 
-def run_compositor(lock, service):
+def run_compositor(lock, locked):
     if not available():
         raise RuntimeError("Denial Mobile requires the native Wuji DVT2 panel")
     clear_old_display()
@@ -205,7 +202,7 @@ def run_compositor(lock, service):
     os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
     os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
     command = [LAUNCHER]
-    if start_locked(service):
+    if locked:
         command.append("--start-locked")
 
     before = manager_environment()
@@ -237,7 +234,7 @@ def launch(lock):
         return 2
     service = desktop_session()
     try:
-        status, interrupted = run_compositor(lock, service)
+        status, interrupted = run_compositor(lock, start_locked(service))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"armada-denial-session: {error}", file=sys.stderr)
         status, interrupted = 2, False
@@ -284,11 +281,11 @@ def main(args):
         return 0 if supported() else 1
     if args == ["--available"]:
         return 0 if available() else 1
-    if args not in ([], ["--return-to-game-mode"], ["--switch-from-game"]):
-        return 2
     try:
-        if args == ["--switch-from-game"]:
-            return switch_from_game()
+        if len(args) == 2 and args[0] == '--check-game-source':
+            return 0 if local_unlocked_game(args[1]) else 1
+        if args not in ([], ['--return-to-game-mode']):
+            return 2
         path = Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-session.lock"
         if args:
             with path.open("r+") as lock:
