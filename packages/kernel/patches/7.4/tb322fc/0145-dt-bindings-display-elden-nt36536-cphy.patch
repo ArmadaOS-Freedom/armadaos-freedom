@@ -1,0 +1,32 @@
+From 6f97250ead155fc3b980856323e99a4623dae73d Mon Sep 17 00:00:00 2001
+From: ArmadaOS display-port <display-port@armadaos.invalid>
+Date: Tue, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH] dt-bindings: phy: describe Elden's DSI C-PHY timing override
+
+Source provenance:
+
+  https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
+
+Linux 7.4 supplies the panel binding. Add only the board-qualified
+qcom,cphy-timing-ctrl property to the DSI PHY binding.
+---
+diff --git a/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml b/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml
+--- a/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml
++++ b/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml
+@@ -61,6 +61,16 @@
+     enum: [ 10, 11 ]
+     default: 10
+ 
++  qcom,cphy-timing-ctrl:
++    $ref: /schemas/types.yaml#/definitions/uint8-array
++    minItems: 14
++    maxItems: 14
++    description:
++      Exact values for C-PHY common timing control registers 0 through 13.
++      This may be used when board-qualified panel timings differ from the
++      generic timing calculator. This Armada adaptation currently consumes
++      it only on the Lenovo Legion Y700 Gen 4 (lenovo,elden) C-PHY.
++
+ required:
+   - compatible
+   - reg

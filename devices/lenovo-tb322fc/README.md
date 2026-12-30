@@ -7,7 +7,7 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 | 型号 | TB322FC |
 | SoC | Qualcomm SM8750 |
 | 设备树标识 | `lenovo,elden`、`qcom,sm8750` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6 |
+| 内核 | [ArmadaOS Freedom 统一内核](../../packages/kernel/PATCHES.md) |
 | Armada Control 配置 | `lenovo-tb322fc`，无风扇平板 |
 
 ## 功能状态
@@ -76,7 +76,7 @@ ArmadaOS Freedom 为 Y700 四代提供 kShimC 多系统启动、Steam 游戏模�
 
 ## 内核与启动
 
-四代与[五代](../lenovo-tb323fu/README.md)共用 [`packages/kernel`](../../packages/kernel/) 中的 Linux 7.2.6 基础内核及 Freedom 补丁集。统一构建产生内核、完整模块树和两代各自的设备树；驱动中的板级行为按机型匹配。
+四代与[五代](../lenovo-tb323fu/README.md)共用 [`packages/kernel`](../../packages/kernel/) 中的 Linux 基础内核及 Freedom 补丁集。统一构建产生内核、完整模块树和两代各自的设备树；驱动中的板级行为按机型匹配。
 
 四代使用 `lenovo,elden` / SM8750，五代使用 `lenovo,baldur` / SM8850。两代仍需各自的设备树和启动载荷，**boot 镜像不能互刷**。统一内核并不意味着两代已经共用安装包或完成 OTA 验证。
 

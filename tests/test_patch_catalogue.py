@@ -114,6 +114,7 @@ class KernelCatalogueTest(unittest.TestCase):
         groups = (
             tuple(f"0208{letter}-" for letter in "abcdefghijklm"),
             ("0166-input-nt36536-", "0167-input-nt36536-", "0167a-Input-nt36536-"),
+            ("0185-iio-thermal-qcom-",),
             ("0188-wifi-ath12k-", "0188a-wifi-ath12k-"),
             ("0246-clk-qcom-gdsc-",),
             ("0213-clk-qcom-branch-", "0216-phy-qcom-qmp-",

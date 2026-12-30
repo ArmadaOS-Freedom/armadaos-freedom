@@ -1,0 +1,101 @@
+Subject: [PATCH] PCI: qcom: release the Elden suspend floor in SoCCP D3
+
+Elden keeps a PCIe suspend OPP to avoid a wake hang with the
+bootloader SoCCP image in D0. Keep that fallback when the link is
+retained or the SoCCP state cannot be confirmed. When the link is
+powered down and the SoCCP is in D3, release the floor so CX and
+DDR can reach deeper states.
+
+Derived from https://github.com/armada-os/armada/pull/723
+---
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -21,6 +21,7 @@
+ #include <linux/limits.h>
+ #include <linux/init.h>
+ #include <linux/mutex.h>
++#include <linux/mfd/syscon.h>
+ #include <linux/of.h>
+ #include <linux/of_pci.h>
+ #include <linux/pci.h>
+@@ -31,6 +32,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/phy/pcie.h>
+ #include <linux/phy/phy.h>
++#include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/reset.h>
+ #include <linux/slab.h>
+@@ -321,6 +323,8 @@
+ 	union qcom_pcie_resources res;
+ 	struct icc_path *icc_mem;
+ 	struct icc_path *icc_cpu;
++	struct regmap *soccp_dstate;
++	u32 soccp_dstate_reg;
+ 	const struct qcom_pcie_cfg *cfg;
+ 	struct dentry *debugfs;
+ 	struct list_head ports;
+@@ -2251,6 +2255,7 @@
+ 	struct qcom_pcie_port *port, *tmp_port;
+ 	const struct qcom_pcie_cfg *pcie_cfg;
+ 	struct device *dev = &pdev->dev;
++	struct device_node *soccp;
+ 	struct qcom_pcie *pcie;
+ 	struct dw_pcie_rp *pp;
+ 	struct resource *res;
+@@ -2328,6 +2333,18 @@
+ 
+ 	pcie->cfg = pcie_cfg;
+ 
++	soccp = of_parse_phandle(dev->of_node, "qcom,soccp", 0);
++	if (of_device_is_available(soccp)) {
++		pcie->soccp_dstate = syscon_regmap_lookup_by_phandle_args(soccp,
++							"qcom,soccp-dstate", 1,
++							&pcie->soccp_dstate_reg);
++		if (IS_ERR(pcie->soccp_dstate)) {
++			dev_warn(dev, "could not read SoCCP D-state, keeping the suspend OPP\n");
++			pcie->soccp_dstate = NULL;
++		}
++	}
++	of_node_put(soccp);
++
+ 	pcie->parf = devm_platform_ioremap_resource_byname(pdev, "parf");
+ 	if (IS_ERR(pcie->parf)) {
+ 		ret = PTR_ERR(pcie->parf);
+@@ -2457,6 +2474,9 @@
+ 	return ret;
+ }
+ 
++#define QCOM_PCIE_SOCCP_DSTATE_MASK	GENMASK(3, 1)
++#define QCOM_PCIE_SOCCP_DSTATE_D3	BIT(3)
++
+ /*
+  * Use the DT suspend OPP to retain the PCIe DDR/LLCC sleep-set votes
+  * during s2idle. Suspend-to-RAM tears the link down and keeps dropping
+@@ -2467,11 +2487,25 @@
+ 	struct device *dev = pcie->pci->dev;
+ 	struct dev_pm_opp *opp;
+ 	unsigned long freq;
++	u32 state;
+ 	int ret;
+ 
+ 	if (pm_suspend_target_state == PM_SUSPEND_MEM)
+ 		return dev_pm_opp_set_opp(dev, NULL);
+ 
++	/*
++	 * The bootloader's SoCCP needs a DDR vote to resume. Release the
++	 * floor only after the vendor image parks and the link is down.
++	 */
++	if (pcie->pci->suspended && pcie->soccp_dstate &&
++	    !regmap_read(pcie->soccp_dstate, pcie->soccp_dstate_reg, &state) &&
++	    (state & QCOM_PCIE_SOCCP_DSTATE_MASK) == QCOM_PCIE_SOCCP_DSTATE_D3) {
++		ret = dev_pm_opp_set_opp(dev, NULL);
++		if (!ret)
++			dev_info_once(dev, "SoCCP in D3, PCIe suspend OPP dropped\n");
++		return ret;
++	}
++
+ 	freq = dev_pm_opp_get_suspend_opp_freq(dev);
+ 	if (!freq)
+ 		return dev_pm_opp_set_opp(dev, NULL);

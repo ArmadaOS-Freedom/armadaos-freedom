@@ -648,6 +648,9 @@ static int removed[3], remove_count, unlink_count, publish_calls, hw_init_calls;
 static int release_calls, allocation_count;
 static void *allocations[4];
 
+#define devm_kzalloc_obj(dev, obj) devm_kzalloc(dev, sizeof(obj), GFP_KERNEL)
+#define devm_kzalloc_objs(dev, obj, n) devm_kcalloc(dev, n, sizeof(obj), GFP_KERNEL)
+
 static void *devm_kzalloc(struct device *d, size_t n, int flags)
 {
 	(void)d;
