@@ -1,0 +1,58 @@
+From: y700 workspace <y700@localhost>
+Subject: [PATCH] media: iris: allow TB323FU AV1 pipeline clock allowance
+
+The default multi-pipe frequency calculation assumes the same pixel
+pipeline overhead across codecs. Y700-Next patch 1072 reported that heavy
+AV1 streams on the TB323FU need a higher existing OPP to keep up.
+
+Adapt its AV1 pixel pipeline allowance for TB323FU decode only and keep
+it opt-in pending on-device verification. The firmware's superblock flag
+selects the estimate. Keep the shared OPP table and other clock and
+interconnect policies as they are.
+
+Source: https://github.com/bobsixsixsix-boop/Y700-Next/blob/c7c2b16381164e81e3abfc7f0860e949818f48f4/linux/kernel-y31/patches/1072-media-iris-y700-decoder-clock-policy.patch
+---
+diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+--- a/drivers/media/platform/qcom/iris/iris_vpu_common.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+@@ -4,6 +4,8 @@
+  */
+ 
+ #include <linux/iopoll.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
+ #include <linux/pm_opp.h>
+ #include <linux/reset.h>
+ 
+@@ -460,6 +462,10 @@
+ 	return max(vpp_freq, vsp_freq);
+ }
+ 
++static bool baldur_av1_overhead;
++module_param(baldur_av1_overhead, bool, 0644);
++MODULE_PARM_DESC(baldur_av1_overhead, "Use TB323FU AV1 decoder pipeline overhead");
++
+ u64 iris_vpu3x_vpu4x_calculate_frequency(struct iris_inst *inst, size_t data_size)
+ {
+ 	struct platform_inst_caps *caps = inst->core->iris_platform_data->inst_caps;
+@@ -482,9 +488,17 @@
+ 	/* 21 / 20 is minimum overhead factor */
+ 	vpp_cycles += max(div_u64(vpp_cycles, 20), fw_vpp_cycles);
+ 
+-	/* 1.059 is multi-pipe overhead */
+-	if (inst->fw_caps[PIPE].value > 1)
+-		vpp_cycles += div_u64(vpp_cycles * 59, 1000);
++	if (inst->fw_caps[PIPE].value > 1) {
++		u32 overhead = 59;
++
++		/* Firmware exposes a superblock flag, not the tile layout. */
++		if (READ_ONCE(baldur_av1_overhead) && inst->domain == DECODER &&
++		    inst->codec == V4L2_PIX_FMT_AV1 &&
++		    of_machine_is_compatible("lenovo,baldur"))
++			overhead = inst->fw_caps[SUPER_BLOCK].value ? 1464 : 410;
++
++		vpp_cycles += div_u64(vpp_cycles * overhead, 1000);
++	}
+ 
+ 	/* 1.05 is VPP FW overhead */
+ 	if (inst->fw_caps[STAGE].value == STAGE_2)

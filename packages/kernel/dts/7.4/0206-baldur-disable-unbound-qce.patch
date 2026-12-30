@@ -1,0 +1,15 @@
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur.dts b/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur.dts
+--- a/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-lenovo-baldur.dts
+@@ -125,6 +125,11 @@
+ #include <dt-bindings/input/linux-event-codes.h>
+ #include "baldur-keys.dtsi"
+ 
++/* QCE has no driver in 7.4. Its memory path would hold up NoC sync_state. */
++&crypto {
++	status = "disabled";
++};
++
+ /*
+  * A CoreSight trace NoC nothing here uses; its probe waits forever
+  * ("deferred probe pending: (reason unknown)").

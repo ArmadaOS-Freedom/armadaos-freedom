@@ -1,0 +1,48 @@
+From: Victor Fuentes <victor@vlinkz.dev>
+Date: Sun, 18 Oct 2026 00:00:00 +0800
+Subject: [PATCH] soc: qcom: baldur: add the Gen5 GPR/APM prerequisites
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The Kaanapali ADSP answers packets sent from the registered APM service
+port. Use it for synchronous commands and the SPF state query, preserving
+the device's destination domain. Add eight 1024-byte GPR receive buffers
+alongside the existing 512-byte buffers for larger replies.
+
+Adapted from Victor Fuentes' patches 0075–0077 in tb323fu-linux at
+11a25bf89b65fff48112a91a0b25bc247e7736d8. Patch 0533 already installs the
+GPR callback before probe, and 0534 handles SPF state retries.
+---
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -34,6 +34,7 @@
+ {
+ 	gpr_device_t *gdev = apm->gdev;
+ 
++	pkt->hdr.src_port = gdev->svc_id;
+ 	pkt->hdr.dest_domain = audioreach_gpr_dest_domain(gdev);
+ 
+ 	return audioreach_send_cmd_sync(&gdev->dev, gdev, &apm->result, &apm->lock,
+@@ -168,6 +169,8 @@
+ 	mutex_lock(&apm->lock);
+ 	apm->result.opcode = 0;
+ 	apm->state = 0;
++	pkt->hdr.src_port = apm->gdev->svc_id;
++	pkt->hdr.dest_domain = audioreach_gpr_dest_domain(apm->gdev);
+ 	if (gpr_send_pkt(apm->gdev, pkt) >= 0)
+ 		wait_event_timeout(apm->wait,
+ 				   apm->result.opcode == APM_CMD_RSP_GET_SPF_STATE,
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+--- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
++++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+@@ -3245,7 +3245,7 @@
+ 					compatible = "qcom,gpr";
+ 					qcom,glink-channels = "adsp_apps";
+ 					qcom,domain = <GPR_DOMAIN_ID_ADSP>;
+-					qcom,intents = <512 20>;
++					qcom,intents = <512 20>, <1024 8>;
+ 					#address-cells = <1>;
+ 					#size-cells = <0>;
+ 
