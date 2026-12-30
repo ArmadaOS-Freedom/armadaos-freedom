@@ -416,11 +416,14 @@ int main(int argc, char **argv)
 	bool did_touch = false, released = false, cap_only, trace_only;
 	int r;
 
-	bool stream=false;
-	unsigned int last_sensor=0;
+	bool stream=false, native_stream=false;
+	unsigned int last_sensor=0, first_region=0, last_region=0;
 	setvbuf(stdout,NULL,_IONBF,0);
 #if defined(BOUNDED_CONFIG) && !defined(TRACE_BASE) && !defined(CONTROL_COLD_IIR)
-	stream = argc==3 && !strcmp(argv[2],"stream") && !strcmp(argv[1],"-");
+	if (argc == 3 && !strcmp(argv[1], "-")) {
+		native_stream = !strcmp(argv[2], "native-stream");
+		stream = native_stream || !strcmp(argv[2], "stream");
+	}
 #endif
 	if (argc != 3 || (!stream && strcmp(argv[2],"replay") && strcmp(argv[2],"pack-only") &&
 	                  strcmp(argv[2],"trace-replay")))
@@ -543,9 +546,35 @@ int main(int argc, char **argv)
 				u32 kind = thp_le32(entry);
 				unsigned int size = thp_le16(entry+4);
 
-				if (requests++ < 24)
+				if (native_stream && kind == 1 && size == 7 &&
+				    !entry[6] && !entry[7] && entry[8] == 5 &&
+				    entry[9] == 0x9c &&
+				    (entry[10] == 0 || entry[10] == 1 || entry[10] == 3) &&
+				    thp_sum16(entry + 6, size)) {
+					if (!first_region)
+						first_region = seq;
+					last_region = seq;
+					printf("REGION %u %u\n", seq, entry[10]);
+				} else if (requests++ < 24) {
 					printf("REQUEST %u kind=%" PRIu32 " bytes=%u command=0x%02x (not sent)\n",
 					       seq,kind,size,kind == 1 && size >= 4 && size <= 34 ? entry[9] : 0);
+				}
+			}
+		}
+		/* The first 0x9c can change the reported frequency before TSA is ready. */
+		if (native_stream && first_region && (r == 0 || r == 4)) {
+			const u8 *app = sym(tsa, "gstApp"), *common = sym(tsa, "gstCommon");
+			const u8 *head = ((const u8 *(*)(void))sym(tsa, "GetFrameReportInfo"))();
+			const u8 *freq = sym(tsa, "gstFreqHop");
+			bool starting = !frames && seq - first_region <= 64 &&
+				(r || thp_le16(app + 2) != 64 || thp_le16(app + 4) != 64 || !common[2]);
+			bool switching = frames && seq - last_region <= 16 && head &&
+				(r || head[8] != freq[0x70]);
+
+			if ((starting || switching) && head && head[1] == 2 &&
+			    thp_le16(head + 4) == last_sensor) {
+				printf("WAIT %u\n", seq);
+				continue;
 			}
 		}
 		if (stream && r==4 && !frames && rejected<8) {

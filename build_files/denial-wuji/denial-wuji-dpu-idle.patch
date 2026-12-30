@@ -554,10 +554,66 @@ index 498f9e6..b060143 100644
      fn screen_off_contact_stays_quarantined_after_power_button_wake() {
          let mut f = Filter::default();
 diff --git a/compositor/src/bin/deniald/wayland_frontend/input.rs b/compositor/src/bin/deniald/wayland_frontend/input.rs
-index 2f7bf07..0951d93 100644
+index 2f7bf07..3b9cf3c 100644
 --- a/compositor/src/bin/deniald/wayland_frontend/input.rs
 +++ b/compositor/src/bin/deniald/wayland_frontend/input.rs
-@@ -2880,10 +2880,20 @@ fn process_input_event(
+@@ -294,12 +294,13 @@ fn project_touch_position(
+     let (x, y) = transform.native_to_logical(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+     let left = f64::from(bounds.loc.x);
+     let top = f64::from(bounds.loc.y);
+-    // Output bounds are half-open, including at transformed touch endpoints.
++    // Wayland rounds the output size, but Flutter hit-tests a fractional,
++    // half-open view. Cap only the last logical pixel, before gesture hit-testing.
++    let width = f64::from(bounds.size.w);
++    let height = f64::from(bounds.size.h);
+     Point::from((
+-        (left + x * f64::from(bounds.size.w))
+-            .clamp(left, (left + f64::from(bounds.size.w)).next_down()),
+-        (top + y * f64::from(bounds.size.h))
+-            .clamp(top, (top + f64::from(bounds.size.h)).next_down()),
++        (left + x * width).clamp(left, left + width - 1.0),
++        (top + y * height).clamp(top, top + height - 1.0),
+     ))
+ }
+ 
+@@ -336,6 +337,36 @@ mod dark_panel_touch_tests {
+ #[cfg(test)]
+ mod absolute_touch_bounds_tests {
+     use super::*;
++    #[test]
++    fn fractional_scale_keeps_edge_swipes_inside_the_shell() {
++        use denial_core::topology::{LogicalPoint, OutputId, OutputSpec, PixelSize};
++
++        let panel = OutputSpec {
++            id: OutputId(1),
++            name: "DSI-1".into(),
++            position: LogicalPoint::new(0, 0),
++            mode: PixelSize::new(1600, 2560),
++            scale_120: 180,
++            refresh_millihz: 165_000,
++            transform: OutputTransform::Rotate270,
++        };
++        let bounds = super::super::topology::output_logical_bounds(&panel);
++        let view = panel.logical_rect();
++        let mut misses = Vec::new();
++        for (edge, x, y) in [
++            ("left", 0.5, 0.0),
++            ("top", 15998.0 / 16000.0, 0.5),
++            ("right", 0.5, 25598.0 / 25600.0),
++            ("bottom", 0.0, 0.5),
++        ] {
++            let pos = project_touch_position(bounds, panel.transform, x, y);
++            if pos.x >= view.right() || pos.y >= view.bottom() {
++                misses.push((edge, pos.x * 1.5, pos.y * 1.5));
++            }
++        }
++        assert!(misses.is_empty(), "outside the Flutter view: {misses:?}");
++    }
++
+     #[test]
+     fn edge_contacts_remain_on_their_associated_output_after_rotation() {
+         let bounds = Rectangle::new((-800, 150).into(), (800, 600).into());
+@@ -2880,10 +2911,20 @@ fn process_input_event(
              // The root fingerprint listener has its own read-only evdev stream.
              // Only its bounded presentation or an explicit wake gesture/button
              // may wake this panel; raw DOWN/MOTION must not expose the lock UI.
@@ -581,7 +637,7 @@ index 2f7bf07..0951d93 100644
                  return false;
              }
          }
-@@ -3033,6 +3043,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
+@@ -3033,6 +3074,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
      // End direct-touch shortcut lifecycles before a seat-wide reset clears
      // their shortcut owner; otherwise the window switcher cannot finish.
      if reset.touch {

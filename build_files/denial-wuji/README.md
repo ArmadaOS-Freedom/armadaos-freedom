@@ -1,8 +1,10 @@
 # Wuji DVT2 Denial compositor RPM
 
-The [companion RPM](../../denial-inputs/armada-denial-wuji-0.7.14-1.aarch64.rpm) contains the Wuji DVT2 compositor and its license notices. It requires the exact Denial and Flutter Engine RPMs checked in `41-install-denial-mobile.sh`. The compositor timestamps both transitions of virtual keys on receipt so Android accepts keys after Fcitx reopens. The standard image installs the signed upstream packages and a separate Wuji launcher. The latter is generated from the pinned launcher because upstream 0.7.14 executes the sibling `deniald` regardless of `DENIAL_COMPOSITOR_BINARY`.
+The [companion RPM](../../denial-inputs/armada-denial-wuji-0.7.14-2.aarch64.rpm) contains the Wuji DVT2 compositor and its license notices. It requires the exact Denial and Flutter Engine RPMs checked in `41-install-denial-mobile.sh`. The compositor timestamps both transitions of virtual keys on receipt so Android accepts keys after Fcitx reopens. The standard image installs the signed upstream packages and a separate Wuji launcher. The latter is generated from the pinned launcher because upstream 0.7.14 executes the sibling `deniald` regardless of `DENIAL_COMPOSITOR_BINARY`.
 
 The Wuji executable lives in `/usr/libexec/armada/deniald`. This keeps the process name required by `denial-protect-session` while leaving the generic `/usr/bin/deniald` in place.
+
+At fractional display scales, the Wuji compositor keeps touch coordinates inside the last logical pixel so the shell receives swipes starting at the right and bottom edges.
 
 The launcher applies updated board defaults to new sessions and unmodified profiles. It preserves display settings that differ from the previous board profile. Explicit configuration files and administrator overrides follow upstream precedence.
 

@@ -8,7 +8,7 @@ Use **Restart Denial** to restart the compositor inside the current login. The l
 
 At boot, the board and panel checks expose only the Armada session in the local Wayland session directory. Other boards keep their original choices. The separate Wuji launcher uses the pinned compositor for the internal panel; the generic upstream executable is unchanged. A local build can opt out with `ARMADA_DENIAL_MOBILE=0 just build armada local-no-denial`. It cannot be used as the standard four-model installation package.
 
-Denial Mobile uses the existing Freedom DRM, Mesa, touch, audio and network services. Its initial profile is 120 Hz at 1.75× scale. It composites the full frame to keep lock-screen controls visible. The Wuji compositor sends that frame to the DPU for primary-plane rotation on the built-in panel. A held touch on the awake screen counts as activity until release. Screen auto-rotation depends on the sensor support available on the device.
+Denial Mobile uses the existing Freedom DRM, Mesa, touch, audio and network services. Its initial profile is 165 Hz at 1.75× scale. It composites the full frame to keep lock-screen controls visible. The Wuji compositor sends that frame to the DPU for primary-plane rotation on the built-in panel. A held touch on the awake screen counts as activity until release. Screen auto-rotation depends on the sensor support available on the device.
 
 When the system has no message locale and Steam uses Chinese, Denial starts in Simplified Chinese. Denial's own language preference can override this default. Its Fcitx5 profile offers Pinyin and the US keyboard without changing Steam or Plasma preferences. Denial does not use the external input method in password or PIN fields.
 
