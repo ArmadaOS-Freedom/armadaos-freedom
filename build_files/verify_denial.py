@@ -10,8 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-RPM = 'armada-denial-wuji-0.7.14-1.aarch64.rpm'
-RPM_SHA = '53c3f830c1f0f0297cc4f965e71c92d8b730334331563874b16c129b5c02c5f8'
+RPM = 'armada-denial-wuji-0.7.14-2.aarch64.rpm'
+RPM_SHA = '0ddb7d0e52d38f6bedea3551770693a62ca854e8e0c941089cfe15b41e4b8fe7'
 # denial-protect-session checks the compositor's process name.
 COMPOSITOR_REL = 'libexec/armada/deniald'
 COMPOSITOR = '/usr/' + COMPOSITOR_REL
@@ -20,13 +20,13 @@ OUTPUT_CONFIG = '/usr/share/armada/denial/outputs.conf'
 SESSION = 'armada-denial-mobile.desktop'
 CONTROL = 'share/decky-plugins/armada-control/py_modules'
 DIGESTS = {
-    COMPOSITOR_REL: 'c1689daad0084d52da838f54e3822a754d51bfece9aa3077bfa6a565dd7e5fc2',
+    COMPOSITOR_REL: '46247e4e47f81afac20fcf285f1010aaa7f4a8fa8a3ac15bb2ec84f28dc558fb',
     'lib/denial/flutter/lib/libflutter_engine.so': '6dff996a8a78365c8e77270e555d80f7720e9e808d69a46f9177f72a43f6fe2e',
     'lib/denial/flutter/lib/libapp.so': '0bac054a88034e6ea9869b21f567318d0e79c5df5c67a84553f4888275826437',
     'bin/denial-session': '6377995ff92fd1d76a06f2ac52a4e60deab2dc4691c3acf559cd726b242418db',
 }
 PACKAGES = {'denial': '0.7.14-1.aarch64', 'denial-flutter-engine': '1:0.7.14-1.aarch64',
-            'armada-denial-wuji': '0.7.14-1.aarch64'}
+            'armada-denial-wuji': '0.7.14-2.aarch64'}
 
 
 def require(path, digest=None):

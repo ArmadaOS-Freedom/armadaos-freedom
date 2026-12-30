@@ -1,6 +1,6 @@
 Name:           armada-denial-wuji
 Version:        0.7.14
-Release:        1
+Release:        2
 Summary:        Denial compositor for the Lenovo Y700 Wuji DVT2 preview
 License:        GPL-3.0-or-later
 URL:            https://github.com/denialwm/denial
