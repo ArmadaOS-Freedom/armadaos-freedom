@@ -16,18 +16,20 @@ python3 -B "$verify" --control /ctx/decky/freedom-control/decky/armada-control/p
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-repo=https://packages.denialwm.org
+# packages.denialwm.org keeps only the newest builds. The GitHub release of
+# the pinned tag keeps the same signed files; the digests below are unchanged.
 version=0.7.10-1
+release=https://github.com/denialwm/denial/releases/download/v${version%-*}
 main="denial-$version.aarch64.rpm"
 engine="denial-flutter-engine-$version.aarch64.rpm"
 wuji="armada-denial-wuji-$version.aarch64.rpm"
 install -m 0644 "/packages/denial/$wuji" "$wuji"
 for rpm in "$main" "$engine"; do
     curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \
-        -o "$rpm" "$repo/rpm/fedora/44/aarch64/Packages/$rpm"
+        -o "$rpm" "$release/$rpm"
 done
 curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \
-    -o release.asc "$repo/denial-repo-key.asc"
+    -o release.asc "$release/denial-repo-key.asc"
 sha256sum --check --strict <<EOF
 85c9aee8f2f04a37f7c45ff72177dfb849702ad8a8ef07f3788f814763f86dda  $main
 25504aacf7601f23e536423bca3b62e9c2fe1cbda8ae855e36761ff13595c269  $engine
