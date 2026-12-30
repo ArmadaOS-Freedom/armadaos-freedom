@@ -223,7 +223,7 @@ index 0eb78d5..13478b3 100644
  }
  
 diff --git a/compositor/kms/src/kms_state.rs b/compositor/kms/src/kms_state.rs
-index e2ea4c4..5618c30 100644
+index 51026d9..5f2098d 100644
 --- a/compositor/kms/src/kms_state.rs
 +++ b/compositor/kms/src/kms_state.rs
 @@ -479,6 +479,14 @@ impl AtlasPlaneProperties {
@@ -241,7 +241,7 @@ index e2ea4c4..5618c30 100644
      /// The mode on screen: `output.mode`, or the refresh it switched to.
      pub fn shown_mode(&self) -> Mode {
          self.refresh_mode.unwrap_or(self.output.mode)
-@@ -1581,10 +1589,14 @@ impl OutputSwapchains {
+@@ -1603,10 +1611,14 @@ impl OutputSwapchains {
                      SceneTarget::None
                  };
                  let scene_code = hdr.map(|_| Fourcc::Abgr16161616f);
@@ -257,7 +257,7 @@ index e2ea4c4..5618c30 100644
                  for (index, format) in ordered.iter().enumerate() {
                      match allocate_scanout_pool(
                          allocator,
-@@ -1599,6 +1611,8 @@ impl OutputSwapchains {
+@@ -1621,6 +1633,8 @@ impl OutputSwapchains {
                              info!(
                                  output = %scanout.output.name,
                                  format = ?format.code,
@@ -266,7 +266,7 @@ index e2ea4c4..5618c30 100644
                                  scanout = ?pool.first().map(ScanoutBuffer::format),
                                  scene = ?pool.first().and_then(|buffer| buffer.render_target.as_ref()).map(|target| smithay::backend::allocator::Buffer::format(&target.dmabuf)),
                                  gamut_correction = display_color.correction.is_some(),
-@@ -2086,6 +2100,13 @@ fn crtc_stages(
+@@ -2139,6 +2153,13 @@ fn crtc_stages(
      stages
  }
  
@@ -304,12 +304,12 @@ index 2e42732..840685c 100644
 +    assert_eq!(super::drm_rotation(OutputTransform::Normal), 1);
 +}
 diff --git a/compositor/src/bin/deniald/dpms.rs b/compositor/src/bin/deniald/dpms.rs
-index 50ae700..e21516c 100644
+index 5a1b7c1..47ee4e6 100644
 --- a/compositor/src/bin/deniald/dpms.rs
 +++ b/compositor/src/bin/deniald/dpms.rs
-@@ -316,8 +316,26 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
-         return;
-     }
+@@ -330,8 +330,26 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
+         .is_some_and(wayland_frontend::WaylandFrontend::mobile_shell);
+     events.idle_policy.set_handheld(handheld);
      synchronize_phone_with_desk(events, now);
 -    if let Some(phone) = events.idle_policy.phone_output() {
 -        let inhibited = events.frontend_mut().phone_idle_inhibited();
@@ -336,7 +336,7 @@ index 50ae700..e21516c 100644
          let powered = scanouts
              .iter()
              .any(|scanout| scanout.output.id == phone && scanout.powered);
-@@ -326,7 +344,7 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
+@@ -340,7 +358,7 @@ pub(super) fn synchronize_idle_dpms(scanouts: &[Scanout], events: &mut RuntimeSt
              info!("turned the phone's idle panel off beside the desk");
          }
      }
@@ -345,7 +345,7 @@ index 50ae700..e21516c 100644
      // A moving full-screen window holds only while it keeps drawing.
      let motion_lapses = events.frontend().shown_motion(now).map(|(_, until)| until);
      events.idle_policy.inhibition_lapses_at(motion_lapses);
-@@ -567,6 +585,9 @@ pub(super) fn apply_output_power_requests(
+@@ -614,6 +632,9 @@ pub(super) fn apply_output_power_requests(
              for &(output, scanout_index, _) in &targets {
                  scheduler.power_off(runtime, output, scanouts)?;
                  scanouts[scanout_index].powered = false;
@@ -356,7 +356,7 @@ index 50ae700..e21516c 100644
                  events.gamma_reapply_requested = true;
                  events.dpms_topology.note_powered_off(output);
 diff --git a/compositor/src/bin/deniald/flutter_runtime/engine_session.rs b/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
-index 032781b..830209c 100644
+index dea5ed2..b059c29 100644
 --- a/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
 +++ b/compositor/src/bin/deniald/flutter_runtime/engine_session.rs
 @@ -196,7 +196,8 @@ impl FlutterRuntime {
@@ -370,7 +370,7 @@ index 032781b..830209c 100644
                      logical_x: atlas_output.logical_rect.x - atlas.logical_origin.0,
                      logical_y: atlas_output.logical_rect.y - atlas.logical_origin.1,
 diff --git a/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs b/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
-index 3532ae8..0ca4343 100644
+index 2cd258c..94c422d 100644
 --- a/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
 +++ b/compositor/src/bin/deniald/flutter_runtime/output_runtime.rs
 @@ -39,7 +39,7 @@ impl FlutterRuntime {
@@ -396,10 +396,10 @@ index 8c3f053..42b1f7e 100644
          })
          .collect()
 diff --git a/compositor/src/bin/deniald/output_scheduler.rs b/compositor/src/bin/deniald/output_scheduler.rs
-index c9bf5d2..305b2b9 100644
+index 52d728f..e8ccd34 100644
 --- a/compositor/src/bin/deniald/output_scheduler.rs
 +++ b/compositor/src/bin/deniald/output_scheduler.rs
-@@ -833,7 +833,8 @@ impl VolitionEvents {
+@@ -921,7 +921,8 @@ impl VolitionEvents {
  
  fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<dyn Error>> {
      let properties = scanout.plane_properties;
@@ -409,7 +409,7 @@ index c9bf5d2..305b2b9 100644
          scanout.surface.plane(),
          PlaneProperties {
              framebuffer: properties.framebuffer,
-@@ -845,7 +846,7 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
+@@ -933,7 +934,7 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
              crtc_y: properties.crtc_y,
              crtc_width: properties.crtc_width,
              crtc_height: properties.crtc_height,
@@ -418,7 +418,7 @@ index c9bf5d2..305b2b9 100644
              in_fence_fd: properties.in_fence_fd,
          },
          PixelRect {
-@@ -854,6 +855,15 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
+@@ -942,6 +943,15 @@ fn plane_commit(scanout: &Scanout, size: PixelSize) -> Result<PlaneCommit, Box<d
              width: size.width,
              height: size.height,
          },
@@ -554,10 +554,10 @@ index 498f9e6..b060143 100644
      fn screen_off_contact_stays_quarantined_after_power_button_wake() {
          let mut f = Filter::default();
 diff --git a/compositor/src/bin/deniald/wayland_frontend/input.rs b/compositor/src/bin/deniald/wayland_frontend/input.rs
-index 786bcb6..8c0352c 100644
+index 2f7bf07..0951d93 100644
 --- a/compositor/src/bin/deniald/wayland_frontend/input.rs
 +++ b/compositor/src/bin/deniald/wayland_frontend/input.rs
-@@ -2687,10 +2687,20 @@ fn process_input_event(
+@@ -2880,10 +2880,20 @@ fn process_input_event(
              // The root fingerprint listener has its own read-only evdev stream.
              // Only its bounded presentation or an explicit wake gesture/button
              // may wake this panel; raw DOWN/MOTION must not expose the lock UI.
@@ -581,7 +581,7 @@ index 786bcb6..8c0352c 100644
                  return false;
              }
          }
-@@ -2828,6 +2838,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
+@@ -3033,6 +3043,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
      // End direct-touch shortcut lifecycles before a seat-wide reset clears
      // their shortcut owner; otherwise the window switcher cannot finish.
      if reset.touch {
@@ -589,19 +589,56 @@ index 786bcb6..8c0352c 100644
          super::input_deck::cancel_screen_gestures(state);
          let actions = state
              .wayland
+diff --git a/compositor/src/bin/deniald/wayland_frontend/input_method.rs b/compositor/src/bin/deniald/wayland_frontend/input_method.rs
+index a8d0b94..d5e3459 100644
+--- a/compositor/src/bin/deniald/wayland_frontend/input_method.rs
++++ b/compositor/src/bin/deniald/wayland_frontend/input_method.rs
+@@ -1016,9 +1016,9 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardUserData> for RuntimeState {
+                 }
+             }
+             zwp_virtual_keyboard_v1::Request::Key {
+-                time,
+                 key,
+                 state: key_state,
++                ..
+             } => {
+                 if !data.ready() {
+                     resource.post_error(
+@@ -1058,18 +1058,13 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardUserData> for RuntimeState {
+                 let CompanionKey::Forward { mask, restore } = action else {
+                     return;
+                 };
+-                // fcitx stamps the keys it hands back 0, which Android
+-                // takes for a stale event.
+-                let time = if time == 0 {
+-                    InputTime::now()
+-                } else {
+-                    InputTime::from_millis(time)
+-                };
+                 if let Some(mask) = mask {
+                     let modifiers = with_x11_mask(&keyboard, state, mask);
+                     forward_virtual_modifiers(&keyboard, state, modifiers);
+                 }
+-                forward_virtual_key(&keyboard, state, key, key_state, time);
++                // Fcitx can reuse a nonzero timestamp after the panel reopens.
++                // Stamp both transitions on receipt so Android sees fresh keys.
++                forward_virtual_key(&keyboard, state, key, key_state, InputTime::now());
+                 if restore {
+                     let modifiers = keyboard.modifier_state().serialized;
+                     forward_virtual_modifiers(&keyboard, state, modifiers);
 diff --git a/compositor/system-controls/src/idle_policy.rs b/compositor/system-controls/src/idle_policy.rs
-index 479a1b3..a0f91a9 100644
+index 1ca091e..b052a5d 100644
 --- a/compositor/system-controls/src/idle_policy.rs
 +++ b/compositor/system-controls/src/idle_policy.rs
-@@ -607,6 +607,7 @@ struct PhoneScreen {
+@@ -618,6 +618,7 @@ struct PhoneScreen {
      output: OutputId,
      last_touch: Instant,
      dpms_triggered: bool,
 +    inhibited: bool,
  }
  
- #[derive(Debug)]
-@@ -678,6 +679,7 @@ impl IdlePolicy {
+ /// How long a phone that woke from sleep by itself stays up once it is dark
+@@ -717,6 +718,7 @@ impl IdlePolicy {
              output,
              last_touch: now,
              dpms_triggered: false,
@@ -609,7 +646,7 @@ index 479a1b3..a0f91a9 100644
          });
          match (current, phone) {
              (Some(output), None) if self.blanked_outputs.contains(&output) => {
-@@ -713,7 +715,10 @@ impl IdlePolicy {
+@@ -768,7 +770,10 @@ impl IdlePolicy {
      ) -> Option<IdlePowerRequest> {
          let timeout = self.configuration.dpms_timeout;
          let phone = self.phone.as_mut()?;
@@ -621,7 +658,7 @@ index 479a1b3..a0f91a9 100644
              phone.last_touch = now;
              phone.dpms_triggered = false;
              return None;
-@@ -977,7 +982,7 @@ impl IdlePolicy {
+@@ -1106,7 +1111,7 @@ impl IdlePolicy {
      /// polling; this deadline is the only timer it contributes.
      pub fn next_deadline(&self) -> Option<Instant> {
          let phone = self.phone.as_ref().and_then(|phone| {
@@ -631,10 +668,10 @@ index 479a1b3..a0f91a9 100644
                  .map(|timeout| phone.last_touch + timeout)
          });
 diff --git a/compositor/system-controls/src/idle_policy/tests.rs b/compositor/system-controls/src/idle_policy/tests.rs
-index f1d2d09..4d64762 100644
+index da2ee00..64bcc18 100644
 --- a/compositor/system-controls/src/idle_policy/tests.rs
 +++ b/compositor/system-controls/src/idle_policy/tests.rs
-@@ -1026,6 +1026,29 @@ fn phone_panel_idles_on_its_own_clock_beside_a_desk() {
+@@ -1055,6 +1055,29 @@ fn phone_panel_idles_on_its_own_clock_beside_a_desk() {
      assert_eq!(policy.evaluate_phone(later, true, true), None);
  }
  
