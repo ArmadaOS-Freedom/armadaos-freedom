@@ -36,7 +36,7 @@ class WujiDvt2Tests(unittest.TestCase):
                                     r'(?m)^\s*CONFIG_LOCALVERSION=')
         # FAST=1 merges into the previous build's .config.
         base = kernel / 'config/armada-kernel.config.overrides'
-        self.assertIn('CONFIG_LOCALVERSION=""', base.read_text(encoding='utf-8').splitlines())
+        self.assertIn('CONFIG_LOCALVERSION="-freedom"', base.read_text(encoding='utf-8').splitlines())
 
     @unittest.skipUnless(shutil.which('fdtget'), 'requires device-tree-compiler')
     def test_panel_extract_matches_stock_sequences(self):
