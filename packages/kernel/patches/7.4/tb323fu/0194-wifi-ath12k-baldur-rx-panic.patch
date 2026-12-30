@@ -41,39 +41,14 @@ U3; the hunk count in this patch comes from that diff.
 Provenance: this project's Lenovo TB323FU tree at
 11a25bf89b65fff48112a91a0b25bc247e7736d8, patches 0058 and 0113 by
 Joonhoe Kim, rebased onto the unified datapath.  No sign-off is added.
+
+[test-tb710fu-linux74: the refill top-up and partial-reap recycling now come
+from common 1187; only the Baldur counters remain here.]
 ---
-diff --git a/drivers/net/wireless/ath/ath12k/wifi7/pci.c b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
---- a/drivers/net/wireless/ath/ath12k/wifi7/pci.c
-+++ b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
-@@ -4,6 +4,8 @@
-  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
-  */
- 
-+#include <linux/of.h>
-+#include <linux/panic.h>
- #include <linux/pci.h>
- 
- #include "../pci.h"
-@@ -64,6 +66,15 @@
- {
- 	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
- 
-+	/*
-+	 * Panic context: the other CPUs are stopped and IRQs are off, so the M0
-+	 * wake mhi_device_get_sync() waits for may never be seen. A non-zero
-+	 * return also skips the matching release.
-+	 */
-+	if (panic_in_progress() &&
-+	    of_machine_is_compatible("lenovo,baldur"))
-+		return -EBUSY;
-+
- 	return mhi_device_get_sync(ab_pci->mhi_ctrl->mhi_dev);
- }
- 
 diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/ath/ath12k/debugfs.c
 --- a/drivers/net/wireless/ath/ath12k/debugfs.c
 +++ b/drivers/net/wireless/ath/ath12k/debugfs.c
-@@ -1032,7 +1032,11 @@
+@@ -1032,7 +1032,11 @@ static ssize_t ath12k_debugfs_dump_device_dp_stats(struct file *file,
  	int len = 0, i, j, ret;
  	struct ath12k *ar;
  	u32 center_freq;
@@ -86,7 +61,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/at
  	static const char *rxdma_err[HAL_REO_ENTR_RING_RXDMA_ECODE_MAX] = {
  		[HAL_REO_ENTR_RING_RXDMA_ECODE_OVERFLOW_ERR] = "Overflow",
  		[HAL_REO_ENTR_RING_RXDMA_ECODE_MPDU_LEN_ERR] = "MPDU len",
-@@ -1248,6 +1252,31 @@
+@@ -1248,6 +1252,31 @@ static ssize_t ath12k_debugfs_dump_device_dp_stats(struct file *file,
  		len += scnprintf(buf + len, size - len, "\n");
  	}
  
@@ -121,7 +96,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/debugfs.c b/drivers/net/wireless/at
 diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath12k/dp.c
 --- a/drivers/net/wireless/ath/ath12k/dp.c
 +++ b/drivers/net/wireless/ath/ath12k/dp.c
-@@ -1127,6 +1127,9 @@
+@@ -1127,6 +1127,9 @@ static void ath12k_dp_cleanup(struct ath12k_base *ab)
  	if (!dp->ab)
  		return;
  
@@ -134,7 +109,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath
 diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath12k/dp.h
 --- a/drivers/net/wireless/ath/ath12k/dp.h
 +++ b/drivers/net/wireless/ath/ath12k/dp.h
-@@ -440,6 +440,15 @@
+@@ -440,6 +440,15 @@ struct ath12k_device_dp_stats {
  	u32 tx_completed[DP_TCL_NUM_RING_MAX];
  	u32 reo_excep_msdu_buf_type;
  	u32 sent_to_stack[DP_REO_DST_RING_MAX][ATH12K_MAX_DEVICES];
@@ -150,7 +125,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath
  };
  
  struct ath12k_dp {
-@@ -497,6 +506,20 @@
+@@ -497,6 +506,20 @@ struct ath12k_dp {
  	spinlock_t tx_desc_lock[ATH12K_HW_MAX_QUEUES];
  
  	struct dp_rxdma_ring rx_refill_buf_ring;
@@ -183,24 +158,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  #include <linux/skbuff.h>
  #include "core.h"
  #include "debug.h"
-@@ -111,13 +113,30 @@
- 						       num_remain);
- 		spin_unlock_bh(&dp->rx_desc_lock);
+@@ -125,13 +127,16 @@ int ath12k_dp_rx_bufs_replenish(struct ath12k_dp *dp,
+ 		list_splice_tail(&extra, used_list);
+ 		req_entries += n;
  		num_remain = req_entries;
-+	} else if (num_free - req_entries > rx_ring->bufs_max / 8) {
-+		/* Also make up for buffers that were never posted back
-+		 * (allocation or mapping failure, a dropped descriptor).
-+		 */
-+		LIST_HEAD(extra);
-+		size_t n;
-+
-+		spin_lock_bh(&dp->rx_desc_lock);
-+		n = ath12k_dp_list_cut_nodes(&extra, &dp->rx_desc_free_list,
-+					     num_free - req_entries);
-+		spin_unlock_bh(&dp->rx_desc_lock);
-+		list_splice_tail(&extra, used_list);
-+		req_entries += n;
-+		num_remain = req_entries;
 +		dp->device_stats.rx_refill_topup_bufs += n;
  	}
  
@@ -215,7 +176,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  
  		if (!IS_ALIGNED((unsigned long)skb->data,
  				DP_RX_BUFFER_ALIGN_SIZE)) {
-@@ -129,14 +148,18 @@
+@@ -143,14 +148,18 @@ int ath12k_dp_rx_bufs_replenish(struct ath12k_dp *dp,
  		paddr = dma_map_single(dp->dev, skb->data,
  				       skb->len + skb_tailroom(skb),
  				       DMA_FROM_DEVICE);
@@ -236,7 +197,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  
  		rx_desc->skb = skb;
  		cookie = rx_desc->cookie;
-@@ -163,6 +186,7 @@
+@@ -177,6 +186,7 @@ fail_free_skb:
  	dev_kfree_skb_any(skb);
  out:
  	ath12k_hal_srng_access_end(ab, srng);
@@ -244,7 +205,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  
  	if (!list_empty(used_list))
  		ath12k_dp_rx_enqueue_free(dp, used_list);
-@@ -173,6 +197,83 @@
+@@ -187,6 +197,83 @@ out:
  }
  EXPORT_SYMBOL(ath12k_dp_rx_bufs_replenish);
  
@@ -328,7 +289,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  static int ath12k_dp_rxdma_mon_buf_ring_free(struct ath12k_base *ab,
  					     struct dp_rxdma_mon_ring *rx_ring)
  {
-@@ -1587,6 +1688,7 @@
+@@ -1601,6 +1688,7 @@ void ath12k_dp_rx_free(struct ath12k_base *ab)
  	struct dp_srng *srng;
  	int i;
  
@@ -336,7 +297,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  	ath12k_dp_srng_cleanup(ab, &dp->rx_refill_buf_ring.refill_buf_ring);
  
  	for (i = 0; i < ab->hw_params->num_rxdma_per_pdev; i++) {
-@@ -1693,6 +1795,11 @@
+@@ -1707,6 +1795,11 @@ int ath12k_dp_rx_alloc(struct ath12k_base *ab)
  	struct dp_srng *srng;
  	int i, ret;
  
@@ -348,7 +309,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
  	idr_init(&dp->rxdma_mon_buf_ring.bufs_idr);
  	spin_lock_init(&dp->rxdma_mon_buf_ring.idr_lock);
  
-@@ -1757,12 +1864,21 @@
+@@ -1771,12 +1864,21 @@ int ath12k_dp_rx_alloc(struct ath12k_base *ab)
  		}
  	}
  
@@ -373,7 +334,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/
 diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/ath12k/dp_rx.h
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.h
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.h
-@@ -225,6 +225,7 @@
+@@ -225,6 +225,7 @@ void ath12k_dp_rx_pdev_reo_cleanup(struct ath12k_base *ab);
  int ath12k_dp_rx_htt_setup(struct ath12k_base *ab);
  int ath12k_dp_rx_alloc(struct ath12k_base *ab);
  void ath12k_dp_rx_free(struct ath12k_base *ab);
@@ -384,31 +345,41 @@ diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
-@@ -801,9 +801,9 @@
- 
- 	spin_unlock_bh(&srng->lock);
- 
--	if (!total_msdu_reaped)
--		goto exit;
--
-+	/* Post the reaped buffers back even if no complete MSDU was reaped,
-+	 * or they are lost.
-+	 */
- 	for (device_id = 0; device_id < ATH12K_MAX_DEVICES; device_id++) {
- 		if (!num_buffs_reaped[device_id])
- 			continue;
-@@ -814,6 +814,14 @@
+@@ -814,6 +814,9 @@ try_again:
  		ath12k_dp_rx_bufs_replenish(partner_dp, rx_ring,
  					    &rx_desc_used_list[device_id],
  					    num_buffs_reaped[device_id]);
 +
 +		if (!total_msdu_reaped)
 +			dp->device_stats.rx_reap_no_msdu++;
-+	}
-+
-+	if (!total_msdu_reaped) {
-+		__skb_queue_purge(&msdu_list);
-+		goto exit;
  	}
  
- 	ath12k_wifi7_dp_rx_process_received_packets(dp, napi, &msdu_list,
+ 	if (!total_msdu_reaped) {
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/pci.c b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
+--- a/drivers/net/wireless/ath/ath12k/wifi7/pci.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
+@@ -4,6 +4,8 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
++#include <linux/of.h>
++#include <linux/panic.h>
+ #include <linux/pci.h>
+ 
+ #include "../pci.h"
+@@ -64,6 +66,15 @@ static int ath12k_wifi7_pci_bus_wake_up(struct ath12k_base *ab)
+ {
+ 	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
+ 
++	/*
++	 * Panic context: the other CPUs are stopped and IRQs are off, so the M0
++	 * wake mhi_device_get_sync() waits for may never be seen. A non-zero
++	 * return also skips the matching release.
++	 */
++	if (panic_in_progress() &&
++	    of_machine_is_compatible("lenovo,baldur"))
++		return -EBUSY;
++
+ 	return mhi_device_get_sync(ab_pci->mhi_ctrl->mhi_dev);
+ }
+ 
