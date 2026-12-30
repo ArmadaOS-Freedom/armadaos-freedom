@@ -59,6 +59,7 @@ for path in lib/systemd/user/armada-denial-ime.service \
             share/dbus-1/services/org.fcitx.Fcitx5.service \
             lib/systemd/system/armada-denial-desktop.service \
             share/applications/armada-denial-return-to-gamemode.desktop \
+            share/armada/denial/xdg/denial/settings.json \
             share/armada/denial/outputs.conf; do
     install -Dpm 0644 "$files/$path" "/usr/$path"
 done

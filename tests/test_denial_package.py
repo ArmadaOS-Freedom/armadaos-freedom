@@ -2,6 +2,7 @@
 # Copyright 2026 danyi and the armadaos-freedom contributors
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -53,6 +54,14 @@ class DenialPackagingTest(unittest.TestCase):
         self.assertLess(install.index('--input /packages/denial'), install.index('dnf5 -y'))
         raw = (BUILD / 'make-edl-raw-package.py').read_text()
         self.assertLess(raw.index('denial.verify_deployment(deployment)'), raw.index('        _write_deployment_markers('))
+
+    def test_wuji_mobile_power_defaults_ship_in_the_session_directory(self):
+        relative = 'share/armada/denial/xdg/denial/settings.json'
+        settings = ROOT / 'devices/lenovo-tb324zc/denial/usr' / relative
+        self.assertIn(relative, (BUILD / '41-install-denial-mobile.sh').read_text())
+        self.assertEqual(json.loads(settings.read_text()), {
+            'power': {'idleDpmsTimeoutSeconds': 180, 'idleLockEnabled': False},
+        })
 
     def test_chunkah_reads_v4_and_v6_sizes_only_in_query_format(self):
         recipe = (ROOT / 'Containerfile').read_text().split('FROM ${CHUNKAH_IMAGE} AS chunkah')

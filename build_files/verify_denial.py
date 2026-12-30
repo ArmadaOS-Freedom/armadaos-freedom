@@ -109,6 +109,7 @@ def verify_deployment(root):
     for relative in ('lib64/fcitx5/libpinyin.so', 'lib/systemd/user/denial-session.target',
                      'lib/systemd/user/armada-denial-ime.service', 'lib/systemd/user/armada-denial-environment.service',
                      'lib/systemd/system/armada-denial-desktop.service', 'share/armada/denial/outputs.conf',
+                     'share/armada/denial/xdg/denial/settings.json',
                      'share/applications/armada-denial-return-to-gamemode.desktop',
                      f'share/armada/denial/wayland-sessions/{SESSION}',
                      f'{CONTROL}/armada_control/system.py', f'{CONTROL}/armada_control/config.py',

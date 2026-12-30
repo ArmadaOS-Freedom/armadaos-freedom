@@ -211,6 +211,10 @@ def run_compositor(lock, locked):
     os.environ["DENIAL_COMPOSITOR_BINARY"] = WUJI_COMPOSITOR
     os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
     os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
+    # Denial reads the first settings.json on the XDG search path. Keep
+    # administrator settings ahead of the board defaults.
+    config_dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    os.environ["XDG_CONFIG_DIRS"] = f"{config_dirs}:/usr/share/armada/denial/xdg"
     command = [LAUNCHER]
     if locked:
         command.append("--start-locked")

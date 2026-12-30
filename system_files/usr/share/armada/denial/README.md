@@ -2,7 +2,9 @@
 
 The standard image bundles Denial Mobile. On the Lenovo TB324ZC with the native DVT2 panel, open Freedom Control → Settings → Desktop mode, choose Denial Mobile, then use Steam's Switch to Desktop. The selection does not change the startup mode. Return to Game Mode ends the desktop session. Both Plasma choices remain available.
 
-Switching from the active, unlocked local Game Mode session opens Denial without a second password prompt. This handoff works once and expires after 90 seconds. Starting directly in Denial via automatic login still locks the desktop, and normal idle locking is unchanged.
+Switching from the active, unlocked local Game Mode session opens Denial without a second password prompt. This handoff works once and expires after 90 seconds. Starting directly in Denial via automatic login still locks the desktop.
+
+On Wuji, the display turns off after three minutes of inactivity by default. Turning off the display leaves the session unlocked, so anyone can wake it and use it. Lock the session before leaving the tablet unattended or enable automatic locking in Denial's power settings. Saved user preferences and an administrator's Denial settings file take precedence over these defaults.
 
 Use **Restart Denial** to restart the compositor inside the current login. The launcher checks the lock state again and keeps the desktop unlocked only if the same local Denial session is still active and unlocked. If a full logout is needed, return to Game Mode and use Steam's **Switch to Desktop**.
 
