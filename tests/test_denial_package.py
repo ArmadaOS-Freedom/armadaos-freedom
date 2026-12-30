@@ -77,6 +77,14 @@ class DenialPackagingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 denial.launcher_text(source.replace('"$DENIALD"', 'other'))
 
+    def test_wuji_companion_has_an_independent_release(self):
+        package = subprocess.check_output([
+            'python3', '-B', str(BUILD / 'verify_denial.py'), '--input', str(ROOT / 'denial-inputs'),
+        ], text=True).strip()
+        self.assertEqual(package, f"armada-denial-wuji-{denial.PACKAGES['armada-denial-wuji']}.rpm")
+        self.assertIn(f'!denial-inputs/{package}', (ROOT / '.dockerignore').read_text().splitlines())
+        self.assertIn(f'!{package}', (ROOT / 'denial-inputs/.gitignore').read_text().splitlines())
+
     def test_all_deployment_pins_and_exec_bits_are_required(self):
         with tempfile.TemporaryDirectory() as work:
             usr = Path(work) / 'usr'

@@ -10,10 +10,10 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 binary=$(realpath -e -- "$1")
 output=$(realpath -e -- "$2")
 test -d "$output"
-rpm=armada-denial-wuji-0.7.10-1.aarch64.rpm
+rpm=armada-denial-wuji-0.7.10-2.aarch64.rpm
 test ! -e "$output/$rpm"
 test ! -L "$output/$rpm"
-expected=ee041ddd69e5115f80b81c291d64b8ac973e79f32f39455b05303c6305e9e212
+expected=319a78fda9a235787e096955566778dfd88f15bf238ee7ff8dfb66b3fa1db84b
 digest=$(sha256sum <"$binary")
 test "${digest%% *}" = "$expected"
 

@@ -10,7 +10,7 @@ esac
 test "$(rpm --eval '%{_arch}')" = aarch64
 test "$(rpm --eval '%{fedora}')" = 44
 verify=/ctx/build_files/verify_denial.py
-python3 -B "$verify" --input /packages/denial
+wuji=$(python3 -B "$verify" --input /packages/denial)
 python3 -B "$verify" --control /ctx/decky/freedom-control/decky/armada-control/py_modules
 
 work=$(mktemp -d)
@@ -20,7 +20,6 @@ repo=https://packages.denialwm.org
 version=0.7.10-1
 main="denial-$version.aarch64.rpm"
 engine="denial-flutter-engine-$version.aarch64.rpm"
-wuji="armada-denial-wuji-$version.aarch64.rpm"
 install -m 0644 "/packages/denial/$wuji" "$wuji"
 for rpm in "$main" "$engine"; do
     curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \

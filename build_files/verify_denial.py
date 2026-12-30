@@ -10,20 +10,20 @@ import subprocess
 import sys
 import tempfile
 
-RPM = 'armada-denial-wuji-0.7.10-1.aarch64.rpm'
-RPM_SHA = 'd8f277532bbf4063776d13fca28a769676ef598830d8f1fa4109515219f11ae8'
+RPM = 'armada-denial-wuji-0.7.10-2.aarch64.rpm'
+RPM_SHA = 'f6013a963db9c2b9a4ae00e5fc00abc6aca78a265f9a32a7544fb907e7cab89f'
 COMPOSITOR = '/usr/libexec/armada/deniald-wuji'
 LAUNCHER = 'bin/armada-denial-wuji-session'
 SESSION = 'armada-denial-mobile.desktop'
 CONTROL = 'share/decky-plugins/armada-control/py_modules'
 DIGESTS = {
-    'libexec/armada/deniald-wuji': 'ee041ddd69e5115f80b81c291d64b8ac973e79f32f39455b05303c6305e9e212',
+    'libexec/armada/deniald-wuji': '319a78fda9a235787e096955566778dfd88f15bf238ee7ff8dfb66b3fa1db84b',
     'lib/denial/flutter/lib/libflutter_engine.so': '96fe27887cf6a00fc32262e4a53315f25ac5fe9063c3c01a8399310851ae9595',
     'lib/denial/flutter/lib/libapp.so': 'b224247daca19159ecce8843c22286992123ddb332a14c1e161eb2c261edb7a2',
     'bin/denial-session': '6377995ff92fd1d76a06f2ac52a4e60deab2dc4691c3acf559cd726b242418db',
 }
 PACKAGES = {'denial': '0.7.10-1.aarch64', 'denial-flutter-engine': '1:0.7.10-1.aarch64',
-            'armada-denial-wuji': '0.7.10-1.aarch64'}
+            'armada-denial-wuji': '0.7.10-2.aarch64'}
 
 
 def require(path, digest=None):
@@ -142,6 +142,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.input:
         verify_input(args.input)
+        print(RPM)
     elif args.control:
         verify_control(args.control)
     elif args.install_launcher:

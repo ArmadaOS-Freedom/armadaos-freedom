@@ -589,6 +589,43 @@ index 786bcb6..8c0352c 100644
          super::input_deck::cancel_screen_gestures(state);
          let actions = state
              .wayland
+diff --git a/compositor/src/bin/deniald/wayland_frontend/input_method.rs b/compositor/src/bin/deniald/wayland_frontend/input_method.rs
+index a8d0b94..d5e3459 100644
+--- a/compositor/src/bin/deniald/wayland_frontend/input_method.rs
++++ b/compositor/src/bin/deniald/wayland_frontend/input_method.rs
+@@ -1016,9 +1016,9 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardUserData> for RuntimeState {
+                 }
+             }
+             zwp_virtual_keyboard_v1::Request::Key {
+-                time,
+                 key,
+                 state: key_state,
++                ..
+             } => {
+                 if !data.ready() {
+                     resource.post_error(
+@@ -1058,18 +1058,13 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardUserData> for RuntimeState {
+                 let CompanionKey::Forward { mask, restore } = action else {
+                     return;
+                 };
+-                // fcitx stamps the keys it hands back 0, which Android
+-                // takes for a stale event.
+-                let time = if time == 0 {
+-                    InputTime::now()
+-                } else {
+-                    InputTime::from_millis(time)
+-                };
+                 if let Some(mask) = mask {
+                     let modifiers = with_x11_mask(&keyboard, state, mask);
+                     forward_virtual_modifiers(&keyboard, state, modifiers);
+                 }
+-                forward_virtual_key(&keyboard, state, key, key_state, time);
++                // Fcitx can reuse a nonzero timestamp after the panel reopens.
++                // Stamp both transitions on receipt so Android sees fresh keys.
++                forward_virtual_key(&keyboard, state, key, key_state, InputTime::now());
+                 if restore {
+                     let modifiers = keyboard.modifier_state().serialized;
+                     forward_virtual_modifiers(&keyboard, state, modifiers);
 diff --git a/compositor/system-controls/src/idle_policy.rs b/compositor/system-controls/src/idle_policy.rs
 index 479a1b3..a0f91a9 100644
 --- a/compositor/system-controls/src/idle_policy.rs
