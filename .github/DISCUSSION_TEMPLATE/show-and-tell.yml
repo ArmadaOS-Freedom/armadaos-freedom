@@ -1,0 +1,16 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        请保留作者和来源，检查截图、日志和附件中是否包含私人信息。
+        Credit authors and sources. Check screenshots, logs and attachments for private information.
+  - type: textarea
+    attributes:
+      label: 成果与来源 / Project and sources
+      description: 展示效果，附相关代码或资料链接。Show the result and link relevant code or references.
+  - type: textarea
+    attributes:
+      label: 复现与限制 / Reproduction and limitations
+      description: 说明设备、版本、步骤及实测范围。Include devices, versions, steps and what you verified.
