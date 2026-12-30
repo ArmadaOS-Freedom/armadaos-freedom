@@ -32,7 +32,7 @@ function short_session_recover {
 
 function post_gamescope_start {
 	local server
-	if [[ "${ARMADA_DEVICE_ID:-}" == lenovo-tb322fc || "${ARMADA_DEVICE_ID:-}" == lenovo-tb323fu ]] &&
+	if [[ "${ARMADA_DEVICE_ID:-}" == @(lenovo-tb322fc|lenovo-tb323fu|lenovo-tb324zc) ]] &&
 		server=$(LC_ALL=C /usr/bin/xprop -root GAMESCOPE_XWAYLAND_SERVER_ID 2>/dev/null) &&
 		[[ "$server" == 'GAMESCOPE_XWAYLAND_SERVER_ID(CARDINAL) = 0' ]]; then
 		/usr/bin/xprop -root -f GAMESCOPE_STEAM_MAX_HEIGHT 32c -set GAMESCOPE_STEAM_MAX_HEIGHT 1200 ||
