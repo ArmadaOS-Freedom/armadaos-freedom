@@ -19,12 +19,18 @@ TB324ZC. The image, initramfs, update manifest and signed ARMADA_BOOT seed
 use that same profile. The normal boot follows the graphical default. The
 universal package supports installation, but not offline upgrade, on Wuji.
 
-The DVT2 touch node `lenovo,tb324zc-gt9976n` uses the native Wuji SPI driver.
-It decodes the verified GT9976N THP4 mutual grid and registers a 10-slot input
-screen. The panel's DRM enable/disable transitions and system PM callbacks stop
-sampling and release all contacts when the display goes off. On resume, an
-already detected touch must lift before new touches are accepted. The driver
-neither writes controller registers/firmware nor requires Android libraries.
+The DVT2 touch node `lenovo,tb324zc-gt9976n` registers one 10-slot touchscreen.
+The SPI driver decodes the GT9976N THP4 grid from boot. When an owner provides
+the verified stock runtime and decoder, `armada-wuji-touch.service` uses the
+stock finger tracker on the same input device. The handoff waits for both
+trackers to be idle. The kernel validates the sequence, complete slot mask
+and coordinates for each reply. It accepts only the DVT2 frequency-region
+command (0x9c, values 0, 1 or 3) at the verified command address.
+
+On disconnect, queue overflow or a 100 ms reporting timeout, the kernel
+releases stock contacts and resumes native reporting. The native tracker
+stays calibrated while the decoder runs. Display power-off and suspend end
+the stream and release contacts. On resume the service opens a fresh stream.
 Pen, pen wake and tap-to-wake are not implemented by this driver.
 
 The THP framing and polarity come from the Android .262 B AFE/TSA analysis
@@ -41,9 +47,27 @@ cc -O2 -I "$src" tests/wuji-thp-replay.c "$src/wuji-gt9976n-thp.c" -o /tmp/wuji-
 /tmp/wuji-thp-replay /path/to/capture.raw
 ```
 
-Older signed DTBs using `lenovo,tb324zc-gt9976n-thp` still use the old
-bridge when the optional `wuji_touch_decoder` and owner-supplied matching
-stock runtime archive are present. Do not install them for the native DTB.
+### Optional stock tracking
+
+Keep the matching TB324ZC .262 B runtime archive private. The repository
+and normal image build do not supply it. Build the helper with Android NDK
+r29 (29.0.14206865, Linux x86-64) and the same archive used on the device:
+
+```sh
+bash devices/lenovo-tb324zc/touch/build-decoder.sh "$STOCK_RUNTIME" \
+    "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" ./decoder-stream
+```
+
+On the device, place the archive at
+`/var/lib/armada/wuji-touch/stock-runtime.tar.gz` and the helper beside it
+as `decoder-stream` (root-owned directory mode 0700, files mode 0600).
+Alternatively, supply the helper as the `wuji_touch_decoder` build secret.
+The service verifies both digests before running the helper in a sandbox.
+Check `journalctl -b -u armada-wuji-touch.service` for the single SPI device
+ready message. The native driver works without either file.
+
+Older signed DTBs using `lenovo,tb324zc-gt9976n-thp` retain the legacy
+uinput bridge. Only that path supports the previous stream-only helper.
 
 For the AW88480 amplifier module, use Awinic's
 [AW882XX V2.0.13 source archive](https://doc.awinic.com/soft/20260922092610408/AW882XX_Driver_Qcom_Android_V2.0.13.zip).

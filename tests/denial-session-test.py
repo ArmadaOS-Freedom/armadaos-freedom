@@ -32,6 +32,9 @@ class DenialSessionTest(unittest.TestCase):
             'case "$*" in\n'
             '    *--property=Service*) printf "%s\\n" "$LOGIN_SERVICE" ;;\n'
             '    "show-seat seat0 -p ActiveSession --value") echo 141 ;;\n'
+            '    "show-session self "*) printf "Id=%s\\nUser=%s\\nActive=%s\\nRemote=%s\\nSeat=%s\\nDesktop=%s\\nLockedHint=%s\\nService=%s\\n" '
+            '"${LIVE_ID-141}" "${LIVE_UID-$(id -u)}" "${LIVE_ACTIVE-yes}" "${LIVE_REMOTE-no}" '
+            '"${LIVE_SEAT-seat0}" "${LIVE_DESKTOP-Denial}" "${LIVE_LOCKED-no}" "$LOGIN_SERVICE" ;;\n'
             '    "show-session 141 "*) printf "User=%s\\nActive=%s\\nRemote=%s\\nSeat=seat0\\nDesktop=%s\\nLockedHint=%s\\n" '
             '"${GAME_UID:-$(id -u)}" "${GAME_ACTIVE:-yes}" "${GAME_REMOTE:-no}" '
             '"${GAME_DESKTOP:-gamescope}" "${GAME_LOCKED:-no}" ;;\n'
@@ -47,6 +50,7 @@ class DenialSessionTest(unittest.TestCase):
             "denial-session",
             'trap \'printf "stopped\\n" >>"$SESSION_LOG"; exit 143\' TERM\n'
             'printf "%s\\n" "${WAYLAND_DISPLAY-}" >"$RESTORE_DISPLAY"\n'
+            'printf "%s\\n" "${XDG_CONFIG_DIRS-}" >"$XDG_RUNTIME_DIR/config-dirs"\n'
             'printf "%s\\n" "${DENIAL_PLANES-}" "${LC_MESSAGES-}" >"$SESSION_DEFAULTS"\n'
             'printf "%s|%s|%s\\n" "$DENIAL_SHELL_PROFILE" "$DENIAL_SYSTEM_OUTPUT_CONFIG" "$*" >"$SESSION_LOG"\n'
             'if [ "${HOLD_SESSION:-0}" = 1 ]; then while :; do sleep .05; done; fi\n'
@@ -170,6 +174,25 @@ esac
             self.assertFalse(check('42', proc))
         self.assertFalse((self.work / 'armada-denial-game-switch').exists())
 
+    def test_native_restart_requires_the_same_unlocked_local_denial_login(self):
+        def allowed(**flags):
+            env = {'XDG_SESSION_ID': '141', **flags}
+            return self.launch('--check-restart', **env).returncode == 0
+
+        marker = self.work / 'armada-denial-game-switch'
+        marker.write_text('keep')
+        self.assertTrue(allowed())
+        self.assertTrue(allowed(LOGIN_SERVICE='sddm'))
+        for flags in ({'LIVE_LOCKED': 'yes'}, {'LIVE_LOCKED': ''}, {'LIVE_REMOTE': 'yes'},
+                      {'LIVE_ID': '142'}, {'XDG_SESSION_ID': ''}, {'LIVE_ACTIVE': 'no'},
+                      {'LIVE_DESKTOP': 'gamescope'}, {'LIVE_SEAT': 'seat1'},
+                      {'LIVE_UID': str(os.getuid() + 1)}, {'LOGIN_SERVICE': 'sshd'},
+                      {'ARMADA_DENIAL_LOGINCTL': '/bin/false'}):
+            with self.subTest(flags=flags):
+                self.assertFalse(allowed(**flags))
+        self.assertEqual(marker.read_text(), 'keep')
+        self.assertFalse((self.work / 'switch.log').exists())
+
     def test_local_game_switch_starts_unlocked_once(self):
         marker = self.work / 'armada-denial-game-switch'
         marker.write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
@@ -195,6 +218,14 @@ esac
         self.assertEqual(self.launch().returncode, 0)
         self.assertTrue((self.work / "session.log").read_text().rstrip().endswith("|--start-locked"))
         self.assertFalse(marker.exists())
+
+    def test_wuji_power_defaults_follow_the_administrators_config_dirs(self):
+        fallback = '/usr/share/armada/denial/xdg'
+        for dirs in ('', '/managed/xdg:/etc/xdg'):
+            with self.subTest(dirs=dirs):
+                self.assertEqual(self.launch(XDG_CONFIG_DIRS=dirs).returncode, 0)
+                actual = (self.work / 'config-dirs').read_text().strip()
+                self.assertEqual(actual, (dirs or '/etc/xdg') + ':' + fallback)
 
     def test_wuji_composes_the_entire_scene_before_scanout(self):
         self.assertEqual(self.launch().returncode, 0)

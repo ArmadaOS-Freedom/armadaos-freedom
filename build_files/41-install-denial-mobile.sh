@@ -10,27 +10,26 @@ esac
 test "$(rpm --eval '%{_arch}')" = aarch64
 test "$(rpm --eval '%{fedora}')" = 44
 verify=/ctx/build_files/verify_denial.py
-python3 -B "$verify" --input /packages/denial
+wuji=$(python3 -B "$verify" --input /packages/denial)
 python3 -B "$verify" --control /ctx/decky/freedom-control/decky/armada-control/py_modules
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-repo=https://packages.denialwm.org
-version=0.7.10-1
+version=0.7.14-1
+release="https://github.com/denialwm/denial/releases/download/v${version%-*}"
 main="denial-$version.aarch64.rpm"
 engine="denial-flutter-engine-$version.aarch64.rpm"
-wuji="armada-denial-wuji-$version.aarch64.rpm"
 install -m 0644 "/packages/denial/$wuji" "$wuji"
 for rpm in "$main" "$engine"; do
     curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \
-        -o "$rpm" "$repo/rpm/fedora/44/aarch64/Packages/$rpm"
+        -o "$rpm" "$release/$rpm"
 done
 curl --retry 3 --proto '=https' --proto-redir '=https' -fsSL \
-    -o release.asc "$repo/denial-repo-key.asc"
+    -o release.asc "https://packages.denialwm.org/denial-repo-key.asc"
 sha256sum --check --strict <<EOF
-85c9aee8f2f04a37f7c45ff72177dfb849702ad8a8ef07f3788f814763f86dda  $main
-25504aacf7601f23e536423bca3b62e9c2fe1cbda8ae855e36761ff13595c269  $engine
+a86785179f1d1219f6653a231d7c6d3b4a947b5b3af3e78999ac2e471883bdc0  $main
+b0dbb880d7af8b5c2a06d9b3554eefa1a2b6f3fae298684f0ce2785559bc04a3  $engine
 1b388fda64771cdc2b02695b1d418d354d5afe6bc001d69816f1c4ec43bc4b9c  release.asc
 EOF
 mkdir rpmdb
@@ -60,6 +59,7 @@ for path in lib/systemd/user/armada-denial-ime.service \
             share/dbus-1/services/org.fcitx.Fcitx5.service \
             lib/systemd/system/armada-denial-desktop.service \
             share/applications/armada-denial-return-to-gamemode.desktop \
+            share/armada/denial/xdg/denial/settings.json \
             share/armada/denial/outputs.conf; do
     install -Dpm 0644 "$files/$path" "/usr/$path"
 done

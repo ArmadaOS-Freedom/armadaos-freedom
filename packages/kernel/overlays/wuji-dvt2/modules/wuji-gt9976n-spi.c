@@ -16,6 +16,7 @@
 #include <linux/workqueue.h>
 
 #include "wuji-gt9976n-thp.h"
+#include "wuji-stock.h"
 
 #define WUJI_NO_FRAME_MS 100
 #define WUJI_DISCONTINUITY 12
@@ -35,6 +36,7 @@ struct wuji_touch {
 	struct delayed_work start;
 	struct delayed_work release;
 	struct wuji_thp *thp;
+	struct wuji_stock *stock;
 	u8 *tx, *rx;
 	unsigned long last_good;
 	u16 sequence;
@@ -57,25 +59,15 @@ static int wuji_read(struct wuji_touch *t, u32 addr, unsigned int n)
 
 static void wuji_report(struct wuji_touch *t, const struct wuji_finger *f, int n)
 {
-	struct input_mt_pos pos[WUJI_SLOTS];
-	int slots[WUJI_SLOTS], i;
+	int i;
 
 	if (!n && !t->touching)
 		return;
-	for (i = 0; i < n; i++)
-		pos[i] = (struct input_mt_pos) { .x = f[i].x, .y = f[i].y };
-	if (n && input_mt_assign_slots(t->input, slots, pos, n, 1600))
-		return;
 	for (i = 0; i < n; i++) {
-		/* At full capacity, a new position may have to wait until this
-		 * frame releases the unmatched previous contact.
-		 */
-		if (slots[i] < 0)
-			continue;
-		input_mt_slot(t->input, slots[i]);
+		input_mt_slot(t->input, t->thp->output_slot[i]);
 		input_mt_report_slot_state(t->input, MT_TOOL_FINGER, true);
-		input_report_abs(t->input, ABS_MT_POSITION_X, pos[i].x);
-		input_report_abs(t->input, ABS_MT_POSITION_Y, pos[i].y);
+		input_report_abs(t->input, ABS_MT_POSITION_X, f[i].x);
+		input_report_abs(t->input, ABS_MT_POSITION_Y, f[i].y);
 	}
 	input_mt_sync_frame(t->input);
 	input_sync(t->input);
@@ -134,6 +126,10 @@ static irqreturn_t wuji_irq(int irq, void *data)
 	t->sequence = sequence;
 	t->have_sequence = true;
 	t->last_good = jiffies;
+	/* Keep the fallback calibrated. Only one path may own input slots. */
+	if (wuji_stock_frame(t->stock, p, t->touching || n > 0 ||
+			     t->quiet < WUJI_RESUME_QUIET))
+		goto out;
 	if (t->quiet < WUJI_RESUME_QUIET) {
 		if (!t->thp->ready || t->thp->nlast)
 			t->quiet = 0;
@@ -221,6 +217,7 @@ static int wuji_start_locked(struct wuji_touch *t)
 	t->quiet = 0;
 	t->settle = t->thp->ready ? WUJI_RESUME_SKIP : 0;
 	t->thp->nlast = 0;
+	wuji_stock_start(t->stock, version, p);
 	t->active = true;
 	enable_irq(t->spi->irq);
 	return 0;
@@ -248,6 +245,7 @@ static void wuji_stop_locked(struct wuji_touch *t)
 	if (!t->active)
 		return;
 	disable_irq(t->spi->irq);
+	wuji_stock_stop(t->stock);
 	cancel_delayed_work_sync(&t->release);
 	wuji_report(t, NULL, 0);
 	wuji_power_off(t);
@@ -367,13 +365,18 @@ static int wuji_probe(struct spi_device *spi)
 	input_set_abs_params(t->input, ABS_MT_POSITION_X, 0, WUJI_X_MAX, 0, 0);
 	input_set_abs_params(t->input, ABS_MT_POSITION_Y, 0, WUJI_Y_MAX, 0, 0);
 	ret = input_mt_init_slots(t->input, WUJI_SLOTS,
-				 INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED | INPUT_MT_TRACK);
+				 INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
 	if (ret)
 		return ret;
 	ret = input_register_device(t->input);
 	if (ret)
 		return ret;
 
+	t->stock = wuji_stock_register(dev, t->input);
+	if (IS_ERR(t->stock)) {
+		dev_warn(dev, "optional GT9976N decoder unavailable: %ld\n", PTR_ERR(t->stock));
+		t->stock = NULL;
+	}
 	t->follower.funcs = &wuji_panel_funcs;
 	ret = drm_panel_add_follower(dev, &t->follower);
 	return ret ? dev_err_probe(dev, ret, "display panel\n") : 0;

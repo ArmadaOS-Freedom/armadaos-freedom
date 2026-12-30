@@ -1,0 +1,6 @@
+{
+  "power": {
+    "idleDpmsTimeoutSeconds": 180,
+    "idleLockEnabled": false
+  }
+}
