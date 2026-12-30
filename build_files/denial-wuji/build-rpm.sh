@@ -10,10 +10,10 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 binary=$(realpath -e -- "$1")
 output=$(realpath -e -- "$2")
 test -d "$output"
-rpm=armada-denial-wuji-0.7.10-1.aarch64.rpm
+rpm=armada-denial-wuji-0.7.14-1.aarch64.rpm
 test ! -e "$output/$rpm"
 test ! -L "$output/$rpm"
-expected=ee041ddd69e5115f80b81c291d64b8ac973e79f32f39455b05303c6305e9e212
+expected=c1689daad0084d52da838f54e3822a754d51bfece9aa3077bfa6a565dd7e5fc2
 digest=$(sha256sum <"$binary")
 test "${digest%% *}" = "$expected"
 
@@ -21,7 +21,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 install -D -m 0755 "$binary" "$work/SOURCES/deniald"
 install -m 0644 "$here/LICENSE" "$here/GPL-3.0-only.txt" "$work/SOURCES/"
-export SOURCE_DATE_EPOCH=1798329600
+export SOURCE_DATE_EPOCH=1798587974
 touch -d "@$SOURCE_DATE_EPOCH" "$work/SOURCES/"*
 rpmbuild -bb --target aarch64 --define "_topdir $work" "$here/armada-denial-wuji.spec"
 install -m 0644 "$work/RPMS/aarch64/$rpm" "$output/$rpm"

@@ -14,6 +14,19 @@ SPEC = importlib.util.spec_from_file_location('verify_denial', BUILD / 'verify_d
 denial = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(denial)
 
+LAUNCHER = '''readonly DENIALD="$launcher_bin/deniald"
+seed() {
+  install -m 600 -- "$source" "$state_temp"
+}
+denial_args=(--wayland)
+DENIAL_RESTART_STATUS=75
+while true; do
+  denial_status=0
+  "$DENIALD" "${denial_args[@]}" "$@" || denial_status=$?
+  [[ "$denial_status" == "$DENIAL_RESTART_STATUS" ]] || break
+done
+'''
+
 
 class DenialPackagingTest(unittest.TestCase):
     def test_wuji_panel_defaults(self):
@@ -74,15 +87,95 @@ class DenialPackagingTest(unittest.TestCase):
                 f = tmp / name
                 f.write_text(f'#!/bin/sh\necho {name}\n')
                 f.chmod(0o755)
-            source = ('readonly DENIALD="$launcher_bin/deniald"\n'
-                      'denial_args=(--wayland)\n"$DENIALD" "${denial_args[@]}"\n')
             with mock.patch.object(denial, 'COMPOSITOR', str(tmp / 'deniald-wuji')):
-                output = subprocess.check_output(['bash', '-c', denial.launcher_text(source)],
+                output = subprocess.check_output(['bash', '-c', denial.launcher_text(LAUNCHER)],
                                                  text=True, env={'launcher_bin': work,
                                                                 'DENIAL_COMPOSITOR_BINARY': str(tmp / 'other')})
             self.assertEqual(output.strip(), 'deniald-wuji')
             with self.assertRaises(ValueError):
-                denial.launcher_text(source.replace('"$DENIALD"', 'other'))
+                denial.launcher_text(LAUNCHER.replace('"$DENIALD"', 'other'))
+
+    def test_restart_checks_current_lock_instead_of_reusing_login_flags(self):
+        with tempfile.TemporaryDirectory() as work:
+            tmp = Path(work)
+            compositor = tmp / 'deniald'
+            compositor.write_text('#!/bin/bash\necho "$*"\n'
+                                  'if [[ ! -e "$stamp" ]]; then touch "$stamp"; exit 75; fi\n')
+            compositor.chmod(0o755)
+            check = tmp / 'libexec/armada/armada-denial-session'
+            check.parent.mkdir(parents=True)
+            check.write_text('#!/bin/bash\n[[ "$*" == --check-restart && $allowed == yes ]]\n')
+            check.chmod(0o755)
+            with mock.patch.object(denial, 'COMPOSITOR', str(compositor)):
+                script = denial.launcher_text(LAUNCHER)
+            for initial, allowed in ((True, 'yes'), (False, 'yes'), (True, 'no'), (False, 'no')):
+                with self.subTest(initial=initial, allowed=allowed):
+                    args = ['--start-locked'] if initial else []
+                    output = subprocess.check_output(
+                        ['bash', '-eu', '-c', script, 'launcher', *args, '--extra'], text=True,
+                        env={'launcher_bin': work, 'package_prefix': work, 'allowed': allowed,
+                             'stamp': str(tmp / f'{initial}-{allowed}')}, timeout=5)
+                    again = [] if allowed == 'yes' else ['--start-locked']
+                    self.assertEqual(output.splitlines(), [
+                        ' '.join(['--wayland', *flags, '--extra']) for flags in (args, again)])
+            with self.assertRaises(ValueError):
+                denial.launcher_text(LAUNCHER.replace('|| break', '|| exit 0'))
+
+    def test_new_board_defaults_preserve_custom_display_settings(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            board, admin, state, snapshot, result = [root / name for name in
+                                                     ('board', 'admin', 'state', 'snapshot', 'result')]
+            original = 'mode=DSI-1,1600,2560,120000\nscale=DSI-1,1.75\n'
+            new = original.replace('120000', '165000')
+            custom = new.replace('1.75', '1.5')
+            board.write_text(new)
+            admin.write_text(new)
+            snapshot.write_text(original)
+            with mock.patch.object(denial, 'OUTPUT_CONFIG', str(board)):
+                script = denial.launcher_text(LAUNCHER).split('denial_args=', 1)[0] + 'seed\n'
+            for config, current, expected in ((board, None, new), (board, original, new),
+                                              (board, custom, custom), (admin, custom, new)):
+                with self.subTest(config=config.name, current=current):
+                    if current is not None:
+                        state.write_text(current)
+                    subprocess.run(['bash', '-eu', '-c', script], check=True, env={
+                        'launcher_bin': work, 'source': str(config), 'target': str(state),
+                        'snapshot': str(snapshot), 'state_temp': str(result)})
+                    self.assertEqual(result.read_text(), expected)
+
+    def test_pinned_release_assets_match_the_companion_requirements(self):
+        script = (BUILD / '41-install-denial-mobile.sh').read_text()
+        fetch = script.split('cd "$work"\n', 1)[1].split('sha256sum --check', 1)[0]
+        stub = 'install() { :; }\ncurl() { echo "${!#}"; }\n'
+        urls = subprocess.check_output(['/bin/bash', '-eu', '-c', stub + fetch],
+                                       env={'PATH': '/nonexistent', 'wuji': denial.RPM}, text=True).splitlines()
+        evr = denial.PACKAGES['denial'].removesuffix('.aarch64')
+        tag = evr.rsplit('-', 1)[0]
+        release = f'https://github.com/denialwm/denial/releases/download/v{tag}'
+        self.assertEqual(urls[:2], [f'{release}/{name}-{evr}.aarch64.rpm'
+                                    for name in ('denial', 'denial-flutter-engine')])
+        spec = (BUILD / 'denial-wuji/armada-denial-wuji.spec').read_text()
+        requires = [line.split() for line in spec.splitlines() if line.startswith('Requires:')]
+        for name in ('denial', 'denial-flutter-engine'):
+            version = denial.PACKAGES[name].removesuffix('.aarch64')
+            self.assertIn(['Requires:', name, '=', version], requires)
+
+    def test_wuji_compositor_keeps_the_name_required_by_denial_protect(self):
+        binary = Path(denial.COMPOSITOR)
+        self.assertEqual(binary.name, 'deniald')
+        self.assertNotEqual(binary, Path('/usr/bin/deniald'))
+        self.assertIn(str(binary.relative_to('/usr')), denial.DIGESTS)
+        session = ROOT / 'devices/lenovo-tb324zc/denial/usr/libexec/armada/armada-denial-session'
+        self.assertIn(f'"ARMADA_DENIAL_COMPOSITOR", "{binary}"', session.read_text())
+
+    def test_wuji_companion_has_an_independent_release(self):
+        package = subprocess.check_output([
+            'python3', '-B', str(BUILD / 'verify_denial.py'), '--input', str(ROOT / 'denial-inputs'),
+        ], text=True).strip()
+        self.assertEqual(package, f"armada-denial-wuji-{denial.PACKAGES['armada-denial-wuji']}.rpm")
+        self.assertIn(f'!denial-inputs/{package}', (ROOT / '.dockerignore').read_text().splitlines())
+        self.assertIn(f'!{package}', (ROOT / 'denial-inputs/.gitignore').read_text().splitlines())
 
     def test_all_deployment_pins_and_exec_bits_are_required(self):
         with tempfile.TemporaryDirectory() as work:
@@ -95,7 +188,7 @@ class DenialPackagingTest(unittest.TestCase):
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_bytes(fixture)
             with mock.patch.object(denial, 'DIGESTS', pins):
-                for relative in ('lib/denial/flutter/lib/libflutter_engine.so', 'libexec/armada/deniald-wuji'):
+                for relative in ('lib/denial/flutter/lib/libflutter_engine.so', denial.COMPOSITOR_REL):
                     file = usr / relative
                     file.unlink()
                     with self.assertRaisesRegex(ValueError, file.name):

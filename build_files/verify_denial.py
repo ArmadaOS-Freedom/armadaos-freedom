@@ -10,20 +10,23 @@ import subprocess
 import sys
 import tempfile
 
-RPM = 'armada-denial-wuji-0.7.10-1.aarch64.rpm'
-RPM_SHA = 'd8f277532bbf4063776d13fca28a769676ef598830d8f1fa4109515219f11ae8'
-COMPOSITOR = '/usr/libexec/armada/deniald-wuji'
+RPM = 'armada-denial-wuji-0.7.14-1.aarch64.rpm'
+RPM_SHA = '53c3f830c1f0f0297cc4f965e71c92d8b730334331563874b16c129b5c02c5f8'
+# denial-protect-session checks the compositor's process name.
+COMPOSITOR_REL = 'libexec/armada/deniald'
+COMPOSITOR = '/usr/' + COMPOSITOR_REL
 LAUNCHER = 'bin/armada-denial-wuji-session'
+OUTPUT_CONFIG = '/usr/share/armada/denial/outputs.conf'
 SESSION = 'armada-denial-mobile.desktop'
 CONTROL = 'share/decky-plugins/armada-control/py_modules'
 DIGESTS = {
-    'libexec/armada/deniald-wuji': 'ee041ddd69e5115f80b81c291d64b8ac973e79f32f39455b05303c6305e9e212',
-    'lib/denial/flutter/lib/libflutter_engine.so': '96fe27887cf6a00fc32262e4a53315f25ac5fe9063c3c01a8399310851ae9595',
-    'lib/denial/flutter/lib/libapp.so': 'b224247daca19159ecce8843c22286992123ddb332a14c1e161eb2c261edb7a2',
+    COMPOSITOR_REL: 'c1689daad0084d52da838f54e3822a754d51bfece9aa3077bfa6a565dd7e5fc2',
+    'lib/denial/flutter/lib/libflutter_engine.so': '6dff996a8a78365c8e77270e555d80f7720e9e808d69a46f9177f72a43f6fe2e',
+    'lib/denial/flutter/lib/libapp.so': '0bac054a88034e6ea9869b21f567318d0e79c5df5c67a84553f4888275826437',
     'bin/denial-session': '6377995ff92fd1d76a06f2ac52a4e60deab2dc4691c3acf559cd726b242418db',
 }
-PACKAGES = {'denial': '0.7.10-1.aarch64', 'denial-flutter-engine': '1:0.7.10-1.aarch64',
-            'armada-denial-wuji': '0.7.10-1.aarch64'}
+PACKAGES = {'denial': '0.7.14-1.aarch64', 'denial-flutter-engine': '1:0.7.14-1.aarch64',
+            'armada-denial-wuji': '0.7.14-1.aarch64'}
 
 
 def require(path, digest=None):
@@ -51,12 +54,34 @@ def verify_control(path):
 
 
 def launcher_text(original):
-    # 0.7.10 execs $DENIALD, not $DENIAL_COMPOSITOR_BINARY. Keep the sibling
+    # 0.7.14 execs $DENIALD, not $DENIAL_COMPOSITOR_BINARY. Keep the sibling
     # layout ($launcher_bin, denialctl and Flutter) without modifying the RPM.
     assignment = 'readonly DENIALD="$launcher_bin/deniald"'
     if original.count(assignment) != 1 or '"$DENIALD" "${denial_args[@]}"' not in original:
         raise ValueError('unexpected Denial launcher; check the compositor invocation')
-    return original.replace(assignment, f'readonly DENIALD="{COMPOSITOR}"')
+    # Upstream replaces the whole display state when the system profile changes.
+    # Keep customized state while letting it advance the default-profile snapshot.
+    copy = 'install -m 600 -- "$source" "$state_temp"'
+    if original.count(copy) != 1:
+        raise ValueError('unexpected Denial display state initialization')
+    seed = f'''if [[ "$source" == "{OUTPUT_CONFIG}" && -f "$target" && -s "$target" &&
+            -f "$snapshot" && -s "$snapshot" ]] && ! cmp -s -- "$target" "$snapshot"; then
+        install -m 600 -- "$target" "$state_temp"
+      else
+        {copy}
+      fi'''
+    # Only Denial's explicit in-session restart reaches this point. The login
+    # flags no longer describe the lock state after a user locks or unlocks.
+    restart = '[[ "$denial_status" == "$DENIAL_RESTART_STATUS" ]] || break'
+    if original.count(restart) != 1:
+        raise ValueError('unexpected Denial restart loop')
+    recheck = restart + '''
+  if [[ "${1:-}" == --start-locked ]]; then shift; fi
+  if ! "$package_prefix/libexec/armada/armada-denial-session" --check-restart; then
+    set -- --start-locked "$@"
+  fi'''
+    launcher = original.replace(assignment, f'readonly DENIALD="{COMPOSITOR}"')
+    return launcher.replace(copy, seed).replace(restart, recheck)
 
 
 def install_launcher(usr):
@@ -73,7 +98,7 @@ def verify_deployment(root):
     usr = root / 'usr'
     for relative, digest in DIGESTS.items():
         require(usr / relative, digest)
-    for relative in (LAUNCHER, 'libexec/armada/deniald-wuji', 'libexec/armada/armada-denial-session',
+    for relative in (LAUNCHER, COMPOSITOR_REL, 'libexec/armada/armada-denial-session',
                      'libexec/armada/armada-denial-ime', 'bin/denialctl', 'bin/fcitx5'):
         path = usr / relative
         require(path)
@@ -125,7 +150,7 @@ def verify_runtime():
     with tempfile.TemporaryDirectory() as work:
         env = dict(HOME=work, XDG_RUNTIME_DIR=work, PATH='/usr/bin:/usr/sbin',
                    DENIAL_DRM_DEVICE='/dev/null', DENIAL_SHELL_PROFILE='mobile',
-                   DENIAL_SYSTEM_OUTPUT_CONFIG='/usr/share/armada/denial/outputs.conf')
+                   DENIAL_SYSTEM_OUTPUT_CONFIG=OUTPUT_CONFIG)
         output = subprocess.check_output(['/usr/' + LAUNCHER, '--check'], env=env, text=True, timeout=60)
         if not any(line.split() == ['ok', 'compositor', COMPOSITOR] for line in output.splitlines()):
             raise ValueError(f'unexpected Denial compositor: {output}')
@@ -142,6 +167,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.input:
         verify_input(args.input)
+        print(RPM)
     elif args.control:
         verify_control(args.control)
     elif args.install_launcher:
