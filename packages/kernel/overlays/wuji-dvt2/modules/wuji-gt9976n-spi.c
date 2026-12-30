@@ -21,6 +21,7 @@
 #define WUJI_DISCONTINUITY 12
 #define WUJI_RESUME_QUIET 3
 #define WUJI_RESUME_SKIP 8
+#define WUJI_TRACK_LIMIT 1600
 
 struct wuji_touch {
 	struct spi_device *spi;
@@ -55,6 +56,72 @@ static int wuji_read(struct wuji_touch *t, u32 addr, unsigned int n)
 	return spi_sync_transfer(t->spi, &xfer, 1);
 }
 
+/* An unbalanced input_mt_assign_slots() matrix can leave several negative
+ * entries for the same row or column. At finger down/up that can transfer
+ * an existing tracking ID to a new, distant finger. Prefer the unambiguous
+ * mutual nearest pairs when they cover the whole smaller set. Leave ties,
+ * simultaneous replacement and normal motion to the input core.
+ */
+static bool wuji_match_change(struct input_dev *input, int *slots,
+			      const struct input_mt_pos *p, int n)
+{
+	const struct input_mt *mt = input->mt;
+	int old_to_new[WUJI_SLOTS], old_d[WUJI_SLOTS], new_d[WUJI_SLOTS];
+	int active = 0, pairs = 0, i, j;
+
+	for (i = 0; i < WUJI_SLOTS; i++) {
+		if (input_mt_is_active(&mt->slots[i]))
+			active++;
+		old_d[i] = new_d[i] = WUJI_TRACK_LIMIT * WUJI_TRACK_LIMIT;
+		old_to_new[i] = -1;
+	}
+	if (!active || active == n)
+		return false;
+	for (j = 0; j < n; j++)
+		slots[j] = -1;
+
+	for (i = 0; i < WUJI_SLOTS; i++) {
+		const struct input_mt_slot *s = &mt->slots[i];
+
+		if (!input_mt_is_active(s))
+			continue;
+		for (j = 0; j < n; j++) {
+			int dx = input_mt_get_value(s, ABS_MT_POSITION_X) - p[j].x;
+			int dy = input_mt_get_value(s, ABS_MT_POSITION_Y) - p[j].y;
+			int d = dx * dx + dy * dy;
+
+			if (d <= old_d[i]) {
+				old_to_new[i] = d < old_d[i] ? j : -1;
+				old_d[i] = d;
+			}
+			if (d <= new_d[j]) {
+				slots[j] = d < new_d[j] ? i : -1;
+				new_d[j] = d;
+			}
+		}
+	}
+	for (j = 0; j < n; j++) {
+		i = slots[j];
+		if (i >= 0 && old_to_new[i] == j)
+			pairs++;
+		else
+			slots[j] = -1;
+	}
+	if (pairs != min(active, n))
+		return false;
+
+	for (j = 0, i = 0; j < n; j++) {
+		if (slots[j] >= 0)
+			continue;
+		while (i < WUJI_SLOTS && input_mt_is_active(&mt->slots[i]))
+			i++;
+		if (i == WUJI_SLOTS)
+			return false;
+		slots[j] = i++;
+	}
+	return true;
+}
+
 static void wuji_report(struct wuji_touch *t, const struct wuji_finger *f, int n)
 {
 	struct input_mt_pos pos[WUJI_SLOTS];
@@ -64,7 +131,8 @@ static void wuji_report(struct wuji_touch *t, const struct wuji_finger *f, int n
 		return;
 	for (i = 0; i < n; i++)
 		pos[i] = (struct input_mt_pos) { .x = f[i].x, .y = f[i].y };
-	if (n && input_mt_assign_slots(t->input, slots, pos, n, 1600))
+	if (n && !wuji_match_change(t->input, slots, pos, n) &&
+	    input_mt_assign_slots(t->input, slots, pos, n, WUJI_TRACK_LIMIT))
 		return;
 	for (i = 0; i < n; i++) {
 		/* At full capacity, a new position may have to wait until this

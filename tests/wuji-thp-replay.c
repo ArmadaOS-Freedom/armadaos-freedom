@@ -318,6 +318,50 @@ static void test_close_peaks(struct wuji_thp *state)
 	assert(!wuji_thp_decode(state, frame, sizeof(frame), p));
 }
 
+/* Even a small signal change can move the strongest node of a broad
+ * fingertip between opposite corners. A second, distant contact must
+ * not move the centre of the first finger.
+ */
+static void independent_regions(struct wuji_thp *state)
+{
+	struct wuji_finger p[WUJI_SLOTS], single[2];
+	struct node_delta nodes[16];
+	u8 frame[WUJI_FRAME_SIZE];
+	int extra, i, j, k;
+
+	for (extra = 0; extra <= 1; extra++) {
+		calibrate(state);
+		for (i = 0; i < 64; i++) {
+			int flip = i % 2 ? 2 : -2;
+			int n, index;
+
+			for (j = 0; j < 4; j++)
+				for (k = 0; k < 4; k++) {
+					int dx = 2 * j - 3, dy = 2 * k - 3;
+					int amp = 605 - 36 * (dx * dx + dy * dy);
+
+					nodes[4 * j + k] = (struct node_delta) {
+						11 + j, 14 + k, amp + flip * (dx + dy)
+					};
+				}
+			fixture(frame, extra, 0, nodes, 16);
+			n = wuji_thp_decode(state, frame, sizeof(frame), p);
+			if (!i) {
+				assert(!n);
+				continue;
+			}
+			assert(n == extra + 1);
+			index = extra && p[0].y < p[1].y;
+			if (!extra)
+				single[i % 2] = p[index];
+			else {
+				assert(p[index].x == single[i % 2].x);
+				assert(p[index].y == single[i % 2].y);
+			}
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	struct wuji_thp *state = calloc(1, sizeof(*state));
@@ -333,6 +377,7 @@ int main(int argc, char **argv)
 	check_small_steps(state);
 	motion_metrics(state);
 	test_close_peaks(state);
+	independent_regions(state);
 	held_fingers(state, 1);
 	held_fingers(state, 5);
 	held_fingers(state, WUJI_SLOTS);

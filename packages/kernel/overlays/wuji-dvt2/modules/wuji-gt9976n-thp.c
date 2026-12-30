@@ -251,7 +251,7 @@ static struct wuji_finger wuji_region_center(const struct wuji_thp *s,
 
 static void wuji_candidates(struct wuji_thp *s, unsigned int count,
 			    struct wuji_finger *pts, int *peaks, int *nodes,
-			    struct wuji_finger *centers, unsigned int *n)
+			    struct wuji_finger *centers, int *regions, unsigned int *n)
 {
 	struct wuji_finger center;
 	unsigned int k;
@@ -317,6 +317,7 @@ static void wuji_candidates(struct wuji_thp *s, unsigned int count,
 		peaks[j] = peak;
 		nodes[j] = i;
 		centers[j] = center;
+		regions[j] = s->queue[0];
 	}
 }
 
@@ -326,6 +327,7 @@ int wuji_thp_decode(struct wuji_thp *s, const u8 *frame, size_t len,
 	struct wuji_finger pts[WUJI_SLOTS];
 	struct wuji_finger centers[WUJI_SLOTS];
 	struct wuji_finger estimates[WUJI_SLOTS];
+	int regions[WUJI_SLOTS];
 	int peaks[WUJI_SLOTS], nodes[WUJI_SLOTS], i;
 	unsigned int matched = 0;
 	unsigned int j, n = 0, accepted = 0;
@@ -352,7 +354,8 @@ int wuji_thp_decode(struct wuji_thp *s, const u8 *frame, size_t len,
 	memset(s->seen, 0, sizeof(s->seen));
 	for (i = 0; i < WUJI_NODES; i++)
 		if (!s->seen[i] && s->signal[i] >= WUJI_CLUSTER)
-			wuji_candidates(s, wuji_region(s, i), pts, peaks, nodes, centers, &n);
+			wuji_candidates(s, wuji_region(s, i), pts, peaks, nodes,
+					centers, regions, &n);
 
 	for (i = 0; i < (int)n; i++) {
 		int best = WUJI_NEAR * WUJI_NEAR;
@@ -368,21 +371,21 @@ int wuji_thp_decode(struct wuji_thp *s, const u8 *frame, size_t len,
 				last_slot = j;
 			}
 		}
-		/*
-		 * A single contact can cover nearly equal maxima. Use the
-		 * whole connected region for its position so switching the
-		 * strongest cell cannot move the reported coordinate.
+		/* Another finger on a separate part of the glass must not
+		 * change how this fingertip is located. Use a local estimate
+		 * only when multiple fingers share the same connected region.
 		 */
-		estimates[i] = n == 1 ? centers[i] : pts[i];
+		for (j = 0; j < n; j++)
+			if (i != (int)j && regions[i] == regions[j])
+				break;
+		estimates[i] = j == n ? centers[i] : pts[i];
 
 		/* Require two consecutive detections; never time out a held finger. */
 		if (!last)
 			continue;
 		matched |= 1U << last_slot;
-		if (n == 1) {
-			last = &s->last_estimate[last_slot];
-			best = wuji_distance(&estimates[i], last);
-		}
+		last = &s->last_estimate[last_slot];
+		best = wuji_distance(&estimates[i], last);
 		out[accepted] = estimates[i];
 		if (best < WUJI_SMOOTH_RADIUS * WUJI_SMOOTH_RADIUS) {
 			/*

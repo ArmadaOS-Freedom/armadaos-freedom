@@ -16,6 +16,13 @@ SPEC.loader.exec_module(denial)
 
 
 class DenialPackagingTest(unittest.TestCase):
+    def test_wuji_panel_defaults(self):
+        profile = ROOT / 'devices/lenovo-tb324zc/denial/usr/share/armada/denial/outputs.conf'
+        settings = profile.read_text().splitlines()
+        self.assertIn('mode=DSI-1,1600,2560,165000', settings)
+        self.assertIn('transform=DSI-1,270', settings)
+        self.assertIn('scale=DSI-1,1.75', settings)
+
     def test_clean_checkout_and_both_image_jobs(self):
         denial.verify_input(ROOT / 'denial-inputs')
         for workflow in ('build.yml', 'pr.yml'):
