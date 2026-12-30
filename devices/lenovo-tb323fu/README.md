@@ -28,7 +28,7 @@ ArmadaOS Freedom 为 Y700 五代提供 kShimC 多系统启动、Steam 游戏模�
 
 ### Steam 主界面缩放
 
-五代沿用[四代的 2.1 倍内屏初始缩放](../lenovo-tb322fc/README.md#steam-主界面缩放)，已保存的 Steam 缩放设置不变。
+五代与四代、无极共用[内屏界面缩放设置](../lenovo-tb322fc/README.md#steam-主界面缩放)。开启自动缩放时为 1.5 倍，关闭后使用手动倍率。
 
 ### 环境光与自适应亮度
 

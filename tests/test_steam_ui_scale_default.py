@@ -1,12 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 import importlib.machinery
 import importlib.util
-import json
 from pathlib import Path
 import shutil
+import sys
 import subprocess
-import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,88 +20,63 @@ LOADER.exec_module(scale)
 
 
 class SteamUIScaleDefaultTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.drm = Path(temp.name) / "drm"
-        self.stamp = Path(temp.name) / scale.STAMP
-        self.connector("card1-DSI-1", "connected")
-        self.connector("card1-DP-1", "disconnected")
-        self.connector("card1-Writeback-1", "unknown")
-
-    def connector(self, name, status):
-        entry = self.drm / name
-        entry.mkdir(parents=True, exist_ok=True)
-        (entry / "status").write_text(status + "\n")
-
-    def test_persists_only_after_steam_applies_the_new_default(self):
-        run = Mock(side_effect=[None, {"status": "applied", "auto": True, "scale": 2.1},
-                                {"status": "applied", "auto": False, "scale": 2.1}])
-        for _ in range(2):
-            self.assertIsNone(scale.apply_once(self.stamp, self.drm, run))
-            self.assertFalse(self.stamp.exists())
-        self.assertEqual(scale.apply_once(self.stamp, self.drm, run), "applied")
-        self.assertTrue(self.stamp.exists())
-        self.assertIsNone(scale.apply_once(self.stamp, self.drm, run))
-        self.assertEqual(run.call_count, 3)
-
-    def test_marks_preserved_manual_setting_so_user_can_later_reenable_auto(self):
-        run = Mock(return_value={"status": "user-setting"})
-        self.assertEqual(scale.apply_once(self.stamp, self.drm, run), "user-setting")
-        self.assertTrue(self.stamp.exists())
-        self.assertIsNone(scale.apply_once(self.stamp, self.drm, run))
-        run.assert_called_once_with()
-
-    def test_external_display_skips_without_consuming_the_default(self):
-        self.connector("card1-DP-1", "connected")
-        run = Mock()
-        self.assertIsNone(scale.apply_once(self.stamp, self.drm, run))
-        self.connector("card1-DSI-1", "disconnected")
-        self.assertIsNone(scale.apply_once(self.stamp, self.drm, run))
-        run.assert_not_called()
-        self.assertFalse(self.stamp.exists())
-
-    def test_delivery_is_only_from_the_steam_gamescope_unit(self):
+    def test_three_y700_models_share_one_policy(self):
+        self.assertEqual(scale.BOARDS, {b"lenovo,elden", b"lenovo,baldur", b"lenovo,tb323fu", b"lenovo,wuji"})
+        self.assertEqual(scale.DEFAULT_SCALE, 1.5)
         units = SYSTEM / "usr/lib/systemd/user"
         unit = (units / "armada-y700-steam-ui-default.service").read_text()
         hook = (units / "gamescope-session-plus@steam.service.d/57-armada-y700-steam-ui-default.conf").read_text()
         self.assertIn("BindsTo=gamescope-session-plus@steam.service", unit)
         self.assertIn("Wants=armada-y700-steam-ui-default.service", hook)
-        self.assertEqual(scale.BOARDS, {b"lenovo,elden", b"lenovo,baldur", b"lenovo,tb323fu"})
-        steam = (SYSTEM / "usr/share/gamescope-session-plus/sessions.d/steam").read_text()
-        self.assertIn("-set GAMESCOPE_STEAM_MAX_HEIGHT 1200", steam)
+        self.assertIn("ConditionPathExists=/run/armada-steam-guard/ready", unit)
+
+    def test_only_uses_the_guarded_shared_steam_context(self):
+        bridge = Mock()
+        page = {"type": "page", "title": "SharedJSContext", "url": "steam", "webSocketDebuggerUrl": "ws"}
+        bridge._http_get_discovery.return_value = [dict(page, title="Other"), page]
+        bridge._valid_target_url.return_value = False
+        self.assertIsNone(scale.evaluate(bridge, "test"))
+        bridge._verify_guard.assert_called_once()
+        bridge._valid_target_url.assert_called_once_with("steam")
+        bridge._default_ws_factory.assert_not_called()
+        bridge._valid_target_url.return_value = True
+        bridge._valid_ws_url.return_value = False
+        self.assertIsNone(scale.evaluate(bridge, "test"))
+        bridge._default_ws_factory.assert_not_called()
+
+    def test_accepts_the_shared_page_and_closes_the_connection(self):
+        bridge = Mock()
+        bridge._http_get_discovery.return_value = [
+            {"type": "page", "title": "SharedJSContext", "url": "steam", "webSocketDebuggerUrl": "ws"},
+        ]
+        ws = bridge._default_ws_factory.return_value.return_value
+        ws.recv.side_effect = ['{"method":"Page.event"}', '{"id":1,"result":{"result":{"value":true}}}']
+        self.assertIs(scale.evaluate(bridge, "install()"), True)
+        ws.close.assert_called_once()
+
+    def test_skip_root_and_other_devices(self):
+        with patch.object(scale.os, "geteuid", return_value=0), patch.object(scale, "evaluate") as evaluate:
+            scale.main()
+            evaluate.assert_not_called()
+        with patch.object(scale.os, "geteuid", return_value=1000), \
+                patch.object(scale.Path, "is_file", return_value=True), \
+                patch.object(scale.Path, "read_bytes", return_value=b"lenovo,tb710fu\0qcom,sm8650\0"), \
+                patch.object(scale, "evaluate") as evaluate:
+            scale.main()
+            evaluate.assert_not_called()
+
+    def test_retries_during_startup_on_all_three_boards(self):
+        for board in scale.BOARDS:
+            with self.subTest(board=board), patch.object(scale.os, "geteuid", return_value=1000), \
+                    patch.object(scale.Path, "is_file", return_value=True), \
+                    patch.object(scale.Path, "read_bytes", return_value=board + b"\0qcom,soc\0"), \
+                    patch.dict(sys.modules, {"updates": Mock(), "websocket": Mock(WebSocketException=OSError)}), \
+                    patch.object(sys, "path", sys.path.copy()), patch.object(scale.time, "sleep"), \
+                    patch.object(scale, "evaluate", side_effect=[False, True]) as evaluate:
+                scale.main()
+                self.assertEqual(evaluate.call_count, 2)
+                self.assertTrue(evaluate.call_args.args[1].endswith(")(1.5)"))
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed for the Steam page fixture")
-    def test_steam_page_sets_only_auto_scaling_on_a_supported_gamepad_page(self):
-        source = scale.SCRIPT.read_text()
-        harness = """
-const fixture = async (origin, gamepad, auto, max) => {
-  global.window = {top: null}; window.top = window;
-  global.location = {origin};
-  global.SteamUIStore = {IsGamepadUIWindowActive: () => gamepad};
-  let settings = {bDisplayIsUsingAutoScale: auto, strDisplayName: 'internal',
-                  flCurrentDisplayScaleFactor: 3.03,
-                  flMinDisplayScaleFactor: .7, flMaxDisplayScaleFactor: max};
-  global.settingsStore = {settings};
-  const calls = [];
-  global.SteamClient = {Window: {
-    SetGamepadUIAutoDisplayScale: value => { calls.push(['auto', value]); settings.bDisplayIsUsingAutoScale = value; },
-    SetGamepadUIManualDisplayScaleFactor: value => { calls.push(['scale', value]); settings.flCurrentDisplayScaleFactor = value; },
-  }};
-  return [await setY700SteamScaleDefault(2.1), calls];
-};
-(async () => {
-  const assert = require('node:assert/strict');
-  const origin = 'https://steamloopback.host';
-  assert.deepEqual(await fixture(origin, true, true, 4),
-      [{status: 'applied', auto: false, scale: 2.1}, [['auto', false], ['scale', 2.1]]]);
-  assert.deepEqual(await fixture(origin, true, false, 4), [{status: 'user-setting'}, []]);
-  assert.deepEqual(await fixture(origin, true, undefined, 4), [null, []]);
-  assert.deepEqual(await fixture(origin, true, true, 2), [null, []]);
-  assert.deepEqual(await fixture(origin, false, true, 4), [null, []]);
-  assert.deepEqual(await fixture('https://example.invalid', true, true, 4), [null, []]);
-})().catch(error => { console.error(error); process.exitCode = 1; });
-"""
-        result = subprocess.run(["node", "-"], input=source + "\n" + harness,
-                                text=True, capture_output=True, timeout=8)
-        self.assertEqual(result.returncode, 0, json.dumps(result.stderr))
+    def test_steam_scale_changes(self):
+        subprocess.run(["node", str(ROOT / "tests/steam-ui-scale-default-test.cjs")], check=True)

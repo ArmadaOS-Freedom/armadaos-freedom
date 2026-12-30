@@ -1,5 +1,5 @@
 [Unit]
-Description=Initialize the Steam Game Mode UI scale on Y700 Gen 4 and Gen 5
+Description=Scale the Steam Game Mode UI automatically on Y700 built-in displays
 After=gamescope-session-plus@steam.service
 BindsTo=gamescope-session-plus@steam.service
 PartOf=gamescope-session-plus@steam.service
