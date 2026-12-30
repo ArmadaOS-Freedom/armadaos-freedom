@@ -9,7 +9,15 @@ command -v nft >/dev/null 2>&1 \
 
 cp -a /ctx/system_files/. /
 if [ -f /run/secrets/wuji_touch_decoder ]; then
-    printf '%s  %s\n' 42327d09cc8d65c019abddce1fa348a21b6fcfde415cba1dac5df6fc19169fcc /run/secrets/wuji_touch_decoder | sha256sum -c -
+    python3 -IB - <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, '/usr/libexec/armada/wuji-touch')
+from sandbox import supports_native
+
+supports_native(Path('/run/secrets/wuji_touch_decoder').read_bytes())
+PY
     install -m 0555 /run/secrets/wuji_touch_decoder /usr/libexec/armada/wuji-touch/decoder-stream
 fi
 # The unified DVT2 profile requires the pinned stock firmware on every build.

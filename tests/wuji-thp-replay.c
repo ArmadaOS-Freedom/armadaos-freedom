@@ -190,6 +190,99 @@ static void edge_interference(struct wuji_thp *state)
 		assert(!wuji_thp_decode(state, frame, sizeof(frame), point));
 }
 
+/* A fingertip three to four columns in from the bezel can lift the
+ * middle of a ramp and leave a short, nearly level shoulder at its end.
+ * The shoulder is not a second finger. A separate peak still is.
+ */
+static void edge_shoulder(struct wuji_thp *s)
+{
+	static const int profile[][12] = {
+		{ 39, 42, 53, 61, 73, 88, 193, 436, 374, 170, 155, 165 },
+		{ 27, 33, 44, 48, 54, 80, 245, 628, 523, 180, 109, 114 },
+		{  0,  0,  0,  0,  0,  0,  53, 205, 156,  15,   0,   0 },
+	};
+	struct node_delta nodes[3 * 12 + 2];
+	struct wuji_finger p[WUJI_SLOTS];
+	u8 frame[WUJI_FRAME_SIZE];
+	unsigned int r, c, n = 0;
+	int i;
+
+	calibrate(s);
+	for (r = 0; r < 3; r++)
+		for (c = 0; c < 12; c++)
+			nodes[n++] = (struct node_delta) {
+				16 + r, WUJI_RX - 12 + c, profile[r][c],
+			};
+
+	fixture(frame, 0, 0, nodes, n);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	for (i = 0; i < 16; i++) {
+		assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+		assert(p[0].y > 22000 && p[0].y < 24000);
+	}
+
+	/* A genuine second edge peak must be reported after confirmation. */
+	nodes[n++] = (struct node_delta) { 16, WUJI_RX - 1, 420 };
+	nodes[n++] = (struct node_delta) { 17, WUJI_RX - 1, 350 };
+	fixture(frame, 0, 0, nodes, n);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	for (i = 0; i < 16; i++) {
+		int edge;
+
+		assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 2);
+		edge = p[0].y < p[1].y;
+		assert(p[edge].y > 24800 && p[1 - edge].y < 24000);
+	}
+
+	fixture(frame, 0, 0, nodes, n - 2);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	fixture(frame, 0, 0, NULL, 0);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+}
+
+/* Only the closest continuing maximum may reuse the lower hold threshold.
+ * Introduce a weak pair of cells while a confirmed contact moves past it.
+ * Then verify that two real contacts still work if one becomes weak.
+ */
+static void shared_hold(struct wuji_thp *s, int direction)
+{
+	struct wuji_finger p[WUJI_SLOTS];
+	u8 frame[WUJI_FRAME_SIZE];
+	int i;
+	const unsigned int r = 12, c = WUJI_RX - 3;
+	struct node_delta nodes[] = {
+		{ r, c, 540 }, { r, c - 1, 210 }, { r, c + 1, 220 },
+		{ r - direction * 2, c + 1, 115 }, { r - direction * 2, c + 2, 88 },
+	};
+	const struct node_delta start[] = {
+		{ r, c, 420 }, { r - direction, c, 395 }, { r, c + 1, 225 },
+	};
+
+	calibrate(s);
+	fixture(frame, 0, 0, start, 3);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+
+	fixture(frame, 0, 0, nodes, 5);
+	for (i = 0; i < 5; i++) {
+		assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+		assert(abs(p[0].x - 7000) < 300);
+	}
+
+	nodes[3].signal = 450;
+	nodes[4].signal = 280;
+	fixture(frame, 0, 0, nodes, 5);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 2);
+	nodes[3].signal = 115;
+	nodes[4].signal = 88;
+	fixture(frame, 0, 0, nodes, 5);
+	for (i = 0; i < 10; i++)
+		assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 2);
+	fixture(frame, 0, 0, NULL, 0);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+}
+
 static void wide_contact(struct wuji_thp *state)
 {
 	struct node_delta palm[36];
@@ -362,6 +455,116 @@ static void independent_regions(struct wuji_thp *state)
 	}
 }
 
+/* Distinct fingers do not share a speed limit, a slot, or a lift.
+ * The two paths pass within two sensor pitches of one another, in
+ * opposite directions. Check identity against the known rows.
+ */
+static void fast_pass(struct wuji_thp *s, unsigned int gap, unsigned int speed)
+{
+	struct wuji_finger p[WUJI_SLOTS];
+	struct node_delta nodes[50];
+	u8 frame[WUJI_FRAME_SIZE];
+	int slot[2] = { -1, -1 };
+	int i, j, r, c, finger, n;
+	static const unsigned int shape[] = { 25, 300, 600, 300, 25 };
+
+	calibrate(s);
+	for (i = 0; i < 100; i++) {
+		int x = 16 - abs(i * (int)speed % 64 - 32);
+
+		for (finger = 0, n = 0; finger < 2; finger++) {
+			int row = 12 + (int)gap * finger;
+			int col = 21 + (finger ? x : -x);
+
+			for (r = -2; r <= 2; r++)
+				for (c = -2; c <= 2; c++)
+					nodes[n++] = (struct node_delta) {
+						row + r, col + c,
+						shape[r + 2] * shape[c + 2] / 600,
+					};
+		}
+		fixture(frame, 0, 0, nodes, n);
+		n = wuji_thp_decode(s, frame, sizeof(frame), p);
+		assert(n == (i ? 2 : 0));
+		if (!i)
+			continue;
+		assert(p[0].x != p[1].x);
+		for (j = 0; j < 2; j++) {
+			finger = p[j].x > p[1 - j].x;
+			if (i == 1)
+				slot[finger] = s->output_slot[j];
+			assert(s->output_slot[j] == slot[finger]);
+		}
+		assert(slot[0] != slot[1]);
+	}
+	fixture(frame, 0, 0, nodes, 25);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	assert(s->output_slot[0] == slot[0]);
+	fixture(frame, 0, 0, NULL, 0);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	fixture(frame, 0, 0, nodes, 50);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 2);
+}
+
+static void isolated_edge(struct wuji_thp *s)
+{
+	struct wuji_finger p[WUJI_SLOTS];
+	struct node_delta nodes[] = {
+		{ 14, WUJI_RX - 1, 380 },
+		{ 15, WUJI_RX - 1, 107 },
+	};
+	u8 frame[WUJI_FRAME_SIZE];
+
+	calibrate(s);
+	fixture(frame, 0, 0, nodes, 2);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	fixture(frame, 0, 0, nodes, 1);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+}
+
+/* A stationary thumb and a fast curved swipe. The centroid goes from
+ * (10,8) to (9,10.5) and then (10 + 1/3,13). The curvature is too great
+ * for a simple angular cone, but each report has a strong local peak.
+ */
+static void fast_curve(struct wuji_thp *s)
+{
+	static const struct node_delta path[][2] = {
+		{{11, 6, 600}, {11, 7, 95}},
+		{{10, 8, 600}, {10, 9, 95}},
+		{{ 9,10, 600}, { 9,11,600}},
+		{{10,13, 600}, {11,13,360}},
+	};
+	struct node_delta points[4] = {{20, 35, 610}, {20, 36, 120}};
+	struct wuji_finger p[WUJI_SLOTS];
+	int slot = -1, i, n, j;
+	u8 frame[WUJI_FRAME_SIZE];
+
+	calibrate(s);
+	for (i = -1; i < 4; i++) {
+		memcpy(points + 2, path[i < 0 ? 0 : i], sizeof(path[0]));
+		fixture(frame, 0, 0, points, 4);
+		n = wuji_thp_decode(s, frame, sizeof(frame), p);
+		assert(n == (i < 0 ? 0 : 2));
+		if (i < 0)
+			continue;
+		j = p[0].x > p[1].x;
+		if (!i)
+			slot = s->output_slot[j];
+		assert(s->output_slot[j] == slot);
+		assert(s->output_slot[1 - j] != slot);
+	}
+	fixture(frame, 0, 0, points, 2);
+	assert(wuji_thp_decode(s, frame, sizeof(frame), p) == 1);
+	assert(s->output_slot[0] != slot);
+	fixture(frame, 0, 0, NULL, 0);
+	assert(!wuji_thp_decode(s, frame, sizeof(frame), p));
+}
+
+
 int main(int argc, char **argv)
 {
 	struct wuji_thp *state = calloc(1, sizeof(*state));
@@ -372,8 +575,16 @@ int main(int argc, char **argv)
 	int n, i;
 
 	assert(state && argc <= 2);
+	fast_curve(state);
+	fast_pass(state, 8, 3);
+	fast_pass(state, 2, 3);
+	fast_pass(state, 2, 1);
+	isolated_edge(state);
 	wide_contact(state);
 	edge_interference(state);
+	edge_shoulder(state);
+	shared_hold(state, 1);
+	shared_hold(state, -1);
 	check_small_steps(state);
 	motion_metrics(state);
 	test_close_peaks(state);

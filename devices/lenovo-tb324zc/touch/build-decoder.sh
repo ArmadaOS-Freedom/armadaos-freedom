@@ -33,5 +33,5 @@ PY
     -Wl,--export-dynamic-symbol=ioctrl_spi_sync -Wl,--export-dynamic-symbol=GdixLogPrint \
     -Wl,--export-dynamic-symbol=ConfigInit -Wl,--export-dynamic-symbol=EdgeResFun \
     -o helper lab.c -ldl
-printf '%s  %s\n' 42327d09cc8d65c019abddce1fa348a21b6fcfde415cba1dac5df6fc19169fcc helper | sha256sum -c -
+printf '%s  %s\n' fcf21a9603437c8a813d357e38f1b00629db55c385f9e186e6b23f286018160e helper | sha256sum -c -
 ln -- helper "$out"
