@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 
 from universal_package import build_descriptor
 from updates import DEFAULT_MINIMUM_UPDATER_VERSION
@@ -30,6 +31,12 @@ def make(args: argparse.Namespace) -> int:
         enable_offline_upgrade=args.offline_upgrade,
         install_models=args.install_model,
     )
+    if args.verify_universal_boot:
+        # build_descriptor already verified the volumes and expanded images.
+        # Do not emit a descriptor for signing until the actual disk boot passes.
+        from verify_wuji_package import verify_universal_boot
+        verify_universal_boot(args.archive, descriptor, *args.verify_universal_boot, args.release_id)
+
     document = (
         json.dumps(descriptor, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     ).encode("utf-8")
@@ -82,6 +89,8 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--release-id", required=True)
     create.add_argument("--output", type=Path, required=True)
     create.add_argument("--parts-manifest", type=Path)
+    create.add_argument("--verify-universal-boot", nargs=2, metavar=("SOURCE_COMMIT", "OCI_DIGEST"),
+                        help="check the signed Wuji boot seed in the universal install media before signing")
     create.add_argument("--minimum-installer-version", default="0.8.0")
     create.add_argument("--minimum-updater-version", default=DEFAULT_MINIMUM_UPDATER_VERSION)
     create.add_argument("--offline-upgrade", action="store_true", default=False,
@@ -108,7 +117,7 @@ def main() -> int:
     args = parser().parse_args()
     try:
         return args.handler(args)
-    except (PackageError, OSError, ValueError) as error:
+    except (PackageError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"{args.command} failed: {error}", file=os.sys.stderr)
         return 1
 

@@ -49,3 +49,6 @@ upstream and dropped out.
 - `patches/0016-power-Set-Elden-battery-charge-end-threshold.patch`
   source: armada
   notes: Elden and Wuji opt into the Steam stop threshold with a five percentage point gap before charging resumes. Disabling the protection switch preserves the firmware thresholds.
+- `patches/0017-session-Hand-off-local-game-switches-to-Denial.patch`
+  source: armada
+  notes: Steam can switch directly over D-Bus without calling `steamos-session-select`. Check the actual sender against the active unlocked Gamescope session. Publish the one-shot Denial handoff only after the temporary login target is set and systemd confirms the logout job completed successfully.

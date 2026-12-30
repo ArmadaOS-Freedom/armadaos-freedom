@@ -1380,6 +1380,11 @@ def _produce(args):
         if not args.pr_offline_candidate:
             _require_disk_boot_signing(models, args.disk_boot_cosign)
         _verify_plasma_packages(deployment)
+        if "TB324ZC" in models:
+            wuji = _load_module("wuji_dvt2", source / "build_files/wuji_dvt2.py")
+            wuji.verify_deployment(deployment)
+            denial = _load_module("verify_denial", source / "build_files/verify_denial.py")
+            denial.verify_deployment(deployment)
         _verify_model_boot_requirements(
             source,
             deployment,

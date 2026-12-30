@@ -1,9 +1,9 @@
 **/node_modules
 **/__pycache__
-# The Wuji preview accepts only its compositor RPM as a local input.
+# Only the pinned Wuji compositor RPM belongs in the image context.
 denial-inputs/*
 !denial-inputs/.gitignore
-!denial-inputs/armada-denial-wuji-0.7.10-1.aarch64.rpm
+!denial-inputs/armada-denial-wuji-0.7.14-2.aarch64.rpm
 decky/freedom-control/decky/armada-control/dist
 decky/armada-store/dist
 decky/armada-emulation/dist

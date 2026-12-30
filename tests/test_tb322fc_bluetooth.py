@@ -140,12 +140,10 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertIn("btqca", req["earlyDrivers"])
         self.assertEqual(req["moduleAliases"]["hci_uart"], [BT_ALIAS])
 
-    def test_other_profiles_have_no_module_aliases(self):
-        req = ebr.load_requirements(self.config)
-        for model, entry in req.items():
-            if model == "TB322FC":
-                continue
-            self.assertNotIn("moduleAliases", entry)
+    def test_other_profiles_do_not_claim_tb322fc_bluetooth(self):
+        for model, entry in ebr.load_requirements(self.config).items():
+            if model != "TB322FC":
+                self.assertNotIn(BT_ALIAS, entry.get("moduleAliases", {}).get("hci_uart", []))
 
     def test_alias_key_must_be_in_early_drivers(self):
         self.config["profiles"]["TB322FC"]["bootRequirements"]["moduleAliases"] = {

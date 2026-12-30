@@ -15,8 +15,8 @@ SERIES_FILE="${REPO_ROOT}/patches/series"
 PATCHES_DIR="${REPO_ROOT}/patches"
 DTS_DIR="${REPO_ROOT}/dts"
 KCONFIG_OVERRIDES="${REPO_ROOT}/config/armada-kernel.config.overrides"
-# Opt-in board overlays (overlays/<name>/, see overlays/README.md), applied on
-# top of the shared tree. Empty by default: the default build is unchanged.
+# The package entry point selects the required overlays. Direct callers can
+# still patch just the shared tree for source checks.
 KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
 if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* &&
       " ${KERNEL_OVERLAYS} " != *" wuji-dvt2 "* ]]; then
@@ -36,7 +36,7 @@ done
 
 if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
    [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
-    : "${WUJI_STOCK_DTB:?Set WUJI_STOCK_DTB to the merged stock DVT2 device tree}"
+    WUJI_STOCK_DTB="${WUJI_STOCK_DTB:-${REPO_ROOT}/overlays/wuji-dvt2/rm693a0-dvt2.dtb}"
     : "${WUJI_AW88480_SOURCE:?Set WUJI_AW88480_SOURCE to the Awinic V2.0.13 source ZIP}"
     WUJI_AW88480_SOURCE="$(realpath -e -- "${WUJI_AW88480_SOURCE}")"
     WUJI_STOCK_DTB="$(realpath -e -- "${WUJI_STOCK_DTB}")"

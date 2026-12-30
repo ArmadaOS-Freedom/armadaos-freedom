@@ -1,5 +1,6 @@
 [Unit]
 Description=TB324ZC read-only modem filesystem
+ConditionFirmware=device-tree-compatible(lenovo,wuji)
 ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@4080000/compatible
 PartOf=armada-wuji-cellular.service
 

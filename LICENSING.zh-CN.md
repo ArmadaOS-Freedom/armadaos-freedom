@@ -27,6 +27,7 @@ Freedom 的工作包括平板系统集成、机型专用配置、kShimC 引导�
 | 从 ArmadaOS 继承的原创软件和脚本 | `GPL-2.0-or-later`；保留 Armada 贡献者的版权声明，见[上游许可证](https://github.com/armada-os/armada/blob/main/LICENSE.md)。 |
 | kShimC 源码快照 | kShimC 原创源码为 `GPL-3.0-only`；另有许可的代码和资产继续遵循各自条款。见快照内的 [LICENSE](devices/lenovo-tb323fu/boot/kshim-success-source/LICENSE) 和[许可说明](devices/lenovo-tb323fu/boot/kshim-success-source/README.md#license--许可证)。 |
 | Armada RGB | 按[包清单](packages/armada-rgb/Cargo.toml)中的声明采用 `GPL-3.0-or-later`。 |
+| Denial Mobile 与无极合成器 | Denial 采用 `GPL-3.0-or-later`，见[对应源码、无极补丁与构建方式](build_files/denial-wuji/README.md)和 [Flutter 与第三方组件说明](system_files/usr/share/armada/denial/README.md)。 |
 | TB323FU 板级支持快照 | 包含 GPL、MIT、BSD 及文档许可等多种授权；保留 Joonhoe Kim 及其他作者的声明。见快照内的 [NOTICE](devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8/tb323fu-linux-11a25bf89b65fff48112a91a0b25bc247e7736d8/NOTICE)、`REUSE.toml` 和 `LICENSES/`。 |
 | 内核补丁和设备树 | 遵循每个文件的许可并保留原作者署名。引入的设备支持保留其来源，包括经 ArmadaOS 继承自 ROCKNIX 的文件。见[内核补丁来源](packages/kernel/PATCHES.md)及 [TB323FU 组件来源](devices/lenovo-tb323fu/docs/SOURCES.md)。 |
 | 源自 Universal Blue image-template 和 Bazzite 的构建工具 | 相应上游内容采用 `Apache-2.0`，保留其声明。见 [image-template](https://github.com/ublue-os/image-template) 和 [Bazzite](https://github.com/ublue-os/bazzite)。 |

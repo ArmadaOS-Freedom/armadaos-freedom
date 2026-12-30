@@ -17,7 +17,17 @@ struct wuji_finger {
 	int x, y;
 };
 
+struct wuji_track {
+	struct wuji_finger step, previous;
+	int slot;
+	bool isolated;
+};
+
 struct wuji_thp {
+	struct wuji_track tracks[WUJI_SLOTS];
+	int output_slot[WUJI_SLOTS];
+	struct wuji_finger motion[2];
+	unsigned int history;
 	/* Q6 baseline, in the controller's TX-major wire order. */
 	int base[WUJI_NODES];
 	int signal[WUJI_NODES];

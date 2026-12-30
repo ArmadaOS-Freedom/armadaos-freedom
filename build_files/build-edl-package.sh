@@ -24,9 +24,8 @@ readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU TB324ZC"
 # Models whose installed systems have the physical dual-slot backend the
 # offline upgrade drives. The descriptor carries one package-level operations
 # list: upgrade is advertised when at least one selected model is in this set
-# and every selected profile is a shipped contract model. Every shipped model
-# currently has the backend; a selected custom model still installs, but makes
-# the whole package install-only. Keep this list in sync with the
+# and every selected profile is a shipped contract model. Wuji is install-only;
+# a custom model makes the whole package install-only. Keep this list in sync with the
 # offline_upgrade flags in models.py (OFFLINE_UPGRADE_MODELS).
 readonly OFFLINE_UPGRADE_MODELS="TB322FC TB323FU TB710FU"
 # Models that update only through ARMADA_BOOT (disk_boot without mirrored_boot in models.py): any bundle that
@@ -686,6 +685,11 @@ if ((upgrade_enabled)); then
     descriptor_args+=(--offline-upgrade)
     if ((${#disk_signer_mounts[@]})); then
         descriptor_args+=(--minimum-installer-version 0.9.19 --minimum-updater-version 0.8.2)
+        # The default CI recipe builds all profiles. Check the signed seed in
+        # the same read-only tools container that verifies the archive and parts.
+        if ((${#model_ids[@]} == 0)) && [[ $devices_config == "$source_dir/build_files/edl-devices.json" ]]; then
+            descriptor_args+=(--verify-universal-boot "$source_commit" "$manifest_digest")
+        fi
     fi
 else
     for model_id in "${install_only_models[@]}"; do

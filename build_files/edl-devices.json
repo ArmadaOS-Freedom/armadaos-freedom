@@ -238,7 +238,7 @@
         "soc": "SM8850",
         "device": "wuji"
       },
-      "dtb": "qcom/kaanapali-lenovo-wuji-storage.dtb",
+      "dtb": "qcom/kaanapali-lenovo-wuji-storage-dvt2.dtb",
       "required": [
         "lenovo,wuji",
         "qcom,kaanapali"
@@ -255,16 +255,79 @@
         "ufshcd_core.use_mcq_mode=0",
         "clk_ignore_unused",
         "pd_ignore_unused",
-        "regulator_ignore_unused",
-        "systemd.unit=multi-user.target"
+        "regulator_ignore_unused"
       ],
       "runtimeConfig": "configs/tb324zc_disk_defconfig",
       "runtimeCmakeArgs": [],
       "bootPartitionBytes": 100663296,
       "diagnosticMode": "rd-break",
       "bootRequirements": {
-        "earlyFirmware": [],
+        "earlyFirmware": [
+          "qcom/gen80200_sqe.fw",
+          "qcom/gen80200_gmu.bin",
+          "qcom/gen80200_aqe.fw",
+          "qcom/kaanapali/Lenovo/wuji/gen80200_zap.mbn",
+          "qcom/kaanapali/lenovo/wuji/soccp.mbn",
+          "qcom/kaanapali/lenovo/wuji/soccp_dtb.mbn",
+          "qcom/kaanapali/lenovo/wuji/adsp.mdt",
+          "qcom/kaanapali/lenovo/wuji/adsp_dtb.mdt",
+          "qcom/kaanapali/lenovo/wuji/adsp_dtb.b01",
+          "qcom/kaanapali/lenovo/wuji/adsp.b01",
+          "qcom/kaanapali/lenovo/wuji/adsp.b02",
+          "qcom/kaanapali/lenovo/wuji/adsp.b03",
+          "qcom/kaanapali/lenovo/wuji/adsp.b04",
+          "qcom/kaanapali/lenovo/wuji/adsp.b05",
+          "qcom/kaanapali/lenovo/wuji/adsp.b06",
+          "qcom/kaanapali/lenovo/wuji/adsp.b07",
+          "qcom/kaanapali/lenovo/wuji/adsp.b08",
+          "qcom/kaanapali/lenovo/wuji/adsp.b09",
+          "qcom/kaanapali/lenovo/wuji/adsp.b10",
+          "qcom/kaanapali/lenovo/wuji/adsp.b11",
+          "qcom/kaanapali/lenovo/wuji/adsp.b12",
+          "qcom/kaanapali/lenovo/wuji/adsp.b13",
+          "qcom/kaanapali/lenovo/wuji/adsp.b14",
+          "qcom/kaanapali/lenovo/wuji/adsp.b15",
+          "qcom/kaanapali/lenovo/wuji/adsp.b16",
+          "qcom/kaanapali/lenovo/wuji/adsp.b17",
+          "qcom/kaanapali/lenovo/wuji/adsp.b18",
+          "qcom/kaanapali/lenovo/wuji/adsp.b19",
+          "qcom/kaanapali/lenovo/wuji/adsp.b20",
+          "qcom/kaanapali/lenovo/wuji/adsp.b21",
+          "qcom/kaanapali/lenovo/wuji/adsp.b22",
+          "qcom/kaanapali/lenovo/wuji/adsp.b23",
+          "qcom/kaanapali/lenovo/wuji/adsp.b24",
+          "qcom/kaanapali/lenovo/wuji/adsp.b25",
+          "qcom/kaanapali/lenovo/wuji/adsp.b26",
+          "qcom/kaanapali/lenovo/wuji/adsp.b27",
+          "qcom/kaanapali/lenovo/wuji/adsp.b28",
+          "qcom/kaanapali/lenovo/wuji/adsp.b30",
+          "qcom/kaanapali/lenovo/wuji/adsp.b31",
+          "qcom/kaanapali/lenovo/wuji/adsp.b32",
+          "qcom/kaanapali/lenovo/wuji/adsp.b33",
+          "qcom/kaanapali/lenovo/wuji/adsp.b34",
+          "qcom/kaanapali/lenovo/wuji/adsp.b35",
+          "qcom/kaanapali/lenovo/wuji/adsp.b36",
+          "qcom/kaanapali/lenovo/wuji/adsp.b37",
+          "qcom/kaanapali/lenovo/wuji/adsp.b38",
+          "qcom/kaanapali/lenovo/wuji/adsp.b39",
+          "qcom/kaanapali/lenovo/wuji/adsp.b40",
+          "qcom/kaanapali/lenovo/wuji/adsp.b41",
+          "qcom/kaanapali/lenovo/wuji/adsp.b42",
+          "qcom/kaanapali/lenovo/wuji/adsp.b43",
+          "qcom/kaanapali/lenovo/wuji/adsp.b44",
+          "qcom/kaanapali/lenovo/wuji/adsp.b45",
+          "qcom/kaanapali/lenovo/wuji/adsp.b46",
+          "qcom/kaanapali/lenovo/wuji/adsp.b47",
+          "qcom/kaanapali/lenovo/wuji/adsp.b48",
+          "qcom/kaanapali/lenovo/wuji/adsp.b49",
+          "qcom/kaanapali/lenovo/wuji/adsp.b50",
+          "qcom/kaanapali/lenovo/wuji/adsp.b51",
+          "qcom/kaanapali/lenovo/wuji/adsp.b52"
+        ],
         "earlyDrivers": [
+          "panel_lenovo_wuji",
+          "wuji_gt9976n",
+          "qcom_q6v5_pas",
           "btrfs",
           "ufshcd-core",
           "ufs-qcom",
@@ -277,7 +340,15 @@
           "u_ether",
           "configfs"
         ],
-        "firmwareSha256": {}
+        "firmwareSha256": {
+          "qcom/kaanapali/Lenovo/wuji/gen80200_zap.mbn": "218140bf234184d45a03558793c863b5d66dde7a6c20d0d0d3c067d8ab8e425b",
+          "qcom/kaanapali/lenovo/wuji/soccp.mbn": "920b380eb37d35484baf98af3d85e9e5c50d594425b0676f47e10f4021765905",
+          "qcom/kaanapali/lenovo/wuji/soccp_dtb.mbn": "809a156efaa4efb9e047bd015a0d390296bc33b9a0948d92fa6132e384ffdcb6"
+        },
+        "moduleAliases": {
+          "panel_lenovo_wuji": ["of:N*T*Clenovo,wuji-rm693a0-dvt2"],
+          "wuji_gt9976n": ["of:N*T*Clenovo,tb324zc-gt9976n"]
+        }
       }
     }
   }

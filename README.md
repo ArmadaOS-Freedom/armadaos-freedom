@@ -37,7 +37,7 @@ We build on ArmadaOS to create a tablet operating system with Steam Gaming Mode,
 
 The system and its companion tools focus on:
 
-- **Gaming and desktop modes**: Steam Gaming Mode and KDE Plasma, with FEX and Proton to run compatible PC games.
+- **Gaming and desktop modes**: Steam Gaming Mode, Plasma Desktop and Plasma Mobile, with FEX and Proton to run compatible PC games. The Lenovo Y700 Wuji DVT2 also offers [Denial Mobile](system_files/usr/share/armada/denial/README.md) in Freedom Control.
 - **Optional multi-boot**: Use the kShimC launcher to keep Android and Linux side by side and choose which system to start.
 - **Tablet hardware support**: A shared kernel with device-specific device trees, drivers, display modes, touch, audio, networking, power and USB configuration, plus battery and temperature reporting.
 - **Touch and controller input**: Tablet touch input, G9 / G9 2026 controller mapping, RGB control, and double-Home quick access.

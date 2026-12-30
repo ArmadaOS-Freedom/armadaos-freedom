@@ -211,18 +211,15 @@ build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    preview="${ARMADA_DENIAL_MOBILE:-0}"
-    if [[ "$preview" != 0 && "$preview" != 1 ]]; then
+    denial="${ARMADA_DENIAL_MOBILE:-1}"
+    if [[ "$denial" != 0 && "$denial" != 1 ]]; then
         echo 'ARMADA_DENIAL_MOBILE must be 0 or 1.' >&2
         exit 2
     fi
-    if [[ "$preview" == 1 && "${tag}" == latest ]]; then
-        echo 'Use a separate tag for the Denial Mobile preview.' >&2
-        exit 2
-    fi
-    denial_rpm=denial-inputs/armada-denial-wuji-0.7.10-1.aarch64.rpm
-    if [[ "$preview" == 1 && ( ! -f "$denial_rpm" || -L "$denial_rpm" ) ]]; then
-        echo "Place the verified Wuji compositor RPM at $denial_rpm." >&2
+    if [[ "$denial" == 1 ]]; then
+        python3 -B build_files/verify_denial.py --input denial-inputs
+    elif [[ "${tag}" == latest || "${tag}" == testing ]]; then
+        echo 'Use a separate tag for a local image without Denial Mobile.' >&2
         exit 2
     fi
 
@@ -238,7 +235,7 @@ build $target_image=image_name $tag=default_tag:
         exit 2
     fi
     if [[ "$droidloom" == 1 ]]; then
-        if [[ "${ARMADA_DENIAL_MOBILE:-0}" != 1 || ! -f build_files/41-install-denial-mobile.sh ]]; then
+        if [[ "$denial" != 1 || ! -f build_files/41-install-denial-mobile.sh ]]; then
             echo 'DroidLoom requires the Denial Mobile integration and ARMADA_DENIAL_MOBILE=1.' >&2
             exit 2
         fi
@@ -303,7 +300,7 @@ build $target_image=image_name $tag=default_tag:
 
     podman build \
         --build-arg "ARMADA_VERSION=${ARMADA_VERSION}" \
-        --build-arg "ARMADA_DENIAL_MOBILE=$preview" \
+        --build-arg "ARMADA_DENIAL_MOBILE=$denial" \
         --build-arg "ARMADA_REVISION=${ARMADA_REVISION}" \
         --build-arg "BOOT_TOOL_SOURCE=${BOOT_TOOL_SOURCE}" \
         --build-arg-file "${REFS}" \
@@ -454,7 +451,7 @@ build-armada-image $target_image=("localhost/" + image_name) $tag=default_tag: (
 # layout directory. Output: ./output/edl/<version>/
 # The single package installs every profile registered in the devices config;
 # its descriptor also declares offline upgrade for the selected models with
-# the dual-slot backend (every shipped model: TB322FC, TB323FU and TB710FU).
+# the dual-slot backend (TB322FC, TB323FU and TB710FU). TB324ZC is install-only.
 [group('Armada')]
 build-edl-package $image $digest $revision $version $origin="":
     #!/usr/bin/env bash

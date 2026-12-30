@@ -38,8 +38,6 @@ LOGINUSERS_VDF = (
 
 MAIN_FIXUPS = (
     "fix_desktop_ownership",
-    "fix_proton_11_tool_id",
-    "strip_compat_wildcard",
     "migrate_sddm_autologin",
     "sync_steam_oobe",
 )

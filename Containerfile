@@ -191,8 +191,17 @@ RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_block.c \
         -o /runtime-build/libarmada-update-ab.so
 
+# Fedora 44 package builder, pinned as in packages/toolchain.env. Build the
+# matching ModemManager daemon and library without changing unrelated packages.
+FROM registry.fedoraproject.org/fedora@sha256:0c6072366ebf8ea1c8c0f3a118aad3e9a9247d3065d499e54d62968f69351966 AS wuji-modemmanager
+COPY devices/lenovo-tb324zc/cellular/modemmanager/ /input/
+RUN bash /input/build.sh
+
 FROM scratch AS ctx
 COPY build_files /build_files/
+COPY --from=wuji-modemmanager /output/ /wuji-rpms/
+COPY devices/lenovo-tb324zc/firmware/ /devices/lenovo-tb324zc/firmware/
+COPY devices/lenovo-tb324zc/cellular/system_files/ /wuji-cellular/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
@@ -251,7 +260,7 @@ LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # local builds, so build-edl-package-local can pass the image's revision on.
 ARG ARMADA_REVISION=unknown
 LABEL org.opencontainers.image.revision="${ARMADA_REVISION}"
-ARG ARMADA_DENIAL_MOBILE=0
+ARG ARMADA_DENIAL_MOBILE=1
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,source=denial-inputs,target=/packages/denial,ro \
@@ -303,12 +312,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 RUN bootc container lint
 
 FROM ${CHUNKAH_IMAGE} AS chunkah
+# Only the packager needs the RPM v4/v6 query adapter, not the installed OS.
+COPY --chmod=0755 build_files/chunkah-rpm /usr/local/bin/rpm
 ARG CHUNKAH_CONFIG_STR
 RUN --mount=from=armada-rootfs,target=/chunkah,ro \
     /bin/bash -o pipefail -c ' \
         set -e; \
         start=${SECONDS}; \
-        chunkah build --verbose --compressed --compression-level 6 \
+        PATH="/usr/local/bin:$PATH" chunkah build --verbose --compressed --compression-level 6 \
             --arch arm64 --max-layers 128 --source-date-epoch 0 \
             --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \

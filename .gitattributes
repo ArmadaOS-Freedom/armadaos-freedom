@@ -1,2 +1,7 @@
 # Preserve the tested upstream diff, including its blank context lines.
 /build_files/denial-wuji/denial-wuji-dpu-idle.patch -text whitespace=-blank-at-eol
+/denial-inputs/*.rpm binary
+/devices/lenovo-tb324zc/firmware/*.xz binary
+/devices/lenovo-tb324zc/firmware/*.mbn binary
+/devices/lenovo-tb324zc/firmware/*.sha256 text eol=lf
+/packages/kernel/overlays/wuji-dvt2/*.dtb binary

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Create an EDL configuration for the private native-display DVT2 build."""
+"""Copy the DVT2 profile, or convert a legacy storage-only configuration."""
 import argparse
 import json
 from pathlib import Path
@@ -16,12 +16,17 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.base_config.read_bytes())
     profile = config["profiles"]["TB324ZC"]
-    if profile["dtb"] != "qcom/kaanapali-lenovo-wuji-storage.dtb":
-        parser.error("Expected the TB324ZC storage profile from the source tree")
-    profile["dtb"] = "qcom/kaanapali-lenovo-wuji-storage-dvt2.dtb"
-    profile["extraArgs"].remove("systemd.unit=multi-user.target")
-    profile["bootRequirements"]["earlyFirmware"].append(ZAP)
-    profile["bootRequirements"]["firmwareSha256"][ZAP] = ZAP_SHA256
+    default = Path(__file__).resolve().parents[3] / 'build_files/edl-devices.json'
+    native = json.loads(default.read_bytes())["profiles"]["TB324ZC"]
+    if profile["dtb"] == "qcom/kaanapali-lenovo-wuji-storage.dtb":
+        profile["dtb"] = native["dtb"]
+        profile["extraArgs"].remove("systemd.unit=multi-user.target")
+        profile["bootRequirements"] = native["bootRequirements"]
+    if (profile["dtb"] != "qcom/kaanapali-lenovo-wuji-storage-dvt2.dtb"
+            or profile["bootRequirements"] != native["bootRequirements"]
+            or profile["bootRequirements"]["firmwareSha256"].get(ZAP) != ZAP_SHA256
+            or "systemd.unit=multi-user.target" in profile["extraArgs"]):
+        parser.error("Expected the TB324ZC DVT2 boot requirements")
     with args.output.open("x", encoding="utf-8") as output:
         json.dump(config, output, ensure_ascii=False, indent=2)
         output.write("\n")
