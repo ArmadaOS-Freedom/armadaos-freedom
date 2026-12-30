@@ -27,7 +27,6 @@
 0178-drm-msm-baldur-dsi-phy-runtime-pm.patch
 7.4/tb323fu/0180-drm-msm-baldur-fifo-pll-teardown.patch
 0181-drm-msm-kaanapali-dpu-int2-domain.patch
-0185-iio-thermal-qcom-pmic5-gen4-adc.patch
 7.4/tb323fu/0186-soc-qcom-baldur-gpr-apm.patch
 0190-drm-msm-baldur-vfp-switch.patch
 0191-drm-msm-baldur-idle-refresh.patch
