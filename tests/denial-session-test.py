@@ -32,6 +32,9 @@ class DenialSessionTest(unittest.TestCase):
             'case "$*" in\n'
             '    *--property=Service*) printf "%s\\n" "$LOGIN_SERVICE" ;;\n'
             '    "show-seat seat0 -p ActiveSession --value") echo 141 ;;\n'
+            '    "show-session self "*) printf "Id=%s\\nUser=%s\\nActive=%s\\nRemote=%s\\nSeat=%s\\nDesktop=%s\\nLockedHint=%s\\nService=%s\\n" '
+            '"${LIVE_ID-141}" "${LIVE_UID-$(id -u)}" "${LIVE_ACTIVE-yes}" "${LIVE_REMOTE-no}" '
+            '"${LIVE_SEAT-seat0}" "${LIVE_DESKTOP-Denial}" "${LIVE_LOCKED-no}" "$LOGIN_SERVICE" ;;\n'
             '    "show-session 141 "*) printf "User=%s\\nActive=%s\\nRemote=%s\\nSeat=seat0\\nDesktop=%s\\nLockedHint=%s\\n" '
             '"${GAME_UID:-$(id -u)}" "${GAME_ACTIVE:-yes}" "${GAME_REMOTE:-no}" '
             '"${GAME_DESKTOP:-gamescope}" "${GAME_LOCKED:-no}" ;;\n'
@@ -169,6 +172,25 @@ esac
             self.panel.unlink()
             self.assertFalse(check('42', proc))
         self.assertFalse((self.work / 'armada-denial-game-switch').exists())
+
+    def test_native_restart_requires_the_same_unlocked_local_denial_login(self):
+        def allowed(**flags):
+            env = {'XDG_SESSION_ID': '141', **flags}
+            return self.launch('--check-restart', **env).returncode == 0
+
+        marker = self.work / 'armada-denial-game-switch'
+        marker.write_text('keep')
+        self.assertTrue(allowed())
+        self.assertTrue(allowed(LOGIN_SERVICE='sddm'))
+        for flags in ({'LIVE_LOCKED': 'yes'}, {'LIVE_LOCKED': ''}, {'LIVE_REMOTE': 'yes'},
+                      {'LIVE_ID': '142'}, {'XDG_SESSION_ID': ''}, {'LIVE_ACTIVE': 'no'},
+                      {'LIVE_DESKTOP': 'gamescope'}, {'LIVE_SEAT': 'seat1'},
+                      {'LIVE_UID': str(os.getuid() + 1)}, {'LOGIN_SERVICE': 'sshd'},
+                      {'ARMADA_DENIAL_LOGINCTL': '/bin/false'}):
+            with self.subTest(flags=flags):
+                self.assertFalse(allowed(**flags))
+        self.assertEqual(marker.read_text(), 'keep')
+        self.assertFalse((self.work / 'switch.log').exists())
 
     def test_local_game_switch_starts_unlocked_once(self):
         marker = self.work / 'armada-denial-game-switch'
