@@ -26,6 +26,18 @@ class WujiDvt2Tests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_wuji_keeps_the_shared_kernel_release(self):
+        kernel = ROOT / 'packages/kernel'
+        fragments = [*(kernel / 'config').glob('tb*.config'),
+                     *(kernel / 'overlays').glob('wuji-*/*/*.config')]
+        for fragment in fragments:
+            with self.subTest(fragment=fragment.name):
+                self.assertNotRegex(fragment.read_text(encoding='utf-8'),
+                                    r'(?m)^\s*CONFIG_LOCALVERSION=')
+        # FAST=1 merges into the previous build's .config.
+        base = kernel / 'config/armada-kernel.config.overrides'
+        self.assertIn('CONFIG_LOCALVERSION=""', base.read_text(encoding='utf-8').splitlines())
+
     @unittest.skipUnless(shutil.which('fdtget'), 'requires device-tree-compiler')
     def test_panel_extract_matches_stock_sequences(self):
         overlay = ROOT / 'packages/kernel/overlays/wuji-dvt2'

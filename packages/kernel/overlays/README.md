@@ -18,8 +18,9 @@ For each named overlay, `scripts/build-kernel.sh` adds, after the shared
 | `<name>/dts/*.mk` | Kbuild lines appended once to the qcom Makefile: `dtb-$(CONFIG_ARCH_QCOM) += x.dtb` and composite `x-dtbs := base.dtb y.dtbo`, which Kbuild merges with fdtoverlay; every `dtb-… += x.dtb` target is staged under `dtb/qcom/` |
 | `<name>/config/*.config` | merged after `config/armada-kernel.config.overrides`, in name order; a later fragment overrides an earlier one, and only each symbol's last request is checked for surviving `=y` |
 
-An overlay should set its own `CONFIG_LOCALVERSION`, so its kernel release and
-module directory cannot be mistaken for the default build's.
+Board overlays included in the shared package inherit the base kernel release
+and module directory. Only separate kernel variants such as Infinity set
+their own `CONFIG_LOCALVERSION`.
 
 `FAST=1` reuses a source tree only when it was patched for the same overlay
 list (recorded in `linux-<version>.overlays` next to the tree); otherwise the
