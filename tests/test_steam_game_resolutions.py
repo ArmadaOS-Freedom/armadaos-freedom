@@ -200,6 +200,9 @@ class SteamGameResolutionsTest(unittest.TestCase):
         for device, server, expected in (
             ("lenovo-tb322fc", "0", [limit, "tweaks"]),
             ("lenovo-tb323fu", "0", [limit, "tweaks"]),
+            ("lenovo-tb324zc", "0", [limit, "tweaks"]),
+            ("lenovo-tb324zc", "1", ["tweaks"]),
+            ("lenovo-tb324zc", "", ["tweaks"]),
             ("lenovo-tb323fu", "1", ["tweaks"]),
             ("lenovo-tb322fc", "", ["tweaks"]),
             ("lenovo-tb710fu", "0", ["tweaks"]),
