@@ -19,6 +19,10 @@ Review your own work before handing it to a human, committing, pushing or openin
 5. **Commit hygiene.** Keep one logical change per commit with its tests. Name the component and behavior. Preserve real authors, human co-authors, upstream sources, sign-offs and licenses. AI is a tool even when models change. Omit tool branding, generation notices and AI credits, including tool trailers. Never invent sign-offs, reviews or tests.
 6. **Comment quality.** Explain non-obvious hardware constraints, intent and trade-offs. Remove boilerplate, stale comments and narration of obvious steps. Keep necessary technical detail regardless of length.
 7. **Redaction.** Check code, patch headers, paths, titles, messages, screenshots, logs and attachments for credentials, unique device IDs, private addresses and personal details. Redact private data while retaining author credit, relevant runtime paths and reproducible evidence. Recheck that edited patches still apply.
+8. **Directory layout.** Before adding or moving files, locate similar files and follow the same directory and naming conventions. Keep root files limited to project entry points, licenses and repository-wide configuration.
+   - Keep device work in `devices/<model>/`, shared kernel patches in `packages/kernel/patches/`, image build steps in `build_files/` and files installed into the image in `system_files/`.
+   - Create subdirectories within the agreed scope only for distinct purposes. Avoid parallel trees, redundant nesting and personal or AI workspaces. Before creating a top-level directory, including a hidden one, explain its purpose and why existing paths do not fit. Wait for explicit maintainer approval.
+   - After moving or renaming files or directories, search for the old paths. Update and verify affected patch order, build scripts, image contents and documentation. Report layout changes in the PR.
 
 ## Before handoff or publication
 

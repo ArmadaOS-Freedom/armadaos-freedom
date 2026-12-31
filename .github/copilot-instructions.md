@@ -11,5 +11,6 @@ Before human review, commit, push or publication, inspect the full proposed diff
 5. Keep commits focused and descriptive. Preserve human authors, upstream credit, sign-offs and licenses. Omit tool prefixes and AI signatures. Answer explicit usage fields separately.
 6. Keep comments that explain constraints and trade-offs. Remove narration of obvious code.
 7. Redact secrets, device identifiers, private paths and addresses from patches, posts, logs and screenshots. Preserve useful evidence.
+8. Follow nearby files’ placement and naming. Avoid duplicate trees and redundant nesting. Before adding a top-level directory, explain why existing paths do not fit and get explicit maintainer approval. After moves or renames, check old paths, build inputs, packaging and links.
 
 Fix issues introduced by your changes and recheck the result. In review-only work, report findings without editing. State unresolved issues and test gaps. Keep builds, real device results and user acceptance distinct. Self-review does not authorize publication or replace human review.
