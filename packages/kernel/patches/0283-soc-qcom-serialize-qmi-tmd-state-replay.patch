@@ -1,0 +1,149 @@
+Subject: [PATCH] soc: qcom: serialize QMI TMD state changes and reconnect replay
+
+Read, send and update each cooling state under the client mutex so
+reconnect replay cannot overwrite a concurrent request with stale state.
+Track successful delivery per endpoint. A failed request leaves that
+endpoint eligible for a same-state retry and replay continues through
+the remaining endpoints.
+---
+diff --git a/drivers/soc/qcom/qmi_tmd.c b/drivers/soc/qcom/qmi_tmd.c
+--- a/drivers/soc/qcom/qmi_tmd.c
++++ b/drivers/soc/qcom/qmi_tmd.c
+@@ -217,6 +217,7 @@
+ 	struct thermal_cooling_device *cdev;
+ 	unsigned int cur_state;
+ 	unsigned int max_state;
++	bool state_valid;
+ 	struct qmi_tmd_client *qmi_tmd_cli;
+ };
+
+@@ -226,7 +227,7 @@
+  * @handle:		QMI connection handle
+  * @mutex:		Serializes QMI request/response sequences (qmi_txn_init,
+  *			qmi_send_request) during DSP subsystem restart and
+- *			protects @connection_active and @exiting
++ *			protects @connection_active, @exiting and TMD state
+  * @connection_active:	Whether or not we're connected to the QMI TMD service
+  * @exiting:		Whether or not teardown has started
+  * @svc_arrive_work:	Work item for initialising when the TMD service starts
+@@ -236,7 +237,7 @@
+ struct qmi_tmd_client {
+ 	struct device *dev;
+ 	struct qmi_handle handle;
+-	/* protects QMI transactions, connection_active and exiting */
++	/* Protects QMI transactions, connection state and TMD state. */
+ 	struct mutex mutex;
+ 	bool connection_active;
+ 	bool exiting;
+@@ -254,10 +255,7 @@
+ 	struct qmi_txn txn;
+ 	int ret = 0;
+
+-	guard(mutex)(&qmi_tmd_cli->mutex);
+-
+-	if (!qmi_tmd_cli->connection_active)
+-		return 0;
++	lockdep_assert_held(&qmi_tmd_cli->mutex);
+
+ 	strscpy(req.mitigation_dev_id.mitigation_dev_id, tmd->name,
+ 		QMI_TMD_DEV_ID_LEN_MAX + 1);
+@@ -308,6 +306,7 @@
+ {
+ 	struct qmi_tmd *tmd = cdev->devdata;
+
++	guard(mutex)(&tmd->qmi_tmd_cli->mutex);
+ 	*state = tmd->max_state;
+
+ 	return 0;
+@@ -318,7 +317,7 @@
+ {
+ 	struct qmi_tmd *tmd = cdev->devdata;
+
+-	/* cur_state is protected by thermal core's cdev->lock */
++	guard(mutex)(&tmd->qmi_tmd_cli->mutex);
+ 	*state = tmd->cur_state;
+
+ 	return 0;
+@@ -328,16 +327,24 @@
+ 				 unsigned long state)
+ {
+ 	struct qmi_tmd *tmd = cdev->devdata;
++	struct qmi_tmd_client *qmi_tmd_cli = tmd->qmi_tmd_cli;
+ 	int ret;
+
++	guard(mutex)(&qmi_tmd_cli->mutex);
+ 	if (state > tmd->max_state)
+ 		return -EINVAL;
+
+-	/* cur_state is protected by thermal core's cdev->lock */
+-	if (tmd->cur_state == state)
++	if (!qmi_tmd_cli->connection_active) {
++		tmd->cur_state = state;
++		tmd->state_valid = false;
+ 		return 0;
++	}
++
++	if (tmd->state_valid && tmd->cur_state == state)
++		return 0;
+
+ 	ret = qmi_tmd_send_state_request(tmd, state);
++	tmd->state_valid = !ret;
+ 	if (!ret)
+ 		tmd->cur_state = state;
+
+@@ -371,15 +378,21 @@
+ 	return 0;
+
+ found:
+-	tmd->max_state = max_state;
+-
+-	/*
+-	 * If the cooling device already exists then the QMI service went away and
+-	 * came back. So just make sure the current cooling device state is
+-	 * reflected on the remote side and then return.
+-	 */
+-	if (tmd->cdev)
+-		return qmi_tmd_send_state_request(tmd, tmd->cur_state);
++	scoped_guard(mutex, &qmi_tmd_cli->mutex) {
++		int ret;
++
++		tmd->max_state = max_state;
++		if (tmd->cdev) {
++			/* Restore the current request on the new connection. */
++			tmd->cur_state = min(tmd->cur_state, tmd->max_state);
++			if (!qmi_tmd_cli->connection_active)
++				return 0;
++
++			ret = qmi_tmd_send_state_request(tmd, tmd->cur_state);
++			tmd->state_valid = !ret;
++			return ret;
++		}
++	}
+
+ 	tmd->cdev = thermal_of_cooling_device_register(dev->of_node, index,
+ 						       label, tmd, &qmi_tmd_cooling_ops);
+@@ -463,8 +476,10 @@
+ 				       device->mitigation_dev_id.mitigation_dev_id,
+ 				       device->max_mitigation_level);
+ 		if (ret)
+-			break;
+-	}
++			dev_err(qmi_tmd_cli->dev, "Failed to restore TMD %s: %d\n",
++				device->mitigation_dev_id.mitigation_dev_id, ret);
++	}
++	return;
+
+ out:
+ 	if (ret)
+@@ -495,6 +510,11 @@
+
+ 		ret = kernel_connect(qmi->sock, (struct sockaddr_unsized *)&sq,
+ 				     sizeof(sq), 0);
++		if (!ret) {
++			qmi_tmd_cli->connection_active = false;
++			for (int i = 0; i < qmi_tmd_cli->num_tmds; i++)
++				qmi_tmd_cli->tmds[i].state_valid = false;
++		}
+ 	}
+
+ 	if (ret < 0) {

@@ -1,0 +1,335 @@
+From: Ekansh Gupta <ekansh.gupta@oss.qualcomm.com>
+Subject: [PATCH] misc: fastrpc: Add polling mode support for FastRPC
+
+Backport the FastRPC polling ioctl and shared-memory completion to 7.2.
+Poll only for dynamic user PD calls and fall back to a GLINK response
+when the DSP has not written the completion marker within 10 ms.
+
+Keep the existing 7.2 wire ID layout and put a per-channel sequence
+number in the upper bits on polling-capable hardware. Validate it under
+the channel lock before a GLINK reply can claim the reply reference.
+
+Use the same reply reference for either completion path. Channel
+removal retains the reference for teardown when it wakes the caller.
+
+Upstream: https://github.com/torvalds/linux/commit/96e62cc0a84dfd3822b614cd149b4e932c6953c7
+Signed-off-by: Ekansh Gupta <ekansh.gupta@oss.qualcomm.com>
+Signed-off-by: Srinivas Kandagatla <srini@kernel.org>
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -13,6 +13,7 @@
+ #include <linux/module.h>
+ #include <linux/of_address.h>
+ #include <linux/of.h>
++#include <linux/iopoll.h>
+ #include <linux/pid.h>
+ #include <linux/platform_device.h>
+ #include <linux/sort.h>
+@@ -42,7 +43,11 @@
+ #define FASTRPC_CLIENT_ID_BASE	1000
+ #define FASTRPC_INIT_HANDLE	1
+ #define FASTRPC_DSP_UTILITIES_HANDLE	2
++#define FASTRPC_MAX_STATIC_HANDLE (20)
+ #define FASTRPC_CTXID_MASK (0xFF0)
++#define FASTRPC_CTXID_SEQ_SHIFT 16
++#define FASTRPC_POLL_RESPONSE 0xdecaf
++#define FASTRPC_POLL_MAX_TIMEOUT_US 10000
+ #define INIT_FILELEN_MAX (2 * 1024 * 1024)
+ #define INIT_FILE_NAMELEN_MAX (128)
+ #define FASTRPC_DEVICE_NAME	"fastrpc"
+@@ -241,6 +246,7 @@
+ 	int client_id;
+ 	u32 sc;
+ 	u32 *crc;
++	u32 *poll_addr;
+ 	u64 ctxid;
+ 	u64 msg_sz;
+ 	struct kref refcount;
+@@ -268,6 +274,7 @@
+ 	u32 sid_pos;
+ 	u32 dma_addr_bits_cdsp;
+ 	u32 dma_addr_bits_default;
++	bool poll_mode_supported;
+ };
+ 
+ struct fastrpc_channel_ctx {
+@@ -280,6 +287,7 @@
+ 	struct fastrpc_session_ctx session[FASTRPC_MAX_SESSIONS];
+ 	spinlock_t lock;
+ 	struct idr ctx_idr;
++	u64 ctx_seq; /* Protected by the channel lock. */
+ 	struct list_head users;
+ 	struct list_head deferred_users;
+ 	struct rw_semaphore device_lock;
+@@ -295,6 +303,7 @@
+ 	struct fastrpc_buf *remote_heap;
+ 	bool secure;
+ 	bool unsigned_support;
++	bool poll_mode_supported;
+ 	u64 dma_mask;
+ 	const struct fastrpc_soc_data *soc_data;
+ };
+@@ -319,6 +328,7 @@
+ 	int client_id;
+ 	int pd;
+ 	bool is_secure_dev;
++	bool poll_mode;
+ 	/* Lock for lists */
+ 	spinlock_t lock;
+ 	/* lock for allocations */
+@@ -588,7 +598,7 @@
+ 		fastrpc_buf_free(ctx->buf);
+ 
+ 	spin_lock_irqsave(&cctx->lock, flags);
+-	idr_remove(&cctx->ctx_idr, ctx->ctxid >> 4);
++	idr_remove(&cctx->ctx_idr, (ctx->ctxid & FASTRPC_CTXID_MASK) >> 4);
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+ 
+ 	if (ctx->caller) {
+@@ -725,6 +735,8 @@
+ 		goto err_unlock;
+ 
+ 	ctx->ctxid = ret << 4;
++	if (cctx->poll_mode_supported)
++		ctx->ctxid |= ++cctx->ctx_seq << FASTRPC_CTXID_SEQ_SHIFT;
+ 	fastrpc_channel_ctx_get(cctx);
+ 	fastrpc_user_get(user);
+ 	atomic_inc(&cctx->live_contexts);
+@@ -997,7 +1009,7 @@
+ 		sizeof(struct fastrpc_invoke_buf) +
+ 		sizeof(struct fastrpc_phy_page)) * ctx->nscalars +
+ 		sizeof(u64) * FASTRPC_MAX_FDLIST +
+-		sizeof(u32) * FASTRPC_MAX_CRCLIST;
++		sizeof(u32) * FASTRPC_MAX_CRCLIST + sizeof(u32);
+ 
+ 	return size;
+ }
+@@ -1059,7 +1071,8 @@
+ 	return (struct fastrpc_phy_page *)(&buf[len]);
+ }
+ 
+-static int fastrpc_get_args(u32 kernel, struct fastrpc_invoke_ctx *ctx)
++static int fastrpc_get_args(u32 kernel, struct fastrpc_invoke_ctx *ctx,
++			   bool poll)
+ {
+ 	struct device *dev = ctx->fl->sctx->dev;
+ 	union fastrpc_remote_arg *rpra;
+@@ -1092,6 +1105,13 @@
+ 	rpra = ctx->buf->virt;
+ 	list = fastrpc_invoke_buf_start(rpra, ctx->nscalars);
+ 	pages = fastrpc_phy_page_start(list, ctx->nscalars);
++	if (poll) {
++		/* The DSP updates the word immediately following the CRC list. */
++		u64 *fdlist = (u64 *)(pages + ctx->nscalars);
++
++		ctx->poll_addr = (u32 *)(fdlist + FASTRPC_MAX_FDLIST) +
++				 FASTRPC_MAX_CRCLIST;
++	}
+ 	args = (uintptr_t)ctx->buf->virt + metalen;
+ 	rlen = pkt_size - metalen;
+ 	ctx->rpra = rpra;
+@@ -1307,6 +1327,35 @@
+ 	return NULL;
+ }
+ 
++static bool fastrpc_poll_for_response(struct fastrpc_invoke_ctx *ctx)
++{
++	struct fastrpc_channel_ctx *cctx = ctx->cctx;
++	unsigned long flags;
++	bool claimed = false;
++	u32 val;
++	int ret;
++
++	ret = read_poll_timeout_atomic(READ_ONCE, val,
++				       val == FASTRPC_POLL_RESPONSE || completion_done(&ctx->work),
++				       1, FASTRPC_POLL_MAX_TIMEOUT_US, false, *ctx->poll_addr);
++	if (ret || val != FASTRPC_POLL_RESPONSE)
++		return false;
++
++	/* Claim the DSP reply reference only if GLINK or removal has not won. */
++	spin_lock_irqsave(&cctx->lock, flags);
++	if (!cctx->stopping && fastrpc_context_claim_reply(ctx)) {
++		ctx->retval = 0;
++		claimed = true;
++	}
++	spin_unlock_irqrestore(&cctx->lock, flags);
++
++	if (claimed) {
++		dev_dbg(cctx->dev, "FastRPC poll completed ctx 0x%llx\n", ctx->ctxid);
++		fastrpc_context_put(ctx);
++	}
++	return claimed;
++}
++
+ static int fastrpc_internal_invoke(struct fastrpc_user *fl, u32 kernel,
+ 				   u32 handle, u32 sc,
+ 				   struct fastrpc_invoke_args *args)
+@@ -1334,7 +1383,8 @@
+ 	if (IS_ERR(ctx))
+ 		return PTR_ERR(ctx);
+ 
+-	err = fastrpc_get_args(kernel, ctx);
++	err = fastrpc_get_args(kernel, ctx, !kernel && handle > FASTRPC_MAX_STATIC_HANDLE &&
++			       fl->pd == USER_PD && READ_ONCE(fl->poll_mode));
+ 	if (err)
+ 		goto done;
+ 
+@@ -1344,6 +1394,8 @@
+ 		goto done;
+ 
+ wait:
++	if (ctx->poll_addr && fastrpc_poll_for_response(ctx))
++		goto completed;
+ 	if (kernel) {
+ 		if (!wait_for_completion_timeout(&ctx->work, 10 * HZ))
+ 			return -ETIMEDOUT;
+@@ -1354,6 +1406,7 @@
+ 		return -ERESTARTSYS;
+ 	}
+ 
++completed:
+ 	/*
+ 	 * A real reply clears awaiting_reply before complete(). Removal
+ 	 * leaves it set and blocks on device_lock until this caller exits.
+@@ -2289,6 +2342,24 @@
+ 	return err;
+ }
+ 
++static int fastrpc_set_option(struct fastrpc_user *fl, char __user *argp)
++{
++	struct fastrpc_ioctl_set_option opt;
++
++	if (copy_from_user(&opt, argp, sizeof(opt)))
++		return -EFAULT;
++	if (memchr_inv(opt.reserved, 0, sizeof(opt.reserved)) ||
++	    opt.request_id != FASTRPC_POLL_MODE)
++		return -EINVAL;
++	if (!fl->cctx->poll_mode_supported)
++		return -EOPNOTSUPP;
++	if (opt.value != FASTRPC_POLL_MODE_ENABLE && opt.value != FASTRPC_POLL_MODE_DISABLE)
++		return -EINVAL;
++
++	WRITE_ONCE(fl->poll_mode, opt.value == FASTRPC_POLL_MODE_ENABLE);
++	return 0;
++}
++
+ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 				 unsigned long arg)
+ {
+@@ -2333,6 +2404,9 @@
+ 	case FASTRPC_IOCTL_MEM_UNMAP:
+ 		err = fastrpc_req_mem_unmap(fl, argp);
+ 		break;
++	case FASTRPC_IOCTL_SET_OPTION:
++		err = fastrpc_set_option(fl, argp);
++		break;
+ 	case FASTRPC_IOCTL_GET_DSP_INFO:
+ 		err = fastrpc_get_dsp_info(fl, argp);
+ 		break;
+@@ -2490,6 +2564,7 @@
+ 	.sid_pos = 56,
+ 	.dma_addr_bits_cdsp = 34,
+ 	.dma_addr_bits_default = 32,
++	.poll_mode_supported = true,
+ };
+ 
+ static const struct fastrpc_soc_data default_soc_data = {
+@@ -2498,6 +2573,21 @@
+ 	.dma_addr_bits_default = 32,
+ };
+ 
++/* Firmware support on platforms that use default_soc_data. */
++static const struct of_device_id fastrpc_poll_supported_machines[] = {
++	{ .compatible = "qcom,milos" },
++	{ .compatible = "qcom,qcs8300" },
++	{ .compatible = "qcom,sa8775p" },
++	{ .compatible = "qcom,sar2130p" },
++	{ .compatible = "qcom,sm8450" },
++	{ .compatible = "qcom,sm8550" },
++	{ .compatible = "qcom,sm8650" },
++	{ .compatible = "qcom,sm8750" },
++	{ .compatible = "qcom,x1e80100" },
++	{ .compatible = "qcom,x1p42100" },
++	{},
++};
++
+ static void fastrpc_channel_release(void *arg)
+ {
+ 	struct fastrpc_channel_ctx *cctx = arg;
+@@ -2573,6 +2663,8 @@
+ 	secure_dsp = !(of_property_read_bool(rdev->of_node, "qcom,non-secure-domain"));
+ 	data->secure = secure_dsp;
+ 	data->soc_data = soc_data;
++	data->poll_mode_supported = soc_data->poll_mode_supported ||
++		of_machine_get_match(fastrpc_poll_supported_machines);
+ 
+ 	kref_init(&data->refcount);
+ 
+@@ -2713,7 +2805,10 @@
+ 
+ 	spin_lock_irqsave(&cctx->lock, flags);
+ 	ctx = idr_find(&cctx->ctx_idr, ctxid);
+-	if (cctx->stopping || !ctx || !fastrpc_context_claim_reply(ctx)) {
++	/* A late GLINK reply must not claim a recycled poll context's reference. */
++	if (cctx->stopping || !ctx ||
++	    rsp->ctx >> FASTRPC_CTXID_SEQ_SHIFT != ctx->ctxid >> FASTRPC_CTXID_SEQ_SHIFT ||
++	    !fastrpc_context_claim_reply(ctx)) {
+ 		spin_unlock_irqrestore(&cctx->lock, flags);
+ 		return -ENOENT;
+ 	}
+diff --git a/include/uapi/misc/fastrpc.h b/include/uapi/misc/fastrpc.h
+--- a/include/uapi/misc/fastrpc.h
++++ b/include/uapi/misc/fastrpc.h
+@@ -16,6 +16,7 @@
+ #define FASTRPC_IOCTL_INIT_CREATE_STATIC _IOWR('R', 9, struct fastrpc_init_create_static)
+ #define FASTRPC_IOCTL_MEM_MAP		_IOWR('R', 10, struct fastrpc_mem_map)
+ #define FASTRPC_IOCTL_MEM_UNMAP		_IOWR('R', 11, struct fastrpc_mem_unmap)
++#define FASTRPC_IOCTL_SET_OPTION	_IOWR('R', 12, struct fastrpc_ioctl_set_option)
+ #define FASTRPC_IOCTL_GET_DSP_INFO	_IOWR('R', 13, struct fastrpc_ioctl_capability)
+ 
+ /**
+@@ -67,6 +68,28 @@
+ /* Fastrpc attribute for memory protection of buffers */
+ #define FASTRPC_ATTR_SECUREMAP	(1)
+ 
++/**
++ * FASTRPC_POLL_MODE - Enable/disable poll mode for FastRPC invocations
++ *
++ * Poll mode is an optimization that allows the CPU to poll shared memory
++ * for completion instead of waiting for an interrupt-based response.
++ * This reduces latency for fast-completing operations.
++ *
++ * Restrictions:
++ * - Only supported for USER_PD (User Protection Domain)
++ * - Only applies to dynamic modules (handle > 20)
++ * - Static modules always use interrupt-based completion
++ *
++ * Values:
++ * - 0: Disable poll mode (use interrupt-based completion)
++ * - 1: Enable poll mode (poll shared memory for completion)
++ */
++#define FASTRPC_POLL_MODE	(1)
++
++/* Values for FASTRPC_POLL_MODE request */
++#define FASTRPC_POLL_MODE_DISABLE	0
++#define FASTRPC_POLL_MODE_ENABLE	1
++
+ struct fastrpc_invoke_args {
+ 	__u64 ptr;
+ 	__u64 length;
+@@ -133,6 +156,12 @@
+ 	__s32 reserved[5];
+ };
+ 
++struct fastrpc_ioctl_set_option {
++	__u32 request_id;	/* Request type (e.g., FASTRPC_POLL_MODE) */
++	__u32 value;	/* Request-specific value */
++	__s32 reserved[6];
++};
++
+ struct fastrpc_ioctl_capability {
+ 	__u32 unused; /* deprecated, ignored by the kernel */
+ 	__u32 attribute_id;

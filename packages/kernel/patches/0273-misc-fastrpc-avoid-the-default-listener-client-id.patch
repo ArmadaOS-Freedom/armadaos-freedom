@@ -1,0 +1,31 @@
+From: Doctor Logix <doctor.logix@gmail.com>
+Subject: [PATCH] misc: fastrpc: avoid client_id 1 for DSP default listener wakeup
+
+Allocate application client IDs outside the range reserved for kernel RPC
+and the firmware's default listener.
+
+Link: https://github.com/denialwm/linux-perpetua/commit/21725ea156c7
+
+---
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -35,6 +35,8 @@
+ #define FASTRPC_MAX_FDLIST	16
+ #define FASTRPC_MAX_CRCLIST	64
+ #define FASTRPC_CTX_MAX (256)
++/* IDs 0 and 1 are used by kernel RPC and the DSP default listener. */
++#define FASTRPC_CLIENT_ID_BASE	1000
+ #define FASTRPC_INIT_HANDLE	1
+ #define FASTRPC_DSP_UTILITIES_HANDLE	2
+ #define FASTRPC_CTXID_MASK (0xFF0)
+@@ -1588,8 +1590,7 @@
+ 		if (!cctx->session[i].used && cctx->session[i].valid) {
+ 			cctx->session[i].used = true;
+ 			session = &cctx->session[i];
+-			/* any non-zero ID will work, session_idx + 1 is the simplest one */
+-			fl->client_id = i + 1;
++			fl->client_id = FASTRPC_CLIENT_ID_BASE + i;
+ 			break;
+ 		}
+ 	}

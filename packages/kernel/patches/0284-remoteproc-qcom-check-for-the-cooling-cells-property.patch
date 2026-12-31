@@ -1,0 +1,18 @@
+Subject: [PATCH] remoteproc: qcom: check for the presence of #cooling-cells
+
+The Elden CDSP node sets #cooling-cells to a cell count. Use a
+presence check to gate QMI cooling without reading the count as a
+boolean and triggering the OF warning.
+---
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -1173,7 +1173,7 @@
+ 	if (!IS_REACHABLE(CONFIG_QCOM_QMI_TMD) ||
+ 	    !of_machine_is_compatible("lenovo,elden") ||
+ 	    !of_device_is_compatible(pas->dev->of_node, "qcom,sm8750-cdsp-pas") ||
+-	    !of_property_read_bool(pas->dev->of_node, "#cooling-cells"))
++	    !of_property_present(pas->dev->of_node, "#cooling-cells"))
+ 		return;
+
+ 	tmd = qmi_tmd_init(pas->dev, 0x43, names, ARRAY_SIZE(names));

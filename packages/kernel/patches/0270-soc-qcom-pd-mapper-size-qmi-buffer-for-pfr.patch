@@ -1,0 +1,39 @@
+From fd91139bbda5c202dd84e7c500bbb76ec5758e9c Mon Sep 17 00:00:00 2001
+From: depaler <2405304288@qq.com>
+Date: Sun, 20 Dec 2026 07:48:36 +0000
+Subject: [PATCH] soc: qcom: pd-mapper: size the QMI buffer for PFR requests
+
+The pd-mapper QMI handle also serves SERVREG_LOC_PFR_REQ, but was
+initialized with SERVREG_GET_DOMAIN_LIST_REQ_MAX_LEN (74 bytes).
+struct servreg_loc_pfr_req carries a 65-byte service name and a
+257-byte reason, 326 bytes in total, so a crash notification from the
+firmware is truncated by the receive buffer before it is decoded and
+the PD crash is not acknowledged.
+
+Size the receive buffer for the largest request the handle serves.
+
+Link: https://github.com/denialwm/linux-perpetua/commit/fd91139bbda5c202dd84e7c500bbb76ec5758e9c
+---
+diff --git a/drivers/soc/qcom/pdr_internal.h b/drivers/soc/qcom/pdr_internal.h
+--- a/drivers/soc/qcom/pdr_internal.h
++++ b/drivers/soc/qcom/pdr_internal.h
+@@ -20,6 +20,7 @@
+ #define SERVREG_STATE_UPDATED_IND_MAX_LEN		79
+ #define SERVREG_GET_DOMAIN_LIST_RESP_MAX_LEN		2389
+ #define SERVREG_LOC_PFR_RESP_MAX_LEN			10
++#define SERVREG_LOC_PFR_REQ_MAX_LEN			326
+ 
+ struct servreg_location_entry {
+ 	char name[SERVREG_NAME_LENGTH + 1];
+diff --git a/drivers/soc/qcom/qcom_pd_mapper.c b/drivers/soc/qcom/qcom_pd_mapper.c
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -720,7 +720,7 @@ static struct qcom_pdm_data *qcom_pdm_start(void)
+ 
+ 	INIT_LIST_HEAD(&data->services);
+ 
+-	ret = qmi_handle_init(&data->handle, SERVREG_GET_DOMAIN_LIST_REQ_MAX_LEN,
++	ret = qmi_handle_init(&data->handle, SERVREG_LOC_PFR_REQ_MAX_LEN,
+ 			      NULL, qcom_pdm_msg_handlers);
+ 	if (ret) {
+ 		kfree(data);

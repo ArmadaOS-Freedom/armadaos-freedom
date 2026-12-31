@@ -1,0 +1,285 @@
+Subject: [PATCH] misc: fastrpc: keep each userspace wait in its original invoke
+
+Buffer descriptors cannot identify an invocation across ioctl entries. A
+caller can reuse the same descriptors and DMA buffers for different input,
+and the driver can return success with the previous result.
+
+Keep each sent RPC in its own ioctl. Use a killable freezable wait for user
+requests, so suspend and resume keep the same invocation and catchable
+signals cannot expose a still-active DSP buffer to the caller. A stack
+completion lets removal reclaim the context while the waiter is frozen.
+Detach it under the channel lock before returning on fatal signals or
+kernel timeouts.
+---
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -240,9 +240,7 @@
+ 	int nscalars;
+ 	int nbufs;
+ 	int retval;
+-	struct pid *caller;
+ 	bool awaiting_reply; /* Protected by the channel lock. */
+-	bool interrupted;   /* Protected by the user lock. */
+ 	int client_id;
+ 	u32 sc;
+ 	u32 *crc;
+@@ -251,7 +249,7 @@
+ 	u64 msg_sz;
+ 	struct kref refcount;
+ 	struct list_head node; /* list of ctxs */
+-	struct completion work;
++	struct completion *waiter; /* Protected by cctx->lock. */
+ 	struct work_struct put_work;
+ 	struct fastrpc_msg msg;
+ 	struct fastrpc_user *fl;
+@@ -601,10 +599,6 @@
+ 	idr_remove(&cctx->ctx_idr, (ctx->ctxid & FASTRPC_CTXID_MASK) >> 4);
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+
+-	if (ctx->caller) {
+-		put_pid(ctx->caller);
+-		kfree(ctx->args);
+-	}
+ 	kfree(ctx->maps);
+ 	kfree(ctx->olaps);
+ 	kfree(ctx);
+@@ -684,7 +678,7 @@
+ }
+
+ static struct fastrpc_invoke_ctx *fastrpc_context_alloc(
+-			struct fastrpc_user *user, u32 kernel, u32 sc,
++			struct fastrpc_user *user, u32 sc,
+ 			struct fastrpc_invoke_args *args)
+ {
+ 	struct fastrpc_channel_ctx *cctx = user->cctx;
+@@ -700,8 +694,6 @@
+ 	ctx->fl = user;
+ 	ctx->nscalars = REMOTE_SCALARS_LENGTH(sc);
+ 	ctx->nbufs = REMOTE_SCALARS_INBUFS(sc) + REMOTE_SCALARS_OUTBUFS(sc);
+-	if (!kernel)
+-		ctx->caller = get_task_pid(current, PIDTYPE_PID);
+
+ 	if (ctx->nscalars) {
+ 		ctx->maps = kzalloc_objs(*ctx->maps, ctx->nscalars);
+@@ -709,10 +701,7 @@
+ 		if (!ctx->maps || !ctx->olaps)
+ 			goto err_free;
+
+-		ctx->args = kernel ? args : kmemdup_array(args, ctx->nscalars,
+-							 sizeof(*args), GFP_KERNEL);
+-		if (!ctx->args)
+-			goto err_free;
++		ctx->args = args;
+ 		fastrpc_get_buff_overlaps(ctx);
+ 	}
+
+@@ -720,7 +709,6 @@
+ 	ctx->retval = -1;
+ 	ctx->client_id = user->client_id;
+ 	ctx->cctx = cctx;
+-	init_completion(&ctx->work);
+ 	INIT_WORK(&ctx->put_work, fastrpc_context_put_wq);
+ 	kref_init(&ctx->refcount);
+
+@@ -749,10 +737,6 @@
+ err_unlock:
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+ err_free:
+-	if (ctx->caller) {
+-		put_pid(ctx->caller);
+-		kfree(ctx->args);
+-	}
+ 	kfree(ctx->maps);
+ 	kfree(ctx->olaps);
+ 	kfree(ctx);
+@@ -1266,7 +1250,7 @@
+ }
+
+ static int fastrpc_invoke_send(struct fastrpc_invoke_ctx *ctx, u32 kernel,
+-			       u32 handle)
++			       u32 handle, struct completion *work)
+ {
+ 	struct fastrpc_channel_ctx *cctx = ctx->cctx;
+ 	struct fastrpc_user *fl = ctx->fl;
+@@ -1289,6 +1273,7 @@
+ 		return -EPIPE;
+ 	}
+ 	fastrpc_context_get(ctx);
++	ctx->waiter = work;
+ 	ctx->awaiting_reply = true;
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+
+@@ -1296,6 +1281,7 @@
+ 	if (ret) {
+ 		spin_lock_irqsave(&cctx->lock, flags);
+ 		claimed = fastrpc_context_claim_reply(ctx);
++		ctx->waiter = NULL;
+ 		spin_unlock_irqrestore(&cctx->lock, flags);
+ 		if (claimed)
+ 			fastrpc_context_put(ctx);
+@@ -1304,30 +1290,50 @@
+ 	return ret;
+ }
+
+-/* Continue the same request after a signal or system freeze. */
+-static struct fastrpc_invoke_ctx *
+-fastrpc_restore_interrupted(struct fastrpc_user *fl, u32 handle, u32 sc,
+-			    const struct fastrpc_invoke_args *args)
+-{
+-	struct fastrpc_invoke_ctx *ctx;
+-
+-	spin_lock(&fl->lock);
+-	list_for_each_entry(ctx, &fl->pending, node) {
+-		if (!ctx->interrupted || ctx->caller != task_pid(current) ||
+-		    ctx->sc != sc || ctx->msg.handle != handle ||
+-		    (ctx->nscalars && memcmp(ctx->args, args,
+-					    ctx->nscalars * sizeof(*args))))
+-			continue;
+-
+-		ctx->interrupted = false;
+-		spin_unlock(&fl->lock);
+-		return ctx;
+-	}
+-	spin_unlock(&fl->lock);
+-	return NULL;
+-}
+-
+-static bool fastrpc_poll_for_response(struct fastrpc_invoke_ctx *ctx)
++/* Called with the channel lock held by either the reply or removal path. */
++static void fastrpc_context_complete(struct fastrpc_invoke_ctx *ctx)
++{
++	if (ctx->waiter) {
++		complete(ctx->waiter);
++		ctx->waiter = NULL;
++	}
++}
++
++static int fastrpc_wait_for_response(struct fastrpc_invoke_ctx *ctx,
++				     struct completion *work, bool kernel)
++{
++	struct fastrpc_channel_ctx *cctx = ctx->cctx;
++	unsigned long flags;
++	int ret = 0;
++
++	if (kernel) {
++		if (!wait_for_completion_timeout(work, 10 * HZ))
++			ret = -ETIMEDOUT;
++	} else {
++		/*
++		 * The completion lives on the ioctl stack so removal can wake us
++		 * and reclaim the context while the task is frozen. Once sent, an
++		 * invocation must stay in this ioctl until completion or task exit.
++		 */
++		up_read(&cctx->device_lock);
++		ret = wait_for_completion_state(work, TASK_KILLABLE | TASK_FREEZABLE);
++		down_read(&cctx->device_lock);
++	}
++
++	spin_lock_irqsave(&cctx->lock, flags);
++	if (!kernel && cctx->stopping) {
++		/* Removal has detached the waiter and may have freed ctx. */
++		ret = -EPIPE;
++	} else {
++		ctx->waiter = NULL;
++	}
++	spin_unlock_irqrestore(&cctx->lock, flags);
++
++	return ret;
++}
++
++static bool fastrpc_poll_for_response(struct fastrpc_invoke_ctx *ctx,
++				      struct completion *work)
+ {
+ 	struct fastrpc_channel_ctx *cctx = ctx->cctx;
+ 	unsigned long flags;
+@@ -1336,7 +1342,7 @@
+ 	int ret;
+
+ 	ret = read_poll_timeout_atomic(READ_ONCE, val,
+-				       val == FASTRPC_POLL_RESPONSE || completion_done(&ctx->work),
++				       val == FASTRPC_POLL_RESPONSE || completion_done(work),
+ 				       1, FASTRPC_POLL_MAX_TIMEOUT_US, false, *ctx->poll_addr);
+ 	if (ret || val != FASTRPC_POLL_RESPONSE)
+ 		return false;
+@@ -1345,6 +1351,7 @@
+ 	spin_lock_irqsave(&cctx->lock, flags);
+ 	if (!cctx->stopping && fastrpc_context_claim_reply(ctx)) {
+ 		ctx->retval = 0;
++		ctx->waiter = NULL;
+ 		claimed = true;
+ 	}
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+@@ -1360,6 +1367,7 @@
+ 				   u32 handle, u32 sc,
+ 				   struct fastrpc_invoke_args *args)
+ {
++	DECLARE_COMPLETION_ONSTACK(work);
+ 	struct fastrpc_invoke_ctx *ctx;
+ 	int err;
+
+@@ -1373,13 +1381,7 @@
+ 		return -EPERM;
+ 	}
+
+-	if (!kernel) {
+-		ctx = fastrpc_restore_interrupted(fl, handle, sc, args);
+-		if (ctx)
+-			goto wait;
+-	}
+-
+-	ctx = fastrpc_context_alloc(fl, kernel, sc, args);
++	ctx = fastrpc_context_alloc(fl, sc, args);
+ 	if (IS_ERR(ctx))
+ 		return PTR_ERR(ctx);
+
+@@ -1389,24 +1391,16 @@
+ 		goto done;
+
+ 	dma_wmb(); /* Publish the invoke buffer to the DSP. */
+-	err = fastrpc_invoke_send(ctx, kernel, handle);
++	err = fastrpc_invoke_send(ctx, kernel, handle, &work);
+ 	if (err)
+ 		goto done;
+
+-wait:
+-	if (ctx->poll_addr && fastrpc_poll_for_response(ctx))
+-		goto completed;
+-	if (kernel) {
+-		if (!wait_for_completion_timeout(&ctx->work, 10 * HZ))
+-			return -ETIMEDOUT;
+-	} else if (wait_for_completion_interruptible(&ctx->work)) {
+-		spin_lock(&fl->lock);
+-		ctx->interrupted = !fatal_signal_pending(current);
+-		spin_unlock(&fl->lock);
+-		return -ERESTARTSYS;
+-	}
+-
+-completed:
++	if (!ctx->poll_addr || !fastrpc_poll_for_response(ctx, &work)) {
++		err = fastrpc_wait_for_response(ctx, &work, kernel);
++		if (err)
++			return err;
++	}
++
+ 	/*
+ 	 * A real reply clears awaiting_reply before complete(). Removal
+ 	 * leaves it set and blocks on device_lock until this caller exits.
+@@ -2743,7 +2737,7 @@
+ 	list_for_each_entry(ctx, &user->pending, node) {
+ 		if (ctx->awaiting_reply) {
+ 			ctx->retval = -EPIPE;
+-			complete(&ctx->work);
++			fastrpc_context_complete(ctx);
+ 		}
+ 	}
+ 	spin_unlock(&user->lock);
+@@ -2814,7 +2808,7 @@
+ 	}
+
+ 	ctx->retval = rsp->retval;
+-	complete(&ctx->work);
++	fastrpc_context_complete(ctx);
+
+ 	/*
+ 	 * The DMA buffer associated with the context cannot be freed in

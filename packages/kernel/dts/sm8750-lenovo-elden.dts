@@ -11,6 +11,7 @@
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/thermal/qcom,qmi-tmd.h>
 #include "sm8750.dtsi"
 #include "pm8550.dtsi"
 #define PMK8550VE_SID 8
@@ -26,6 +27,147 @@
 
 	/* Stock CPU/GPU thermal HAL junction limit: 105 C, 5 C hysteresis. */
 	thermal-zones {
+		/* Route NSP junction sensors to CDSP firmware cooling. */
+		nsphvx0-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphvx0_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphvx0_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HVX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphvx1-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphvx1_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphvx1_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HVX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphvx2-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphvx2_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphvx2_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HVX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphmx0-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphmx0_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphmx0_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HMX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphmx1-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphmx1_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphmx1_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HMX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphmx2-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphmx2_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphmx2_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HMX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		nsphmx3-thermal {
+			polling-delay-passive = <250>;
+
+			trips {
+				nsphmx3_passive: passive {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&nsphmx3_passive>;
+					cooling-device = <&remoteproc_cdsp QCOM_TMD_CDSP_SW_HMX
+						  0 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
 		cpu-0-0-0-thermal {
 			polling-delay-passive = <100>;
 

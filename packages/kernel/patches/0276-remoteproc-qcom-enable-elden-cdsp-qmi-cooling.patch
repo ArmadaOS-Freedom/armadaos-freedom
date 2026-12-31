@@ -1,0 +1,97 @@
+Subject: [PATCH] remoteproc: qcom: enable Elden CDSP QMI cooling
+
+Connect the four Elden CDSP endpoints on QMI instance 0x43 after
+registering remoteproc. Keep firmware startup independent of TMD
+availability and unregister the cooling devices before remoteproc
+removal.
+
+Elden's SM8750 CDSP uses the common SM8650 match in this tree. Check
+the board and CDSP compatibles before setting up the TMD client.
+
+Source: https://github.com/denialwm/linux-perpetua/commit/a51a250e3c70968b761ed40507667ce82ee0a738
+Source: https://github.com/denialwm/linux-perpetua/commit/7330fb76f99b2da2102501949c8eb921ed9ee794
+
+diff --git a/drivers/remoteproc/Kconfig b/drivers/remoteproc/Kconfig
+--- a/drivers/remoteproc/Kconfig
++++ b/drivers/remoteproc/Kconfig
+@@ -228,6 +228,7 @@
+ 	select QCOM_PIL_INFO
+ 	select QCOM_MDT_LOADER
+ 	select QCOM_Q6V5_COMMON
++	select QCOM_QMI_TMD if NET && THERMAL_OF
+ 	select QCOM_RPROC_COMMON
+ 	select QCOM_SCM
+ 	help
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -29,8 +29,11 @@
+ #include <linux/regulator/consumer.h>
+ #include <linux/remoteproc.h>
+ #include <linux/soc/qcom/mdt_loader.h>
++#include <linux/soc/qcom/qmi_tmd.h>
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
++
++#include <dt-bindings/thermal/qcom,qmi-tmd.h>
+ 
+ #include <linux/suspend.h>
+ #include <trace/events/power.h>
+@@ -127,6 +130,7 @@
+ 
+ 	struct qcom_scm_pas_context *pas_ctx;
+ 	struct qcom_scm_pas_context *dtb_pas_ctx;
++	struct qmi_tmd_client *tmd;
+ 
+ 	struct icc_path *boot_path;
+ 	struct regmap *dstate;
+@@ -1156,6 +1160,31 @@
+ 	}
+ }
+ 
++static void qcom_pas_register_elden_tmd(struct qcom_pas *pas)
++{
++	static const char * const names[] = {
++		[QCOM_TMD_CDSP_SW] = "cdsp_sw",
++		[QCOM_TMD_CDSP_SW_HVX] = "cdsp_sw_hvx",
++		[QCOM_TMD_CDSP_SW_HMX] = "cdsp_sw_hmx",
++		[QCOM_TMD_CDSP_HW] = "cdsp_hw",
++	};
++	struct qmi_tmd_client *tmd;
++
++	if (!IS_REACHABLE(CONFIG_QCOM_QMI_TMD) ||
++	    !of_machine_is_compatible("lenovo,elden") ||
++	    !of_device_is_compatible(pas->dev->of_node, "qcom,sm8750-cdsp-pas") ||
++	    !of_property_read_bool(pas->dev->of_node, "#cooling-cells"))
++		return;
++
++	tmd = qmi_tmd_init(pas->dev, 0x43, names, ARRAY_SIZE(names));
++	if (IS_ERR(tmd)) {
++		dev_warn(pas->dev, "CDSP thermal mitigation unavailable: %pe\n", tmd);
++		return;
++	}
++
++	pas->tmd = tmd;
++}
++
+ static int qcom_pas_probe(struct platform_device *pdev)
+ {
+ 	const struct qcom_pas_data *desc;
+@@ -1292,6 +1321,7 @@
+ 	if (ret)
+ 		goto remove_ssr_sysmon;
+ 
++	qcom_pas_register_elden_tmd(pas);
+ 	soccp_debug_init(pas);
+ 	return 0;
+ 
+@@ -1321,6 +1351,9 @@
+ 		device_remove_file(pas->dev, &dev_attr_soccp_handshake);
+ 		soccp_trace(pas, false);
+ 	}
++	if (IS_REACHABLE(CONFIG_QCOM_QMI_TMD) && pas->tmd)
++		qmi_tmd_exit(pas->tmd);
++
+ 	rproc_del(pas->rproc);
+ 
+ 	qcom_q6v5_deinit(&pas->q6v5);

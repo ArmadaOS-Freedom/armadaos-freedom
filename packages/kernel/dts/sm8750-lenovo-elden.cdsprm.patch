@@ -1,0 +1,29 @@
+Subject: [PATCH] arm64: dts: qcom: describe Elden CDSP resource manager
+
+Describe the stock CDSP GLINK resource manager and its bounded CPU
+latency requests. The selected Lenovo Android base DT contains the
+receive intents and QoS values, which are unchanged by the overlay.
+
+---
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-elden.dts
+@@ -2001,6 +2001,18 @@
+ 	status = "okay";
+ 
+ 	glink-edge {
++		cdsp-resource-manager {
++			compatible = "qcom,msm-cdsprm-rpmsg";
++			qcom,glink-channels = "cdsprmglink-apps-dsp";
++			qcom,intents = <32 12>, <3840 12>;
++
++			resource-manager {
++				compatible = "qcom,msm-cdsp-rm";
++				qcom,qos-cores = <0 1>;
++				qcom,qos-latency-us = <70>;
++				qcom,qos-maxhold-ms = <20>;
++			};
++		};
+ 		fastrpc {
+ 			/* Elden preserves boot SMMU mappings and needs exact SIDs.
+ 			 * Assign the overlapping 0x0c2e to bank 14 only.
