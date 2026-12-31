@@ -1,0 +1,92 @@
+From: Kettle Linux
+Subject: [PATCH] wifi: ath12k: MAC buffer ring back to 2048 entries
+
+Upstream 58aeb412495a ("wifi: ath12k: change MAC buffer ring size to
+4096", 7.3) doubled the per-MAC RX buffer ring. On the KONKR Pocket FIT
+Elite's WCN7860 the link dies within about a minute of sustained
+download: "failed to flush transmit queue, data pkts pending 1", then
+every WPA 4-way handshake times out until the module reloads. A bisect
+of the 7.2..7.3-rc7 ath12k commits (5-minute download + scan stress per
+step) found this commit, and 7.3-rc7's ath12k with only this line
+reverted holds. Go back to 2048, the size 7.2 used. (Rebased onto 7.3.2+, where
+DP_RXDMA_BUF_RING_SIZE became the per-memory-profile ath12k_dp_rxdma_buf_ring_size().)
+
+---
+ drivers/net/wireless/ath/ath12k/dp.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath12k/dp.h
+index 108e27dd5797..b74855ef46f9 100644
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -211,7 +211,7 @@ struct ath12k_pdev_dp {
+ #define DP_REO_EXCEPTION_RING_SIZE	128
+ #define DP_REO_CMD_RING_SIZE		256
+ #define DP_REO_STATUS_RING_SIZE		2048
+-#define DP_RX_MAC_BUF_RING_SIZE		4096
++#define DP_RX_MAC_BUF_RING_SIZE		2048
+ #define DP_RXDMA_REFILL_RING_SIZE	2048
+ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
+ #define DP_RXDMA_MON_STATUS_RING_SIZE	1024
+
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Sat, 26 Sep 2026 05:50:16 +0000
+Subject: [PATCH] wifi: ath12k: restore missing RX buffers and recycle partial reaps
+
+Rebase the shared RX fixes from TB323FU patch 0113 onto Linux 7.4.
+Return descriptors even when a batch has no complete MSDU. Recover
+deficits from earlier allocation or DMA mapping failures while holding
+the ring lock. Keep the Baldur watchdog and panic policy separate.
+
+Source: joonhoekim/tb323fu-linux 11a25bf89b65fff48112a91a0b25bc247e7736d8
+---
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -111,6 +111,20 @@
+ 						       num_remain);
+ 		spin_unlock_bh(&dp->rx_desc_lock);
+ 		num_remain = req_entries;
++	} else if (num_free - req_entries > rx_ring->bufs_max / 8) {
++		/* Also make up for buffers that were never posted back
++		 * (allocation or mapping failure, a dropped descriptor).
++		 */
++		LIST_HEAD(extra);
++		size_t n;
++
++		spin_lock_bh(&dp->rx_desc_lock);
++		n = ath12k_dp_list_cut_nodes(&extra, &dp->rx_desc_free_list,
++					     num_free - req_entries);
++		spin_unlock_bh(&dp->rx_desc_lock);
++		list_splice_tail(&extra, used_list);
++		req_entries += n;
++		num_remain = req_entries;
+ 	}
+ 
+ 	while (num_remain > 0) {
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -801,9 +801,9 @@
+ 
+ 	spin_unlock_bh(&srng->lock);
+ 
+-	if (!total_msdu_reaped)
+-		goto exit;
+-
++	/* Post the reaped buffers back even if no complete MSDU was reaped,
++	 * or they are lost.
++	 */
+ 	for (device_id = 0; device_id < ATH12K_MAX_DEVICES; device_id++) {
+ 		if (!num_buffs_reaped[device_id])
+ 			continue;
+@@ -816,4 +816,9 @@
+ 					    num_buffs_reaped[device_id]);
+ 	}
++
++	if (!total_msdu_reaped) {
++		__skb_queue_purge(&msdu_list);
++		goto exit;
++	}
+ 
+ 	ath12k_wifi7_dp_rx_process_received_packets(dp, napi, &msdu_list,

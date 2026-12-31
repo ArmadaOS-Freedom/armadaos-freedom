@@ -1,0 +1,15 @@
+# Shared SM8850 display, PCIe, USB and UFS fixes used by Wuji.
+../../patches/0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
+../../patches/0169-arm64-dts-qcom-kaanapali-add-the-second-DSI-controll.patch
+../../patches/0172-iommu-arm-smmu-qcom-kaanapali-MDSS-identity-domain.patch
+../../patches/0181-drm-msm-kaanapali-dpu-int2-domain.patch
+7.4/0192-clk-qcom-gcc-kaanapali-retain-usb-gdscs.patch
+7.4/0196-firmware-devfreq-kaanapali-memlat.patch
+../../patches/0212-clk-qcom-kaanapali-force-pcie-pipe-memory.patch
+../../patches/0212a-clk-qcom-kaanapali-force-ufs-axi-memory.patch
+../../patches/0221b-arm64-dts-qcom-kaanapali-qmp-dp-mode-switch.patch
+7.4/0221c-usb-dwc3-qcom-restore-utmi-pipe-clock.patch
+../../patches/0221d-dt-bindings-usb-qcom-dwc3-mode-switch.patch
+7.4/0221e-usb-dwc3-qcom-dp-only-utmi-pipe-clock.patch
+../../patches/0222-arm64-dts-qcom-kaanapali-describe-ufs-mcq.patch
+7.4/0225-drm-msm-sm8850-output-lut.patch

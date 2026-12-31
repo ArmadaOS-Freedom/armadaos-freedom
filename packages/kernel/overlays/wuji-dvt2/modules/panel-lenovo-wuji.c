@@ -8,12 +8,15 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
+#include <linux/version.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/drm_atomic_state_helper.h>
 #include <drm/drm_bridge.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
+#include <drm/drm_of.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 #include <video/mipi_display.h>
@@ -134,6 +137,11 @@ static void wuji_bridge_destroy(struct drm_bridge *bridge)
 static const struct drm_bridge_funcs wuji_mode_bridge_funcs = {
 	.destroy = wuji_bridge_destroy,
 	.attach = wuji_bridge_attach,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+#endif
 	.mode_valid = wuji_bridge_mode_valid,
 	.mode_set = wuji_bridge_mode_set,
 };
@@ -353,7 +361,11 @@ static int wuji_probe(struct mipi_dsi_device *dsi)
 	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
 	if (IS_ERR(ctx->reset))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset), "Missing panel reset\n");
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
+#else
 	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
+#endif
 	if (ret == -ENOENT)
 		ctx->orientation = DRM_MODE_PANEL_ORIENTATION_NORMAL;
 	else if (ret)

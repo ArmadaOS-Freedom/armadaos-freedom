@@ -19,6 +19,11 @@ TB324ZC. The image, initramfs, update manifest and signed ARMADA_BOOT seed
 use that same profile. The normal boot follows the graphical default. The
 universal package supports installation, but not offline upgrade, on Wuji.
 
+Set `KERNEL_VERSION=7.4` in the command above for a TB324ZC development build.
+The shared package defaults to 7.2.6 until all four tablet patch queues are
+available. The Wuji `7.4/sm8850.series` supplies the SoC fixes when the Baldur
+queue is absent.
+
 The DVT2 touch node `lenovo,tb324zc-gt9976n` registers one 10-slot touchscreen.
 The SPI driver decodes the GT9976N THP4 grid from boot. When an owner provides
 the verified stock runtime and decoder, `armada-wuji-touch.service` uses the
