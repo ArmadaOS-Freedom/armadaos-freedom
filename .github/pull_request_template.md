@@ -17,6 +17,6 @@ Fixes #
      AI tools must run the eight checks in AGENTS.md and recheck fixes before human review.
      调整目录时说明文件归属。新增顶层目录请说明理由和维护者批准情况，迁移时说明如何核对旧路径。
      Explain placement changes. For new top-level directories, give the rationale and maintainer approval. For moves or renames, report how you checked references to the old paths.
-     发布前核对摘要和署名，保留原作者和来源，不加 AI 落款。检查补丁、日志和截图是否已脱敏。
-     Verify the summary and author credits. Preserve sources, omit AI signatures and redact patches, logs and screenshots.
+     发布前核对摘要和署名，保留原作者、来源和上游补丁已有的尾注。新写的内容不加 AI 落款。检查补丁、日志和截图是否已脱敏。
+     Verify the summary and author credits. Preserve sources and existing upstream patch trailers. Omit new AI signatures and redact patches, logs and screenshots.
      https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md -->

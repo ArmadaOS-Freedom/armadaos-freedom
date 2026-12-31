@@ -8,7 +8,7 @@ Before human review, commit, push or publication, inspect the full proposed diff
 2. Update existing docs. Remove duplicates, work logs and unconfirmed claims.
 3. Tie checks to real failure modes. Preserve safeguards and visible errors. Avoid redundant gates and silent failures.
 4. Reuse existing code. Avoid speculative abstractions, dependencies, options and unrelated refactoring.
-5. Keep commits focused and descriptive. Preserve human authors, upstream credit, sign-offs and licenses. Omit tool prefixes and AI signatures. Answer explicit usage fields separately.
+5. Keep commits focused and descriptive. Preserve human authors, upstream credit, sign-offs and licenses. Retain existing trailers in imported or backported upstream patches. Omit unrelated tool prefixes and new AI signatures. Answer explicit usage fields separately.
 6. Keep comments that explain constraints and trade-offs. Remove narration of obvious code.
 7. Redact secrets, device identifiers, private paths and addresses from patches, posts, logs and screenshots. Preserve useful evidence.
 8. Follow nearby files’ placement and naming. Avoid duplicate trees and redundant nesting. Before adding a top-level directory, explain why existing paths do not fit and get explicit maintainer approval. After moves or renames, check old paths, build inputs, packaging and links.
