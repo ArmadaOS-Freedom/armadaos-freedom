@@ -1,0 +1,16 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        先搜索已有回答。日志和截图请遮盖账号、密钥、设备序列号和内网信息。解决后请标记有效回答。
+        Search existing answers first. Redact accounts, secrets, serial numbers and private network details. Mark the answer that works.
+  - type: textarea
+    attributes:
+      label: 问题与环境 / Question and environment
+      description: 想完成什么？请注明相关机型、系统和内核版本。What are you trying to do? Include relevant device, OS and kernel versions.
+  - type: textarea
+    attributes:
+      label: 已尝试的方法 / What you tried
+      description: 在哪一步遇到什么现象？Where did you get stuck and what happened?

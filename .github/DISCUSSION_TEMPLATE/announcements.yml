@@ -1,0 +1,16 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        发布前请核对版本、公开链接和实际影响，移除内部信息。
+        Verify versions, public links and actual impact. Remove internal details before posting.
+  - type: textarea
+    attributes:
+      label: 变化与影响 / Changes and impact
+      description: 何时生效，影响哪些用户、设备或版本？When does this take effect and who is affected?
+  - type: textarea
+    attributes:
+      label: 用户操作与参考 / Actions and references
+      description: 说明用户需要做什么，附公告依据或发布链接。Explain any action needed and link the source or release.

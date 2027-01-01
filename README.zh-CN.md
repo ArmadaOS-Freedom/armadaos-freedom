@@ -151,7 +151,7 @@ $ git commit -m "Update Freedom Control"
 
 ## 交流与反馈
 
-问题反馈与功能建议请提交到 [Issues](https://github.com/ArmadaOS-Freedom/armadaos-freedom/issues)，附上设备型号、系统与内核版本、复现步骤及相关日志。
+使用求助、想法交流和成果展示请前往[讨论区](https://github.com/ArmadaOS-Freedom/armadaos-freedom/discussions)。问题反馈、功能建议和新机型适配请使用 [Issues](https://github.com/ArmadaOS-Freedom/armadaos-freedom/issues/new/choose)。发帖或提交 PR 前请阅读[贡献指南](CONTRIBUTING.zh-CN.md)。
 
 - **中文交流**：[单翼的哔哩哔哩](https://space.bilibili.com/258786)，查看项目动态、使用教程与演示。
 - **QQ 粉丝大群**：487945399
