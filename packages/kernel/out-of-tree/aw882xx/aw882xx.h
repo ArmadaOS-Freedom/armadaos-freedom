@@ -184,8 +184,9 @@ struct aw882xx {
 	const char *acf_name;	/* ACF file to request: DT firmware-name, else ACF_BIN_NAME */
 	unsigned char sync_load;	/* sync load fw */
 
-	int reset_gpio;
-	int irq_gpio;
+	struct gpio_desc *reset_gpio;
+	struct gpio_desc *irq_gpio;
+	int irq;
 	unsigned char fw_status;
 	unsigned char fw_retry_cnt;
 	unsigned char rw_reg_addr;	/* rw attr node store read addr */

@@ -3,6 +3,13 @@ description: "报告使用问题。Report a problem."
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        请先搜索已有问题。日志和截图只附相关部分，遮盖凭据、设备序列号、本机路径和内网地址。
+        Search existing issues first. Share relevant excerpts only. Redact credentials, serial numbers, local paths and internal addresses.
   - type: input
     id: hardware
     attributes:
@@ -23,7 +30,7 @@ body:
     id: description
     attributes:
       label: 问题描述 / Problem
-      description: 说明问题和复现步骤，可附截图或日志。Describe the problem and steps to reproduce; attach screenshots or logs if available.
+      description: 说明内核版本、复现步骤、预期和实际结果。若为回归，请注明最后正常的版本。Include kernel version, steps, expected and actual results, and last working version if known.
     validations:
       required: true
 

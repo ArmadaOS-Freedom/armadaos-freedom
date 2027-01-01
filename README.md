@@ -60,7 +60,7 @@ In Gaming Mode, update or repair **Decky Loader** from Freedom's system update p
 
 ## Device support
 
-Current work covers Lenovo Legion Y700 Gen 4, Y700 Gen 5, and Xiaoxin Pad Pro GT. They share the Linux **7.2.6** kernel, with separate device trees, boot payloads and hardware configuration for each model. Check the matching guide for installation requirements, available features, and known issues.
+Current work covers Lenovo Legion Y700 Gen 4, Y700 Gen 5, and Xiaoxin Pad Pro GT. They share the [Linux kernel package](packages/kernel/PATCHES.md), with separate device trees, boot payloads and hardware configuration for each model. Check the matching guide for installation requirements, available features, and known issues.
 
 | Device | Model / SoC | Documentation | Known issues |
 |---|---|---|---|
@@ -177,7 +177,7 @@ The supported models share the [kShimC launcher sources](devices/lenovo-tb323fu/
 
 ## Community and feedback
 
-Report bugs and feature requests through [Issues](https://github.com/ArmadaOS-Freedom/armadaos-freedom/issues), with your device model, system and kernel versions, steps to reproduce the problem, and relevant logs.
+Use [Discussions](https://github.com/ArmadaOS-Freedom/armadaos-freedom/discussions) for questions, ideas and demos. Report bugs, request features or propose device support through [Issues](https://github.com/ArmadaOS-Freedom/armadaos-freedom/issues/new/choose). See the [contribution guide](CONTRIBUTING.md) before posting or submitting a PR.
 
 - **Chinese-speaking community**: [Danyi's Bilibili channel](https://space.bilibili.com/258786) for updates, tutorials and demos.
 - **Main QQ fan group**: 487945399

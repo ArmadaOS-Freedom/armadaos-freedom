@@ -3,10 +3,17 @@ description: "提出功能建议；新机型请用“新机型适配”。Sugges
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        先搜索已有建议。初步想法可在 Discussions 的 Ideas 分类讨论。示例和截图请先脱敏。
+        Search existing requests first. Explore early ideas in Discussions under Ideas. Redact private details from examples and screenshots.
   - type: textarea
     id: description
     attributes:
       label: 功能建议 / Suggestion
-      description: 想解决什么问题，希望怎么改？What problem would this solve, and what change do you suggest?
+      description: 谁在什么场景遇到困难？希望如何改进，怎样验证？Who needs this, what should change and how can it be verified?
     validations:
       required: true

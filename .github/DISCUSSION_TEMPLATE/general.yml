@@ -1,0 +1,12 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        使用求助请选择 Q&A。发帖和回复请区分实测与推测，移除私人信息。
+        Use Q&A for support. Separate observations from hypotheses and remove private information from posts and replies.
+  - type: textarea
+    attributes:
+      label: 讨论主题 / Topic
+      description: 简述背景和希望大家讨论的问题。Give context and a specific question for the community.
