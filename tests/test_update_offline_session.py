@@ -589,6 +589,24 @@ class OfflineSessionStoreTest(unittest.TestCase):
         (repo / "config").write_text("[core]\nrepo_version=1\n")
         return root
 
+    def test_signed_mixed_package_preflight_requires_local_target(self):
+        base = self.tmp / "preflight-mixed" / "offline"
+        store = self._preflight_store(base)
+        self._preflight_guards()
+        root = self._preflight_root("preflight-mixed")
+        for model in ("TB322FC", "TB323FU"):
+            pkg = fixture._mixed_offline_package((model, "TB999XX"))
+            pkg["minimumUpdaterVersion"] = "0.8.0"
+            doc = json.dumps(pkg).encode()
+            sig = release._sign_bytes(doc, self.priv_key)
+            if model == "TB322FC":
+                result = store.preflight(doc, sig, sysroot_path=root)
+                self.assertEqual(result["phase"], "preflight_passed")
+            else:
+                with self.assertRaisesRegex(fixture.PackageError, "model is not supported"):
+                    store.preflight(doc, sig, sysroot_path=root)
+        self.assertFalse(base.exists())
+
     def test_preflight_success_leaves_no_state(self):
         doc, sig, _data = self._signed_package()
         base = self.tmp / "preflight-ok" / "offline"
@@ -628,6 +646,19 @@ class OfflineSessionStoreTest(unittest.TestCase):
         self.assertEqual(result["recoveryDescriptorVersion"], 1)
         self.assertTrue(result["recoveryMigrationRequired"])
         self.assertFalse(base.exists())
+
+    def test_begin_requires_local_disk_capsule_before_storage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "sessions"
+            store = self._store(base)
+            physical = dict(self._inspect()(), bootSource="armada_boot",
+                            actualSlot=None, inactiveSlot=None)
+            doc, sig, _ = self._signed_package()
+            with mock.patch.object(store, "_inspect", return_value=physical):
+                with self.assertRaisesRegex(offline_session.OfflineSessionError,
+                                            "lacks ARMADA_BOOT materials"):
+                    store.begin(doc, sig)
+            self.assertFalse(base.exists())
 
     def test_armada_boot_only_model_on_a_raw_boot_is_refused_before_a_session(self):
         # TB710FU updates only through ARMADA_BOOT: a raw A/B report passes neither preflight

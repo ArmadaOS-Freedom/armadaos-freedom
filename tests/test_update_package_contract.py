@@ -1,5 +1,6 @@
 """Tests for signed Freedom package and split-media descriptor validation."""
 
+import base64
 import sys
 import unittest
 from copy import deepcopy
@@ -99,6 +100,32 @@ def _mixed_offline_package(models=("TB322FC", "TB323FU", "TB710FU")):
 
 
 class PackageContractTests(unittest.TestCase):
+    def test_future_companion_is_never_a_target(self):
+        pkg = _mixed_offline_package(("TB322FC", "TB999XX"))
+        pkg["files"].append(_file_record("recovery/future.json", "manifest", 512, 54))
+        pkg["recoveryManifests"] = {"TB999XX": "recovery/future.json"}
+        pkg["armadaBootCapsules"] = {"TB999XX": {
+            name: base64.b64encode(bytes(size)).decode()
+            for name, size in (("board.dtb", 64), ("manifest.bin", 160), ("manifest.sig", 72))
+        }}
+        require_operation(pkg, "TB322FC", "offline-upgrade", updater_version="1.0.0")
+        for operation in pkg["operations"]:
+            with self.assertRaises(PackageError):
+                require_operation(pkg, "TB999XX", operation, updater_version="1.0.0")
+        with self.assertRaises(PackageError):
+            require_operation(pkg, "TB323FU", "offline-upgrade", updater_version="1.0.0")
+        for bad in ("TB999XX", "bad/id", ""):
+            with self.assertRaises(PackageError):
+                validate_package(_mixed_offline_package((bad,)))
+        for path in ("bundle.json", "missing.json", "manifests/tb999xx.json"):
+            broken = deepcopy(pkg)
+            broken["modelManifests"]["TB322FC"] = path
+            with self.assertRaises(PackageError):
+                validate_package(broken)
+        del pkg["modelManifests"]["TB322FC"]
+        with self.assertRaises(PackageError):
+            validate_package(pkg)
+
     def test_valid_single_and_deep_copy(self):
         pkg = _base_package()
         validated = validate_package(pkg)
