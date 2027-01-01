@@ -23,9 +23,9 @@ from the number of DSC slices packed into each packet.
  drivers/gpu/drm/msm/dsi/dsi_host.c | 28 +-
  drivers/gpu/drm/panel/Kconfig | 16 +
  drivers/gpu/drm/panel/Makefile | 1 +
- drivers/gpu/drm/panel/panel-novatek-nt36536.c | 605 +
+ drivers/gpu/drm/panel/panel-novatek-nt36536.c | 662 +
  include/drm/drm_mipi_dsi.h | 2 +
- 5 files changed, 637 insertions(+), 15 deletions(-)
+ 5 files changed, 694 insertions(+), 15 deletions(-)
 ---
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
@@ -133,10 +133,10 @@ index c2c5cf817116..21a5bdca988a 100644
  obj-$(CONFIG_DRM_PANEL_NOVATEK_NT37700F) += panel-novatek-nt37700f.o
 diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36536.c b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
 new file mode 100644
-index 000000000000..c8dcc4305c5a
+index 000000000000..55ab198d5cd0
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
-@@ -0,0 +1,605 @@
+@@ -0,0 +1,662 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Novatek NT36536 DriverIC panels driver
@@ -171,6 +171,7 @@ index 000000000000..c8dcc4305c5a
 +	struct drm_dsc_config dsc;
 +	struct gpio_desc *reset_gpio;
 +	struct regulator_bulk_data *supplies;
++	unsigned int num_enabled;
 +	struct backlight_device *backlight;
 +	enum drm_panel_orientation orientation;
 +};
@@ -192,10 +193,16 @@ index 000000000000..c8dcc4305c5a
 +	bool has_dcs_backlight;
 +};
 +
++enum novatek_supply {
++	NOVATEK_VDDIO,
++	NOVATEK_VSP,
++	NOVATEK_VSN,
++};
++
 +static const struct regulator_bulk_data novatek_supplies[] = {
-+	{ .supply = "vddio" },
-+	{ .supply = "vsp" },
-+	{ .supply = "vsn" },
++	[NOVATEK_VDDIO] = { .supply = "vddio" },
++	[NOVATEK_VSP] = { .supply = "vsp" },
++	[NOVATEK_VSN] = { .supply = "vsn" },
 +};
 +
 +static inline struct novatek *to_novatek(struct drm_panel *panel)
@@ -209,6 +216,57 @@ index 000000000000..c8dcc4305c5a
 +	 * each write to DSI1 before triggering the DSI0 broadcast master.
 +	 */
 +	return ctx->dsi[0];
++}
++
++static void novatek_power_off(struct novatek *ctx)
++{
++	struct regulator_bulk_data *supply;
++	int ret;
++
++	/* Keep the positive rail up if disabling the negative rail fails. */
++	while (ctx->num_enabled) {
++		supply = &ctx->supplies[ctx->num_enabled - 1];
++		ret = regulator_disable(supply->consumer);
++		if (ret) {
++			dev_err(ctx->panel.dev, "Failed to disable %s: %d\n",
++				supply->supply, ret);
++			return;
++		}
++		if (--ctx->num_enabled == NOVATEK_VSN)
++			msleep(5);
++	}
++}
++
++static int novatek_power_on(struct novatek *ctx)
++{
++	struct regulator_bulk_data *supply;
++	int ret;
++
++	/* Elden dsi_panel_power_on() and bias_enable() require serial enables. */
++	while (ctx->num_enabled < ARRAY_SIZE(novatek_supplies)) {
++		supply = &ctx->supplies[ctx->num_enabled];
++		ret = regulator_enable(supply->consumer);
++		if (ret) {
++			dev_err(ctx->panel.dev, "Failed to enable %s: %d\n",
++				supply->supply, ret);
++			novatek_power_off(ctx);
++			return ret;
++		}
++
++		switch (ctx->num_enabled++) {
++		case NOVATEK_VDDIO:
++			usleep_range(2000, 2100);
++			break;
++		case NOVATEK_VSP:
++			msleep(5);
++			break;
++		case NOVATEK_VSN:
++			usleep_range(5000, 5100);
++			break;
++		}
++	}
++
++	return 0;
 +}
 +
 +static void novatek_reset(struct novatek *ctx)
@@ -232,8 +290,7 @@ index 000000000000..c8dcc4305c5a
 +	struct device *dev = &dsi->dev;
 +	int ret;
 +
-+	ret = regulator_bulk_enable(ARRAY_SIZE(novatek_supplies),
-+				    ctx->supplies);
++	ret = novatek_power_on(ctx);
 +	if (ret < 0)
 +		return ret;
 +
@@ -263,7 +320,7 @@ index 000000000000..c8dcc4305c5a
 +
 +power_off:
 +	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-+	regulator_bulk_disable(ARRAY_SIZE(novatek_supplies), ctx->supplies);
++	novatek_power_off(ctx);
 +	return ret;
 +}
 +
@@ -319,7 +376,7 @@ index 000000000000..c8dcc4305c5a
 +		msleep(85);
 +	}
 +	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-+	regulator_bulk_disable(ARRAY_SIZE(novatek_supplies), ctx->supplies);
++	novatek_power_off(ctx);
 +
 +	return 0;
 +}

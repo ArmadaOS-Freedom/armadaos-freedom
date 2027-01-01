@@ -865,7 +865,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0141-drm-panel-add-nt36536-and-dsc-packet-support.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
   upstream: unknown
-  notes: NT36536 panel plus an opt-in DSC packet flag and its host handling. The CSOT PP8807HB1-1 init sequence keeps the Elden stock 3K panel table's DCS long-write format for single-parameter writes. On Elden the panel driver owns the external backlight so the DCS off commands precede blanking by 15 ms, with another 85 ms before reset. The local panel-orientation addition reads the DT rotation and exposes it through drm_panel get_orientation. A missing rotation retains the DRM helper's unknown-orientation result; Elden explicitly supplies 270 degrees.
+  notes: NT36536 panel plus an opt-in DSC packet flag and its host handling. The CSOT PP8807HB1-1 init sequence keeps the Elden stock 3K panel table's DCS long-write format for single-parameter writes. On Elden the panel driver owns the external backlight so the DCS off commands precede blanking by 15 ms, with another 85 ms before reset. Elden follows ZUXOS 1.5.10.259 msm_drm.ko dsi_panel_power_on and bias_enable: enable VDDIO, wait 2 ms, enable VSP, wait 5 ms, enable VSN and wait 5 ms before reset. Release VSN 5 ms before VSP. The local panel-orientation addition reads the DT rotation and exposes it through drm_panel get_orientation. A missing rotation retains the DRM helper's unknown-orientation result; Elden explicitly supplies 270 degrees.
 - `patches/0142-drm-msm-elden-dsc12-10bpc.patch`
   source: https://github.com/h0cheung/tb322fc-linux-kernel/commit/6f97250ead155fc3b980856323e99a4623dae73d
   upstream: unknown
@@ -895,7 +895,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Extracts only the `cci0`, `cci1`, and `camss` nodes under `&soc` with one indentation normalization; it closes the labels the board DTS references and does not imply camera support.
 - `dts/sm8750-lenovo-elden.dts.patch`
   source: armada
-  notes: Runtime RAM and simplefb template; disables the unverified fixed reservations and enables the runtime SMMU preserved-mapping handoff from `0146`. The panel node also reports rotation 270 for the fixed landscape-right startup profile. Iris additionally selects the signed firmware from the same device's Android vendor_a (ZUXOS_1.5.10.259_260611_PRC), SHA-256 9f6352d526f39bc3f25b6d670ba9f4a18ebd9dea57e043683b70a301e22ee6c7.
+  notes: Runtime RAM and simplefb template; disables the unverified fixed reservations and enables the runtime SMMU preserved-mapping handoff from `0146`. The VSP and VSN regulators retain boot-on but drop always-on so the panel can cycle bias without switching off VDDIO. The panel node also reports rotation 270 for the fixed landscape-right startup profile. Iris additionally selects the signed firmware from the same device's Android vendor_a (ZUXOS_1.5.10.259_260611_PRC), SHA-256 9f6352d526f39bc3f25b6d670ba9f4a18ebd9dea57e043683b70a301e22ee6c7.
 - `dts/sm8750-lenovo-elden.haptics.patch`
   source: armada
   upstream: local
