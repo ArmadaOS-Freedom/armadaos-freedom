@@ -1,0 +1,108 @@
+From: danyi <mydanyi@qq.com>
+Subject: [PATCH] usb: typec: drain mux callbacks before releasing the provider
+
+A consumer can hold a mux after its provider has gone away. Serialize
+callback admission with unregister and keep the module reference valid
+without dereferencing the unbound parent. Detach the DWC3 mux even
+when the controller cannot resume.
+---
+diff --git a/drivers/usb/typec/mux.h b/drivers/usb/typec/mux.h
+--- a/drivers/usb/typec/mux.h
++++ b/drivers/usb/typec/mux.h
+@@ -12,6 +12,7 @@
+ 
+ struct typec_mux_dev {
+ 	struct device dev;
++	struct module *owner;
+ 	typec_mux_set_fn_t set;
+ };
+ 
+diff --git a/drivers/usb/typec/mux.c b/drivers/usb/typec/mux.c
+--- a/drivers/usb/typec/mux.c
++++ b/drivers/usb/typec/mux.c
+@@ -347,7 +347,11 @@
+ 	}
+ 
+ 	for (i = 0; i < count; i++) {
+-		WARN_ON(!try_module_get(mux_devs[i]->dev.parent->driver->owner));
++		guard(device)(&mux_devs[i]->dev);
++		if (!mux_devs[i]->set || !try_module_get(mux_devs[i]->owner)) {
++			err = -EPROBE_DEFER;
++			goto put_mux_devs;
++		}
+ 		mux->mux_devs[i] = mux_devs[i];
+ 	}
+ 
+@@ -357,6 +361,8 @@
+ 
+ put_mux_devs:
+ 	for (i = 0; i < count; i++) {
++		if (mux->mux_devs[i])
++			module_put(mux_devs[i]->owner);
+ 		if (!IS_ERR(mux_devs[i]))
+ 			put_device(&mux_devs[i]->dev);
+ 	}
+@@ -383,7 +389,7 @@
+ 
+ 	for (i = 0; i < mux->num_mux_devs; i++) {
+ 		mux_dev = mux->mux_devs[i];
+-		module_put(mux_dev->dev.parent->driver->owner);
++		module_put(mux_dev->owner);
+ 		put_device(&mux_dev->dev);
+ 	}
+ 	kfree(mux);
+@@ -402,6 +408,9 @@
+ 	for (i = 0; i < mux->num_mux_devs; i++) {
+ 		mux_dev = mux->mux_devs[i];
+ 
++		guard(device)(&mux_dev->dev);
++		if (!mux_dev->set)
++			return -ENODEV;
+ 		ret = mux_dev->set(mux_dev, state);
+ 		if (ret && ret != -EOPNOTSUPP)
+ 			return ret;
+@@ -444,6 +453,8 @@
+ 	if (!mux_dev)
+ 		return ERR_PTR(-ENOMEM);
+ 
++	/* A consumer can drop its reference after the provider unbinds. */
++	mux_dev->owner = parent->driver ? parent->driver->owner : NULL;
+ 	mux_dev->set = desc->set;
+ 
+ 	device_initialize(&mux_dev->dev);
+@@ -477,8 +488,13 @@
+  */
+ void typec_mux_unregister(struct typec_mux_dev *mux_dev)
+ {
+-	if (!IS_ERR_OR_NULL(mux_dev))
+-		device_unregister(&mux_dev->dev);
++	if (IS_ERR_OR_NULL(mux_dev))
++		return;
++
++	/* Drain in-flight callbacks and reject calls through retained handles. */
++	scoped_guard(device, &mux_dev->dev)
++		mux_dev->set = NULL;
++	device_unregister(&mux_dev->dev);
+ }
+ EXPORT_SYMBOL_GPL(typec_mux_unregister);
+ 
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -831,13 +831,12 @@
+ 	struct dwc3 *dwc = platform_get_drvdata(pdev);
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+ 
++	typec_mux_unregister(qcom->mux);
++	qcom->mux = NULL;
++
+ 	if (pm_runtime_resume_and_get(qcom->dev) < 0)
+ 		return;
+ 
+-	if (qcom->mux) {
+-		dwc3_qcom_defer_mux(qcom);
+-		typec_mux_unregister(qcom->mux);
+-	}
+ 	dwc3_core_remove(&qcom->dwc);
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 	dwc3_qcom_interconnect_exit(qcom);
