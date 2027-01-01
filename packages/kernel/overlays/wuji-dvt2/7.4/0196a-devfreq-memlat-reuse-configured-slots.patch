@@ -1,0 +1,82 @@
+From: danyi <mydanyi@qq.com>
+Subject: [PATCH] devfreq: qcom: reuse CPUCP slots and report missing readings
+
+Stopping MEMLAT leaves the slots in firmware. Query each identifier
+before allocating it, then replay its settings even after a partial probe.
+Propagate transport errors and distinguish a zero vote from a failed poll.
+---
+diff --git a/drivers/devfreq/scmi-qcom-memlat-devfreq.c b/drivers/devfreq/scmi-qcom-memlat-devfreq.c
+--- a/drivers/devfreq/scmi-qcom-memlat-devfreq.c
++++ b/drivers/devfreq/scmi-qcom-memlat-devfreq.c
+@@ -972,6 +972,31 @@
+ 	return info->ops->set_param(info->ph, msg, size, MEMLAT_ALGO_STR, param_id);
+ }
+ 
++/*
++ * STOP_TIMER retains the firmware slots, including an incomplete setup.
++ * Only INVALID_PARAMETERS means the requested group or monitor is absent.
++ * Replay its settings below even when the slot already exists.
++ */
++static int memlat_ensure_node(struct scmi_qcom_memlat_info *info,
++			      struct node_msg *node, u32 param)
++{
++	bool group = param == MEMLAT_SET_MEM_GROUP;
++	union cur_freq_msg msg = { .req = {
++		.hw_type = node->hw_type,
++		.mon_idx = node->mon_idx,
++	} };
++	size_t size = group ? sizeof(msg.req.hw_type) : sizeof(msg.req);
++	u32 query = group ? MEMLAT_GET_ADAPTIVE_CUR_FREQ : MEMLAT_GET_CUR_FREQ;
++	int ret;
++
++	ret = info->ops->get_param(info->ph, &msg, size, MEMLAT_ALGO_STR,
++				   query, sizeof(msg.resp));
++	if (ret != -EINVAL)
++		return ret;
++
++	return memlat_set_param(info, node, sizeof(*node), param);
++}
++
+ static int configure_cpucp_common_events(struct scmi_qcom_memlat_info *info)
+ {
+ 	struct ev_map_msg ev = {};
+@@ -997,7 +1022,7 @@
+ 	node.hw_type = cpu_to_le32(cfg->memory_type);
+ 
+ 	/* mon_type/mon_idx are don't-care for SET_MEM_GROUP; leave them zero. */
+-	ret = memlat_set_param(info, &node, sizeof(node), MEMLAT_SET_MEM_GROUP);
++	ret = memlat_ensure_node(info, &node, MEMLAT_SET_MEM_GROUP);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "failed to configure mem type %d\n",
+ 				     cfg->memory_type);
+@@ -1035,7 +1060,7 @@
+ 	node.mon_type = cpu_to_le32(!mon->ipm_ceil);
+ 	node.mon_idx = cpu_to_le32(monitor_index);
+ 	strscpy(node.mon_name, mon->name, sizeof(node.mon_name));
+-	ret = memlat_set_param(info, &node, sizeof(node), MEMLAT_SET_MONITOR);
++	ret = memlat_ensure_node(info, &node, MEMLAT_SET_MONITOR);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "failed to configure monitor %s\n", mon->name);
+ 
+@@ -1081,7 +1106,8 @@
+ 	const struct qcom_generic_ext_ops *ops = memory->ops;
+ 	const struct scmi_qcom_memory_cfg *cfg = memory->cfg;
+ 	u32 max_freq_khz = 0;
+-	int ret, i;
++	bool valid = false;
++	int ret = -ENODATA, i;
+ 
+ 	/* The bus's voted frequency is the max reported across all its monitors. */
+ 	for (i = 0; i < cfg->monitor_cnt; i++) {
+@@ -1099,8 +1125,11 @@
+ 			continue;
+ 		}
+ 
++		valid = true;
+ 		max_freq_khz = max(max_freq_khz, le32_to_cpu(msg.resp));
+ 	}
++	if (!valid)
++		return ret;
+ 
+ 	/*
+ 	 * DDR/LLCC report a frequency in kHz (converted to Hz for the OPP

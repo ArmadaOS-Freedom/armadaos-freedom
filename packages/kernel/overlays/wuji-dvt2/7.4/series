@@ -1,3 +1,4 @@
 ../../patches/0259-dt-bindings-arm-qcom-add-lenovo-wuji.patch
 ../../patches/0260-dt-bindings-clock-kaanapali-gcc-cx-domain.patch
 ../../patches/0262-dt-bindings-arm-coresight-primecell-ids.patch
+7.4/0196a-devfreq-memlat-reuse-configured-slots.patch
