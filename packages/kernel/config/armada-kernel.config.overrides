@@ -1,6 +1,9 @@
 # CONFIG overrides on top of the arm64 defconfig: drivers and board support
 # defconfig leaves off, plus features forced on. Merged by scripts/build-kernel.sh.
 
+# Use one release suffix for all boards, including incremental builds.
+CONFIG_LOCALVERSION="-freedom"
+
 # ============== Qualcomm platform (built-in for DRM_MSM) ==============
 # DRM_MSM=y (built-in): as a module it loads too late for the bootloader's live
 # panel handoff → black screen. So everything it depends on is forced =y too.

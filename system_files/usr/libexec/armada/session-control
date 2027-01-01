@@ -34,12 +34,9 @@ logout_plasma() {
         "${qdbus}" org.kde.Shutdown /Shutdown org.kde.Shutdown.logout
 }
 
-source "${ARMADA_PLASMA_SESSION_LIB:-/usr/lib/armada/plasma-session-lib}"
+source "${ARMADA_DESKTOP_SESSION_LIB:-/usr/lib/armada/desktop-session-lib}"
 
-desktop_session=armada-plasma.desktop
-if [[ "$(armada_plasma_shell "${STEAMOS_MANAGER_STATE}")" == mobile ]]; then
-    desktop_session=armada-plasma-mobile.desktop
-fi
+desktop_session=$(armada_desktop_session "$STEAMOS_MANAGER_STATE")
 
 case "${1:-}" in
     switch-desktop|default-desktop)   session=$desktop_session ;;

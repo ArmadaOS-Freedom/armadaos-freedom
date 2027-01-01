@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Install the Y700 Game Mode scale listener in Steam's shared UI context."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+BOARDS = {b"lenovo,elden", b"lenovo,baldur", b"lenovo,tb323fu", b"lenovo,wuji"}
+DEFAULT_SCALE = 1.5
+SCRIPT = Path(__file__).resolve().parents[2] / "share/armada/steam-ui-scale-default.js"
+
+
+def evaluate(bridge, expression):
+    bridge._verify_guard(os.geteuid())
+    pages = bridge._http_get_discovery()
+    if not isinstance(pages, list):
+        return None
+    for page in pages:
+        if (isinstance(page, dict) and page.get("type") == "page"
+                and page.get("title") == "SharedJSContext"
+                and bridge._valid_target_url(page.get("url"))
+                and bridge._valid_ws_url(page.get("webSocketDebuggerUrl"))):
+            ws = bridge._default_ws_factory(page["webSocketDebuggerUrl"])()
+            break
+    else:
+        return None
+
+    try:
+        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+            "expression": expression, "returnByValue": True, "awaitPromise": True,
+        }}))
+        deadline = time.monotonic() + 4
+        while (remaining := deadline - time.monotonic()) > 0:
+            ws.settimeout(remaining)
+            reply = json.loads(ws.recv())
+            if reply.get("id") != 1:
+                continue
+            result = reply.get("result", {})
+            if "error" in reply or "exceptionDetails" in result:
+                raise bridge.BridgeError("Steam rejected the UI scale request")
+            return result.get("result", {}).get("value")
+    finally:
+        ws.close()
+    return None
+
+
+def main():
+    if os.geteuid() == 0:
+        return
+    compatible = Path("/sys/firmware/devicetree/base/compatible")
+    if not compatible.is_file() or not BOARDS.intersection(compatible.read_bytes().split(b"\0")):
+        return
+    sys.path.insert(0, "/usr/lib/armada")
+    from updates import steam_bridge as bridge
+    from websocket import WebSocketException
+
+    expression = f"({SCRIPT.read_text(encoding='utf-8')})({json.dumps(DEFAULT_SCALE)})"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            if evaluate(bridge, expression) is True:
+                return
+        except (OSError, ValueError, bridge.BridgeError, WebSocketException):
+            pass  # Steam may still be starting.
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

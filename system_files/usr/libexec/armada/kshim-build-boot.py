@@ -37,6 +37,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Callable
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True
 
@@ -163,6 +165,17 @@ TMP = None
 ENV = None
 
 TOOL = {}
+
+
+class RawMaintenanceProfile(NamedTuple):
+    """An offline, stock-specific diagnostic profile."""
+    source_label: str
+    stock_sha256: str
+    compatible: tuple[str, ...]
+    dtb_name: str
+    repacker: str
+    probe_cmdline: Callable[[bytes], tuple[bytes, bytes]]
+    timeout_ms: int = TIMEOUT_MS
 
 
 class StageError(Exception):
@@ -625,13 +638,15 @@ def resolve_installed_inputs(installer_result_path, boot_dir):
     return selected_inputs, bootargs, metadata
 
 
-def main():
+def main(*, raw_profile=None):
     global OUT, WORK, LOGS, TMP, ENV
 
     parser = argparse.ArgumentParser(
-        description="Offline Gen4 TB322FC Linux first-boot packaging driver")
-    parser.add_argument("--layout", choices=("maintenance", "installed"),
-                        default="maintenance")
+        description=("Offline Gen4 TB322FC Linux first-boot packaging driver"
+                     if raw_profile is None else
+                     f"Build a raw Linux diagnostic image for {raw_profile.source_label}"))
+    layouts = ("maintenance", "installed") if raw_profile is None else ("maintenance",)
+    parser.add_argument("--layout", choices=layouts, default="maintenance")
     parser.add_argument("--stock-boot", required=True)
     parser.add_argument("--linux-image")
     parser.add_argument("--dtb")
@@ -639,17 +654,24 @@ def main():
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--packer", required=True)
     parser.add_argument("--unpacker", required=True)
-    parser.add_argument("--repacker", required=True)
+    if raw_profile is None:
+        parser.add_argument("--repacker", required=True)
+    else:
+        parser.set_defaults(repacker=raw_profile.repacker)
     parser.add_argument("--avbtool", required=True)
     parser.add_argument("--bootargs")
-    parser.add_argument("--installer-result")
-    parser.add_argument("--boot-dir")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--source-label", default="")
-    parser.add_argument("--default-entry",
-                        choices=sorted(set(DEFAULT_ENTRY_CHOICES)
-                                       | set(INSTALLED_DEFAULT_ENTRY_CHOICES)),
-                        default=None)
+    if raw_profile is None:
+        parser.add_argument("--installer-result")
+        parser.add_argument("--boot-dir")
+        parser.add_argument("--source-label", default="")
+        entry_choices = sorted(set(DEFAULT_ENTRY_CHOICES) | set(INSTALLED_DEFAULT_ENTRY_CHOICES))
+    else:
+        parser.set_defaults(source_label=raw_profile.source_label,
+                            installer_result=None, boot_dir=None)
+        entry_choices = tuple(DEFAULT_ENTRY_CHOICES)
+    parser.add_argument("--default-entry", choices=entry_choices, default=None,
+                        help="Wuji defaults to Android when omitted" if raw_profile else None)
     args = parser.parse_args()
 
     layout = args.layout
@@ -716,7 +738,8 @@ def main():
             bootargs = args.bootargs
             installed_metadata = None
         return run_driver(inputs, args.source_label, bootargs, default_entry,
-                          layout=layout, installed_metadata=installed_metadata)
+                          layout=layout, installed_metadata=installed_metadata,
+                          raw_profile=raw_profile)
     except StageError as error:
         stage, message = error.stage, error.message
     except Exception as error:  # unexpected failure still leaves evidence
@@ -788,8 +811,30 @@ def prepare_environment(inputs):
     os.chdir(WORK)
 
 
+def check_dtb_compatible(dtb, prefix, command, raw_profile):
+    if raw_profile is not None:
+        # Comparing bytes preserves FDT string boundaries, unlike splitting
+        # fdtget's space-separated string output.
+        _, result = run_capture(
+            [TOOL["fdtget"], "-t", "bx", dtb, "/", "compatible"], command)
+        compatible = bytes(int(token, 16) for token in result.split())
+        expected = b"".join(name.encode("ascii") + b"\0"
+                            for name in raw_profile.compatible)
+        check("dtb:%s-exact" % prefix, compatible == expected,
+              "compatible=%r expected=%r" % (compatible, expected))
+        return
+
+    compatible = fdtget_strings(dtb, "/", "compatible", command)
+    for required in REQUIRED_COMPATIBLE:
+        check("dtb:%s-required:%s" % (prefix, required), required in compatible,
+              "compatible=%r" % compatible)
+    for forbidden in sorted(FORBIDDEN_COMPATIBLE):
+        check("dtb:%s-forbidden:%s" % (prefix, forbidden),
+              forbidden not in compatible, "compatible=%r" % compatible)
+
+
 def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
-              initrd_index=3, tag="", transaction_uuid=None):
+              initrd_index=3, tag="", transaction_uuid=None, raw_profile=None):
     """Copy the supplied DTB into WORK and set only the allowlisted /chosen
     properties. Returns (derived_path, derived_bytes, changed, dts_paths).
 
@@ -827,14 +872,8 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
           "totalsize=%s len=%d" % (be32(source, 4) if len(source) >= 8 else -1,
                                    len(source)))
 
-    compatible = fdtget_strings(inputs["dtb"], "/", "compatible",
-                                tagged("fdtget-compat-src"))
-    for required in REQUIRED_COMPATIBLE:
-        check("dtb:compatible-required:%s" % required, required in compatible,
-              "compatible=%r" % compatible)
-    for forbidden in sorted(FORBIDDEN_COMPATIBLE):
-        check("dtb:compatible-forbidden:%s" % forbidden,
-              forbidden not in compatible, "compatible=%r" % compatible)
+    check_dtb_compatible(inputs["dtb"], "compatible",
+                         tagged("fdtget-compat-src"), raw_profile)
 
     derived = os.path.join(WORK, tagged("derived.dtb"))
     with open(derived, "wb") as handle:
@@ -902,14 +941,8 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
     check("dtb:derived-magic", be32(derived_bytes, 0) == FDT_MAGIC, "bad magic")
     check("dtb:derived-totalsize", be32(derived_bytes, 4) == len(derived_bytes),
           "totalsize mismatch")
-    d_compat = fdtget_strings(derived, "/", "compatible",
-                              tagged("fdtget-compat-derived"))
-    for required in REQUIRED_COMPATIBLE:
-        check("dtb:derived-compatible-required:%s" % required,
-              required in d_compat, "compatible=%r" % d_compat)
-    for forbidden in sorted(FORBIDDEN_COMPATIBLE):
-        check("dtb:derived-compatible-forbidden:%s" % forbidden,
-              forbidden not in d_compat, "compatible=%r" % d_compat)
+    check_dtb_compatible(derived, "derived-compatible",
+                         tagged("fdtget-compat-derived"), raw_profile)
 
     got_bootargs = fdtget_string(
         derived, "/chosen", "bootargs", tagged("fdtget-bootargs"))
@@ -963,14 +996,15 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
 
 def write_pack_config(config_path, inputs, stock_path, padded_path, derived_path,
                       packed_kernel, default_label, layout="maintenance",
-                      diagnostic_path=None):
+                      diagnostic_path=None, diagnostic_dtb_name=DTB_NAME,
+                      timeout_ms=TIMEOUT_MS):
     if layout == "installed":
         lines = [
             "[Pack]",
             "Shim=" + config_safe(inputs["runtime"], "shim"),
             "Output=" + config_safe(packed_kernel, "output"),
             "Default=" + default_label,
-            "Timeout=%d" % TIMEOUT_MS,
+            "Timeout=%d" % timeout_ms,
             "",
             "[Image-00]",
             "Name=" + BASE_NAME,
@@ -1029,7 +1063,7 @@ def write_pack_config(config_path, inputs, stock_path, padded_path, derived_path
             "Shim=" + config_safe(inputs["runtime"], "shim"),
             "Output=" + config_safe(packed_kernel, "output"),
             "Default=" + default_label,
-            "Timeout=%d" % TIMEOUT_MS,
+            "Timeout=%d" % timeout_ms,
             "",
             "[Image-00]",
             "Name=" + BASE_NAME,
@@ -1048,7 +1082,7 @@ def write_pack_config(config_path, inputs, stock_path, padded_path, derived_path
             "DeviceTreeBlob=Image-02",
             "",
             "[Image-02]",
-            "Name=" + DTB_NAME,
+            "Name=" + diagnostic_dtb_name,
             "Path=" + config_safe(derived_path, "image02"),
             "Type=DTB",
             "BaseImage=false",
@@ -1070,7 +1104,13 @@ def write_pack_config(config_path, inputs, stock_path, padded_path, derived_path
 
 
 def run_driver(inputs, source_label, bootargs, default_entry=None,
-               layout="maintenance", installed_metadata=None):
+               layout="maintenance", installed_metadata=None, raw_profile=None):
+    if raw_profile is not None:
+        if layout != "maintenance":
+            raise StageError("validate-inputs", "raw diagnostic requires maintenance layout")
+        if default_entry is not None and default_entry not in DEFAULT_ENTRY_CHOICES:
+            raise StageError("validate-inputs", "invalid raw diagnostic default entry")
+    timeout_ms = TIMEOUT_MS if raw_profile is None else raw_profile.timeout_ms
     # Layout profile: manifest entry table, default choices and the profile
     # indices used throughout the pipeline.  The owner entry is always Image-01;
     # only the DTB/Blob/Shim indices and the alias/diagnostic slots differ.
@@ -1082,6 +1122,11 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     else:
         choice_map = DEFAULT_ENTRY_CHOICES
         expected_entries = EXPECTED_ENTRIES
+        if raw_profile is not None:
+            expected_entries = [
+                (index, raw_profile.dtb_name if index == 2 else name, kind, flags, align, dtb)
+                for index, name, kind, flags, align, dtb in EXPECTED_ENTRIES
+            ]
         owner_index, dtb_index, blob_index, shim_index = 1, 2, 3, 4
         alias_index, diagnostic_index = None, None
     if default_entry is None:
@@ -1089,11 +1134,16 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     default_label, default_index = choice_map[default_entry]
     prepare_environment(inputs)
 
-    for name in ("fdtput", "fdtget", "dtc", "gzip"):
-        require_tool(name)
-
     set_stage("validate-inputs")
     stock_boot = read_bytes(inputs["stock_boot"], "stock boot")
+    stock_digest = sha256_bytes(stock_boot)
+    if raw_profile is not None:
+        check("stock_boot:sha256", stock_digest == raw_profile.stock_sha256,
+              "actual=%s expected=%s" % (stock_digest, raw_profile.stock_sha256))
+    for name in ("fdtput", "fdtget", "dtc"):
+        require_tool(name)
+    if raw_profile is None:
+        require_tool("gzip")
     linux_image = read_bytes(inputs["linux_image"], "linux image")
     runtime = read_bytes(inputs["runtime"], "runtime shim")
 
@@ -1126,6 +1176,11 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
 
     linux_info = parse_arm64(linux_image, "linux_image")
     target = max(len(linux_image), linux_info["image_size"])
+    if raw_profile is not None:
+        check("linux:raw-span", target < BOOT_SIZE - 4096,
+              "length=%d cannot fit in raw boot v4" % target)
+        check("linux:text-offset", linux_info["text_offset"] == stock_info["text_offset"],
+              "Linux and stock text offsets must agree for in-place boot")
     padded = linux_image + b"\x00" * (target - len(linux_image))
     check("linux:padded", len(padded) == target, "len=%d" % len(padded))
     linux_reserved = align_up(len(padded), 4096)
@@ -1134,10 +1189,21 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     for key in ("packer", "unpacker", "repacker", "avbtool"):
         check("tool:%s" % key, os.path.isfile(inputs[key]), inputs[key])
 
-    source_digests = {key: sha256_file(path) for key, path in inputs.items()}
+    source_digests = {key: stock_digest if key == "stock_boot" else sha256_file(path)
+                      for key, path in inputs.items()}
     source_sizes = {key: os.path.getsize(path) for key, path in inputs.items()}
 
-    raw_budget = select_raw_budget(source_digests["stock_boot"])
+    if raw_profile is None:
+        raw_budget = select_raw_budget(stock_digest)
+    else:
+        raw_budget = {
+            "profile": "raw-boot-v4",
+            "max_raw_bytes": BOOT_SIZE - 4096,
+            "stock_boot_sha256": stock_digest,
+            "evidence": "Raw partition-size ceiling before page padding and AVB. "
+                        "The repacker checks the actual AVB capacity. "
+                        "This is not a measured loader limit.",
+        }
 
     stock_path = os.path.join(WORK, "StockImage")
     with open(stock_path, "wb") as handle:
@@ -1167,7 +1233,7 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
             root_medium="internal", initrd_index=blob_index, tag="diagnostic")
     else:
         derived_path, derived_bytes, dtb_changed, dts_paths = build_dtb(
-            inputs, bootargs)
+            inputs, bootargs, raw_profile=raw_profile)
         diagnostic_path = None
         diagnostic_bootargs = None
         diagnostic_bytes = None
@@ -1179,7 +1245,9 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     config_path = os.path.join(WORK, "build.cfg")
     write_pack_config(config_path, inputs, stock_path, padded_path, derived_path,
                       packed_kernel, default_label, layout=layout,
-                      diagnostic_path=diagnostic_path)
+                      diagnostic_path=diagnostic_path,
+                      diagnostic_dtb_name=DTB_NAME if raw_profile is None else raw_profile.dtb_name,
+                      timeout_ms=timeout_ms)
 
     set_stage("pack")
     run([inputs["packer"], config_path], "packer")
@@ -1212,7 +1280,7 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
           "%d" % manifest["count"])
     check("manifest:default", manifest["default"] == default_index,
           "%d" % manifest["default"])
-    check("manifest:timeout", manifest["timeout"] == TIMEOUT_MS,
+    check("manifest:timeout", manifest["timeout"] == timeout_ms,
           "%d" % manifest["timeout"])
     check("manifest:end", manifest["end"] == manifest_offset + manifest_size,
           "entry table does not fill manifest")
@@ -1546,26 +1614,34 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     check("repack:byte-identical", repacked == raw,
           "repacked output differs from original packed kernel")
 
-    set_stage("gzip")
-    packed_gz = os.path.join(OUT, "PackedKernel.gz")
-    run([TOOL["gzip"], "-n", "-6", "-c", packed_kernel], "gzip",
-        stdout_path=packed_gz)
-    gz_bytes = read_bytes(packed_gz, "PackedKernel.gz")
-    check("gzip:magic", gz_bytes[0:2] == GZIP_MAGIC, "bad gzip magic")
-    check("gzip:mtime-zero", gz_bytes[4:8] == b"\x00\x00\x00\x00",
-          "gzip mtime is not zero")
-    check("gzip:roundtrip", gzip.decompress(gz_bytes) == raw,
-          "decompressed bytes differ from packed kernel")
+    embedded_kernel, embedded = packed_kernel, raw
+    original_boot = inputs["stock_boot"]
+    if raw_profile is None:
+        set_stage("gzip")
+        embedded_kernel = os.path.join(OUT, "PackedKernel.gz")
+        run([TOOL["gzip"], "-n", "-6", "-c", packed_kernel], "gzip",
+            stdout_path=embedded_kernel)
+        embedded = read_bytes(embedded_kernel, "PackedKernel.gz")
+        check("gzip:magic", embedded[0:2] == GZIP_MAGIC, "bad gzip magic")
+        check("gzip:mtime-zero", embedded[4:8] == b"\x00\x00\x00\x00",
+              "gzip mtime is not zero")
+        check("gzip:roundtrip", gzip.decompress(embedded) == raw,
+              "decompressed bytes differ from packed kernel")
+    else:
+        original_boot = os.path.join(WORK, "stock-boot.img")
+        with open(original_boot, "wb") as handle:
+            handle.write(stock_boot)
 
     set_stage("boot")
     final_boot = os.path.join(OUT, "boot.img")
     repack_report = os.path.join(OUT, "repack_report.json")
-    run([sys.executable, "-B", inputs["repacker"],
-         "--original", inputs["stock_boot"],
-         "--kernel", packed_gz,
-         "--output", final_boot,
-         "--report", repack_report,
-         "--avbtool", inputs["avbtool"]], "repacker")
+    repack_cmd = [sys.executable, "-B", inputs["repacker"],
+                  "--original", original_boot, "--kernel", embedded_kernel,
+                  "--output", final_boot, "--report", repack_report,
+                  "--avbtool", inputs["avbtool"]]
+    if raw_profile is not None:
+        repack_cmd.append("--dt-probe-report-slots")
+    run(repack_cmd, "repacker")
 
     set_stage("assert-boot")
     final = read_bytes(final_boot, "boot.img")
@@ -1581,24 +1657,29 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
           "signature_size=%d" % final_boot_header["signature_size"])
     check("boot:header-prefix", final[0:8] == stock_boot[0:8],
           "first 8 bytes changed")
-    check("boot:header-body", final[12:4096] == stock_boot[12:4096],
-          "header differs beyond kernel_size field")
+    expected_header_body = stock_boot[12:4096]
+    if raw_profile is not None:
+        # In boot header v4 the cmdline occupies exactly bytes [44, 1580).
+        probe_field, _ = raw_profile.probe_cmdline(stock_boot[44:1580])
+        expected_header_body = stock_boot[12:44] + probe_field + stock_boot[1580:4096]
+    check("boot:header-body", final[12:4096] == expected_header_body,
+          "header differs outside kernel size and requested diagnostic cmdline slots")
     final_kernel_size = final_boot_header["kernel_size"]
-    check("boot:kernel_size", final_kernel_size == len(gz_bytes),
-          "kernel_size=%d gzip len=%d" % (final_kernel_size, len(gz_bytes)))
-    check("boot:kernel-bytes",
-          final[4096:4096 + final_kernel_size] == gz_bytes,
-          "embedded kernel is not the gzip input")
+    check("boot:kernel_size", final_kernel_size == len(embedded),
+          "kernel_size=%d embedded len=%d" % (final_kernel_size, len(embedded)))
+    final_payload = final[4096:4096 + final_kernel_size]
+    check("boot:kernel-bytes", final_payload == embedded,
+          "embedded kernel differs from the repacker input")
     check("boot:kernel-decode",
-          gzip.decompress(final[4096:4096 + final_kernel_size]) == raw,
-          "decoded embedded kernel differs from packed kernel")
+          (gzip.decompress(final_payload) if raw_profile is None else final_payload) == raw,
+          "embedded bytes differ from packed kernel")
 
     footer = final[-64:]
     avb_magic, avb_major, _avb_minor, ois, vbo, vbs, _reserved = struct.unpack(
         ">4sIIQQQ28s", footer)
     check("avb:footer-magic", avb_magic == AVB_MAGIC, repr(avb_magic))
     check("avb:footer-major", avb_major == 1, "%d" % avb_major)
-    expected_ois = 4096 + align_up(len(gz_bytes), 4096)
+    expected_ois = 4096 + align_up(len(embedded), 4096)
     check("avb:original_image_size", ois == expected_ois,
           "ois=%d expected=%d" % (ois, expected_ois))
     check("avb:vbmeta-bounds",
@@ -1656,7 +1737,14 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
             "sha256": sha256_bytes(payload(raw, entry)),
         })
 
-    if layout == "installed":
+    if raw_profile is not None:
+        caveats = [
+            "Temporary fastboot package for the exact unlocked stock input.",
+            "AVB NONE does not carry the original signatures.",
+            "The raw partition-size ceiling is not a measured loader limit.",
+            "Hardware boot and recovery are verified separately.",
+        ]
+    elif layout == "installed":
         caveats = [
             "Offline byte-level round-trip plus official avbtool success is "
             "NOT device or hardware validation.",
@@ -1735,7 +1823,7 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
         "default_entry": default_entry,
         "default_label": default_label,
         "default_index": default_index,
-        "timeout_ms": TIMEOUT_MS,
+        "timeout_ms": timeout_ms,
         "loader_budget": raw_budget,
         "bl_range_bytes": BL_RANGE,
         "manifest": {
@@ -1763,8 +1851,9 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
         "outputs": {
             "packed_kernel": {"path": packed_kernel, "length": len(raw),
                               "sha256": sha256_bytes(raw)},
-            "packed_kernel_gz": {"path": packed_gz, "length": len(gz_bytes),
-                                 "sha256": sha256_bytes(gz_bytes)},
+            **({"packed_kernel_gz": {"path": embedded_kernel, "length": len(embedded),
+                                    "sha256": sha256_bytes(embedded)}}
+               if raw_profile is None else {}),
             "unpacked_dir": unpacked_dir,
             "final_boot": {"path": final_boot, "length": len(final),
                            "sha256": sha256_bytes(final)},
@@ -1783,6 +1872,9 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
         "checks": CHECKS,
     }
 
+    if raw_profile is not None:
+        report["kernel_encoding"] = "raw"
+        report["dt_probe_report_slots"] = True
     if layout == "installed":
         report["diagnostic_dtb"] = {
             "source_sha256": source_digests["dtb"],

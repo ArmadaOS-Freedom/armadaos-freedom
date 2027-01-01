@@ -5,10 +5,11 @@
 # hexagonrpcd has served it, and a proxy that finds no sensor exits 0; retry
 # until it finds them. The stop timeout bounds the suspend hook's stop.
 compatible=${TB710FU_DT_COMPATIBLE:-/sys/firmware/devicetree/base/compatible}
-case $(tr '\0' '\n' <"$compatible" 2>/dev/null | grep -m 1 -xE 'lenovo,(tb710fu|elden|baldur)') in
+case $(tr '\0' '\n' <"$compatible" 2>/dev/null | grep -m 1 -xE 'lenovo,(tb710fu|elden|baldur|wuji)') in
 lenovo,tb710fu) board=tb710fu ;;
 lenovo,elden) board=tb322fc ;;
 lenovo,baldur) board=tb323fu ;;
+lenovo,wuji) board=tb324zc ;;
 *) exit 0 ;;
 esac
 

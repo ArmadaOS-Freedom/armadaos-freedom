@@ -57,10 +57,17 @@ else
     DTS_FILES=("${BOARD_DTBS[@]/#/${DTS_DIR}/}")
 fi
 
-# Opt-in board overlays (overlays/<name>/, see overlays/README.md), applied on
-# top of the shared tree. Empty by default: the default build is unchanged.
+# The package entry point selects the required overlays. Direct callers can
+# still patch just the shared tree for source checks.
 KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* &&
+      " ${KERNEL_OVERLAYS} " != *" wuji-dvt2 "* ]]; then
+    echo "ERROR: wuji-dvt2-cellular requires the wuji-dvt2 overlay" >&2
+    exit 1
+fi
 OVERLAY_DIRS=()
+WUJI_MODULE_SOURCE=
+WUJI_MODULE_BUILD=
 for overlay in ${KERNEL_OVERLAYS}; do
     if [ ! -d "${REPO_ROOT}/overlays/${overlay}" ]; then
         echo "ERROR: unknown kernel overlay: ${overlay}" >&2
@@ -68,6 +75,15 @@ for overlay in ${KERNEL_OVERLAYS}; do
     fi
     OVERLAY_DIRS+=("${REPO_ROOT}/overlays/${overlay}")
 done
+
+if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
+   [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
+    WUJI_STOCK_DTB="${WUJI_STOCK_DTB:-${REPO_ROOT}/overlays/wuji-dvt2/rm693a0-dvt2.dtb}"
+    : "${WUJI_AW88480_SOURCE:?Set WUJI_AW88480_SOURCE to the Awinic V2.0.13 source ZIP}"
+    WUJI_AW88480_SOURCE="$(realpath -e -- "${WUJI_AW88480_SOURCE}")"
+    WUJI_STOCK_DTB="$(realpath -e -- "${WUJI_STOCK_DTB}")"
+    WUJI_MODULE_SOURCE="${REPO_ROOT}/overlays/wuji-dvt2/modules"
+fi
 
 # ---------- Host arch / cross-compile setup ----------
 HOST_ARCH=$(uname -m)
@@ -307,6 +323,15 @@ for ovdir in "${OVERLAY_DIRS[@]}"; do
 done
 
 # ---------- 3b. Host source checks ----------
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* ]]; then
+    wuji_board="${DTS_TARGET}/kaanapali-lenovo-wuji-storage-dvt2.dts"
+    if ! grep -qxF '#include "wuji-dvt2-usb.dtsi"' "${wuji_board}"; then
+        echo "ERROR: missing base Wuji DVT2 include in ${wuji_board}" >&2
+        exit 1
+    fi
+    sed -i '/^#include "wuji-dvt2-usb.dtsi"$/a#include "wuji-dvt2-cellular.dtsi"' "${wuji_board}"
+fi
+
 # These run against the actual patched tree, not repository prose. They are
 # part of every real build so a source regression fails before the compile.
 # KERNEL_HOST_CHECKS_ONLY=1 stops here, which lets CI verify the tree without
@@ -487,6 +512,19 @@ cp -a "${ALS_OOT_SRC}/." "${ALS_OOT_BUILD}/"
 echo "==> Building out-of-tree als-bridge module"
 make "${MAKE_ARGS[@]}" M="${ALS_OOT_BUILD}" modules
 
+if [[ -n "${WUJI_MODULE_SOURCE:-}" ]]; then
+    WUJI_MODULE_BUILD="$(mktemp -d "${WORK_DIR}/wuji-dvt2-modules.XXXXXXXX")"
+    trap 'rm -rf -- "${WUJI_MODULE_BUILD}"' EXIT
+    cp -a "${WUJI_MODULE_SOURCE}/." "${WUJI_MODULE_BUILD}/"
+    python3 -B "${WUJI_MODULE_BUILD}/extract_dvt2.py" "${WUJI_STOCK_DTB}" \
+        "${WUJI_MODULE_BUILD}/wuji-dvt2.h"
+    WUJI_AMP_BUILD="${WUJI_MODULE_BUILD}/aw88480"
+    python3 -B "${WUJI_AMP_BUILD}/extract-source.py" "${WUJI_AW88480_SOURCE}" "${WUJI_AMP_BUILD}"
+    patch --batch --forward --fuzz=0 -p1 -d "${WUJI_AMP_BUILD}" -i "${WUJI_AMP_BUILD}/linux-wuji.patch"
+    echo "==> Building Wuji DVT2 panel, touchscreen and amplifier modules"
+    make "${MAKE_ARGS[@]}" M="${WUJI_MODULE_BUILD}" modules
+fi
+
 command -v ccache >/dev/null 2>&1 && ccache -s || true
 size vmlinux 2>/dev/null || true
 
@@ -522,6 +560,11 @@ if [ -z "${installed_als}" ]; then
 fi
 
 rm -f "${STAGE}/lib/modules/${KVER}/build" "${STAGE}/lib/modules/${KVER}/source"
+
+if [[ -n "${WUJI_MODULE_BUILD:-}" ]]; then
+    make "${MAKE_ARGS[@]}" M="${WUJI_MODULE_BUILD}" \
+        INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_DIR=extra/wuji INSTALL_MOD_STRIP=1 modules_install
+fi
 
 # Regenerate the stage index after the out-of-tree installs. A missing depmod
 # is a hard failure, not a silent skip.

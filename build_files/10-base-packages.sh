@@ -118,6 +118,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
 dnf5 -y install --setopt=install_weak_deps=False \
     e2fsprogs \
     erofs-utils \
+    device-mapper \
     /packages/iio-sensor-proxy/libssc-[0-9]*.aarch64.rpm \
     /packages/iio-sensor-proxy/iio-sensor-proxy-[0-9]*.aarch64.rpm \
     /packages/hexagonrpc/hexagonrpc-[0-9]*.aarch64.rpm
@@ -134,7 +135,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gzip \
     openssl
 
-# CachyOS Proton's ARM64 GStreamer asks for Arch's libbz2 soname.
+# Keep Arch's libbz2 soname available for optional CachyOS Proton builds.
 ln -sf libbz2.so.1 /usr/lib64/libbz2.so.1.0
 
 # Some AppImages link zlib's unversioned development soname.

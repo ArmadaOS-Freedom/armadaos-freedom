@@ -41,6 +41,7 @@ case "$model" in
     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
     "Lenovo Legion Tab Y700 5th Gen"|"Lenovo Legion Y700 Gen 5 (TB323FU)"|"Lenovo Legion Tab Y700 (TB323FU)") profile=lenovo-tb323fu ;;
     "Lenovo Legion Y700 Gen4") profile=lenovo-tb322fc ;;
+    "Lenovo Legion Y700 Wuji"|"Lenovo Wuji (TB324ZC)") profile=lenovo-tb324zc ;;
     "Lenovo Xiaoxin Pad Pro GT (TB710FU)") profile=lenovo-tb710fu ;;
     *) profile= ;;
 esac
@@ -53,6 +54,7 @@ if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
             lenovo,elden) profile=lenovo-tb322fc; break ;;
             lenovo,baldur|lenovo,tb323fu) profile=lenovo-tb323fu; break ;;
             lenovo,tb710fu) profile=lenovo-tb710fu; break ;;
+            lenovo,wuji) profile=lenovo-tb324zc; break ;;
         esac
     done <"$dt_root/compatible"
 fi
@@ -90,13 +92,8 @@ if [[ "${ARMADA_SUSPEND_MODE:-s2idle}" == "s2idle" ]] &&
     ARMADA_SUSPEND_MODE=fake
 fi
 
-# Proton defaults are tried in order and must match Steam compatibility
-# tool IDs.
-if [[ "${ARMADA_SOC_CLASS:-}" == SM8250 ]]; then
-    ARMADA_PROTON_DEFAULTS=proton-cachyos-11.0-arm64
-else
-    ARMADA_PROTON_DEFAULTS=proton-experimental-arm64:proton_11-arm64:proton-cachyos-11.0-arm64
-fi
+# Prefer Valve's ARM64 tools in this order; IDs must match Steam's.
+ARMADA_PROTON_DEFAULTS=proton-experimental-arm64:proton_11-arm64
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.

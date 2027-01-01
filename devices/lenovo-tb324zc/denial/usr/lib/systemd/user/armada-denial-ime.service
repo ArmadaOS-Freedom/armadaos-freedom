@@ -1,0 +1,18 @@
+[Unit]
+Description=Fcitx5 for Armada Denial Mobile
+PartOf=denial-session.target
+Requisite=denial-session.target
+After=denial-session.target
+ConditionEnvironment=XDG_CURRENT_DESKTOP=Denial
+ConditionEnvironment=DENIAL_SOCKET
+
+[Service]
+Type=simple
+Environment=XDG_CONFIG_HOME=%E/armada/denial-ime
+Environment=XDG_DATA_HOME=%D/armada/denial-ime
+Environment=XDG_CACHE_HOME=%C/armada/denial-ime
+ExecCondition=/usr/libexec/armada/armada-denial-session --available
+ExecStart=/usr/libexec/armada/armada-denial-ime
+
+[Install]
+WantedBy=denial-session.target

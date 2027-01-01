@@ -3,6 +3,13 @@ description: "申请或参与新机型适配。Request or help bring up a new de
 title: "[Device]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        先搜索已有适配。请提供公开资料，移除设备唯一标识、凭据和私人路径。备份只需说明可用性。
+        Search existing ports first. Share public resources and redact unique identifiers, credentials and private paths. Describe available backups without uploading them.
   - type: input
     id: device-model
     attributes:
@@ -39,7 +46,7 @@ body:
     id: help
     attributes:
       label: 能提供的帮助 / How you can help
-      description: 例如真机测试、提供日志或分区备份、提交代码。For example testing on hardware, logs or partition dumps, code.
+      description: 例如真机测试、脱敏日志或提交代码。For example device testing, redacted logs or code.
 
   - type: input
     id: ai-disclosure

@@ -34,7 +34,7 @@ $ just build-edl-package \
 
 四个参数必须描述同一次构建：检出的 `HEAD` 必须等于 `REVISION`，摘要必须解析到所请求的镜像，镜像的 `org.opencontainers.image.revision` 和 `org.opencontainers.image.version` 标签必须分别匹配 `REVISION` 与 `VERSION`。不一致时构建会停止。渠道名或标签不能当作版本使用，也不能用旧提交搭配新镜像。
 
-该配方接收这四个位置参数，不传递任何机型或配置选项，因此只生成一个部署包，其中包含 `build_files/edl-devices.json` 中登记的全部机型配置。该单一部署包可安装上述全部机型（含 `TB710FU`），其描述文件还会为所选且具备双启动槽后端的机型（全部随附机型：TB322FC、TB323FU 与 TB710FU）声明 `offline-upgrade`。部署包输出到 `output/edl/<version>/`，临时工作目录使用检出目录下新建的 `_build-edl.*`，该名称已被 Git 忽略。
+该配方接收这四个位置参数，不传递任何机型或配置选项，因此只生成一个部署包，其中包含 `build_files/edl-devices.json` 中登记的全部机型配置。该部署包为全部机型提供安装载荷，包括 Y700 无极 DVT2（`TB324ZC`）。只有 TB322FC、TB323FU 和 TB710FU 支持 `offline-upgrade`。部署包输出到 `output/edl/<version>/`，临时工作目录使用检出目录下新建的 `_build-edl.*`，该名称已被 Git 忽略。
 
 如需只打包部分机型，或改用其他配置文件，请用同样的四个值直接调用封装脚本：
 
@@ -109,11 +109,13 @@ $ just build-edl-package-local ORIGIN [IMAGE] [TAG]
 
 ## 持续构建
 
-该构建也会自动运行。在 `main` 分支上，[`Build images`](../.github/workflows/build.yml) 中的 `build_edl_package` 任务在容器镜像任务之后执行，用刚推送的镜像构建一个 EDL 部署包，渠道为 `testing`，并使用该镜像的摘要、实际源码修订和 `org.opencontainers.image.version` 标签。产物名为 `ArmadaOS-Freedom-<version>-preview`，例如 `ArmadaOS-Freedom-20261117.1f28617-preview`。下载时 GitHub Actions 提供的 `.zip` 约定为 `ArmadaOS-Freedom-<version>-<channel>.zip`；当前 CI 构建为 `preview`，对应内部 `testing` 渠道。beta 与 stable 晋升复用不可变的已签名载荷，不重命名已签名的内部内容。此前已完成构建的 `edl-package-<运行编号>` 产物仍可使用。包内含全部已登记机型（含 `TB710FU`）。其签名描述同时声明 `install` 与 `offline-upgrade`：全部所列机型均可安装，只有所选且具备双启动槽后端的机型接受离线升级请求。该产物就是正式产物，**Publish update channel** 照常接受它。描述在构建它的同一运行器上签名，因此只需签名一个部署包。
+该构建也会自动运行。在 `main` 分支上，[`Build images`](../.github/workflows/build.yml) 中的 `build_edl_package` 任务在容器镜像任务之后执行，用刚推送的镜像构建一个 EDL 部署包，渠道为 `testing`，并使用该镜像的摘要、实际源码修订和 `org.opencontainers.image.version` 标签。产物名为 `ArmadaOS-Freedom-<version>-preview`，例如 `ArmadaOS-Freedom-20261117.1f28617-preview`。下载时 GitHub Actions 提供的 `.zip` 约定为 `ArmadaOS-Freedom-<version>-<channel>.zip`；当前 CI 构建为 `preview`，对应内部 `testing` 渠道。beta 与 stable 晋升复用不可变的已签名载荷，不重命名已签名的内部内容。此前已完成构建的 `edl-package-<运行编号>` 产物仍可使用。包内含全部已登记机型（含 `TB324ZC`）。其签名描述同时声明 `install` 与 `offline-upgrade`：全部所列机型均可安装，只有所选且具备双启动槽后端的机型接受离线升级请求。该产物就是正式产物，**Publish update channel** 照常接受它。描述在构建它的同一运行器上签名，因此只需签名一个部署包。
 
 产物会保留在工作流运行中，直到运维人员发布更新产物；不会自动创建 Release，也不会自动改动任何更新渠道。SD 镜像流程继续保留，其自动发布需按下文配置 R2 并启用。
 
 也可以手动启动 [`Build EDL package`](../.github/workflows/build-edl-package.yml)：它接收与配方相同的四个值，按指定修订递归检出子模块，并运行同样的全机型构建，把分卷、`parts.json`、`SHA256SUMS` 和部署包 README 以 `ArmadaOS-Freedom-<version>-preview`（旧版已完成构建则为 `edl-package-<运行编号>`）上传。
+
+无极 DVT2 镜像必须包含原生内屏、GPU、触控、音频、Wi-Fi 和移动通信支持，使用仓库中的[原厂固件](../devices/lenovo-tb324zc/firmware/README.md)。上传前，CI 核验描述文件、分卷、解压后的镜像，以及普通、诊断和已签名的磁盘启动设备树。CI 还会从 `ARMADA_BOOT` 读取实际生效的启动文件，核对其与系统部署的绑定。退回文字模式会导致构建失败。安装时须使用明确支持 TB324ZC 的安装器，通用包声明的最低版本不代表该版本已支持所有机型。
 
 全新安装默认选择稳定版更新渠道，适用于所有来源渠道的安装包。已安装镜像保留签名来源，离线升级和系统更新保留设备原有的渠道选择。对外提供全新安装包前，应先发布并验证签名稳定版更新源；缺少稳定版清单时设备不会回退到预览版。
 
@@ -201,7 +203,7 @@ Windows 安装器 0.7.32 起识别组织地址，并继续兼容迁移前 `mydan
 
 更新器 0.8.1 及更早版本无法通过本发行版进行在线或离线升级。本发行版不提供用于此类安装的桥接包；若须保留 Linux 数据，请勿使用覆盖安装。
 
-离线升级支持全部随附机型：联想 Legion Y700 四代（TB322FC）、五代（TB323FU）与联想小新 Pad Pro GT（TB710FU）。TB710FU 采用双槽镜像策略，不使用 GBL 封装：更新时用每个槽自己已校验的引导材料分别重建 `boot_a` 与 `boot_b`，只对 boot 镜像用设备已信任的 AOSP 测试密钥重新签名（AospPreserved），两个槽启动同一个 Linux 部署。Android 的槽位选择以及它自己的 vbmeta、recovery 与 vbmeta_system 分区保持不变。由不含该后端的部署包安装的 TB710FU 系统无法就地升级，需要用包含该后端的部署包重新安装。
+离线升级支持联想 Legion Y700 四代（TB322FC）、五代（TB323FU）与联想小新 Pad Pro GT（TB710FU）。TB710FU 采用双槽镜像策略，不使用 GBL 封装：更新时用每个槽自己已校验的引导材料分别重建 `boot_a` 与 `boot_b`，只对 boot 镜像用设备已信任的 AOSP 测试密钥重新签名（AospPreserved），两个槽启动同一个 Linux 部署。Android 的槽位选择以及它自己的 vbmeta、recovery 与 vbmeta_system 分区保持不变。由不含该后端的部署包安装的 TB710FU 系统无法就地升级，需要用包含该后端的部署包重新安装。
 
 恢复描述属于内存救援路径，不是本包的前提：本包不附带救援产物，该对象可以缺省或不完整；凡出现的条目仍按同一模式与文件记录逐项校验。渠道生成工具仍会拒绝只有首次安装能力的描述。
 

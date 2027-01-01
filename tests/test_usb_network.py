@@ -532,6 +532,16 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(parser["ipv4"]["method"], "shared")
         self.assertEqual(parser["ipv4"]["address1"], "172.16.42.1/24")
 
+    def test_only_the_usb_dhcp_lease_omits_gateway_and_dns(self):
+        config = os.path.join(
+            SYSTEM, "etc", "NetworkManager", "dnsmasq-shared.d", "50-armada-usb-local.conf"
+        )
+        with open(config, encoding="utf-8") as handle:
+            options = [line.strip() for line in handle if line.strip() and not line.startswith("#")]
+        self.assertCountEqual(
+            options,
+            ["dhcp-option=tag:usb0,option:router", "dhcp-option=tag:usb0,option:dns-server"],
+        )
 
     def test_udev_rule_hands_only_armada_gadgets_to_networkmanager(self):
         rule = os.path.join(ROOT, "system_files", "usr", "lib", "udev", "rules.d", "86-armada-usb-network.rules")

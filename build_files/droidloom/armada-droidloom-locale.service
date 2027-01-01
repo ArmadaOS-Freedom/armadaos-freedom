@@ -1,0 +1,15 @@
+[Unit]
+Description=Follow the Denial language in DroidLoom
+PartOf=droidloom.service denial-session.target
+Requisite=droidloom.service denial-session.target
+After=droidloom.service
+ConditionEnvironment=XDG_CURRENT_DESKTOP=Denial
+ConditionEnvironment=DENIAL_SOCKET
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /usr/libexec/armada/droidloom-locale.py
+Restart=on-failure
+RestartSec=8

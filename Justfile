@@ -211,9 +211,43 @@ build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
     set -euo pipefail
 
+    denial="${ARMADA_DENIAL_MOBILE:-1}"
+    if [[ "$denial" != 0 && "$denial" != 1 ]]; then
+        echo 'ARMADA_DENIAL_MOBILE must be 0 or 1.' >&2
+        exit 2
+    fi
+    if [[ "$denial" == 1 ]]; then
+        python3 -B build_files/verify_denial.py --input denial-inputs
+    elif [[ "${tag}" == latest || "${tag}" == testing ]]; then
+        echo 'Use a separate tag for a local image without Denial Mobile.' >&2
+        exit 2
+    fi
+
     REFS="$(mktemp)"
     BOOT_TOOL_SOURCE="$(mktemp -d _build-boot-tool.XXXXXX)"
     trap 'rm -f "${REFS}" && rm -rf -- "${BOOT_TOOL_SOURCE}"' EXIT
+
+    droidloom="${ARMADA_DROIDLOOM:-0}"
+    droidloom_input=''
+    droidloom_sha256=''
+    if [[ "$droidloom" != 0 && "$droidloom" != 1 ]]; then
+        echo 'ARMADA_DROIDLOOM must be 0 or 1.' >&2
+        exit 2
+    fi
+    if [[ "$droidloom" == 1 ]]; then
+        if [[ "$denial" != 1 || ! -f build_files/41-install-denial-mobile.sh ]]; then
+            echo 'DroidLoom requires the Denial Mobile integration and ARMADA_DENIAL_MOBILE=1.' >&2
+            exit 2
+        fi
+        droidloom_input=${ARMADA_DROIDLOOM_RPMS:-}
+        if [[ ! "$droidloom_input" =~ ^build-inputs/[^/]+\.tar$ || -L build-inputs ||
+              ! -f "$droidloom_input" || -L "$droidloom_input" ]]; then
+            echo 'Set ARMADA_DROIDLOOM_RPMS to build-inputs/<bundle>.tar.' >&2
+            exit 2
+        fi
+        droidloom_sha256=$(sha256sum <"$droidloom_input")
+        droidloom_sha256=${droidloom_sha256%% *}
+    fi
 
     BOOT_TOOL_SOURCE_ARGS=()
     if [[ -n "${ARMADA_BOOT_TOOL_LOCAL_SOURCE:-}" ]]; then
@@ -266,6 +300,7 @@ build $target_image=image_name $tag=default_tag:
 
     podman build \
         --build-arg "ARMADA_VERSION=${ARMADA_VERSION}" \
+        --build-arg "ARMADA_DENIAL_MOBILE=$denial" \
         --build-arg "ARMADA_REVISION=${ARMADA_REVISION}" \
         --build-arg "BOOT_TOOL_SOURCE=${BOOT_TOOL_SOURCE}" \
         --build-arg-file "${REFS}" \
@@ -273,6 +308,9 @@ build $target_image=image_name $tag=default_tag:
         --platform linux/arm64 \
         --pull=newer \
         --target armada-rootfs \
+        --build-arg "ARMADA_DROIDLOOM=$droidloom" \
+        --build-arg "ARMADA_DROIDLOOM_RPMS=$droidloom_input" \
+        --build-arg "ARMADA_DROIDLOOM_RPMS_SHA256=$droidloom_sha256" \
         --tag "${target_image}:${tag}" \
         .
 
@@ -413,7 +451,7 @@ build-armada-image $target_image=("localhost/" + image_name) $tag=default_tag: (
 # layout directory. Output: ./output/edl/<version>/
 # The single package installs every profile registered in the devices config;
 # its descriptor also declares offline upgrade for the selected models with
-# the dual-slot backend (every shipped model: TB322FC, TB323FU and TB710FU).
+# the dual-slot backend (TB322FC, TB323FU and TB710FU). TB324ZC is install-only.
 [group('Armada')]
 build-edl-package $image $digest $revision $version $origin="":
     #!/usr/bin/env bash

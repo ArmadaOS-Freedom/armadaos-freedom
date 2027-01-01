@@ -47,3 +47,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0014-msm-report-gpu-memory.patch`
   source: https://github.com/armada-os/armada/blob/011cf22bc996bcc76a68a147ad836a943c31b51d/packages/mangohud/patches/0010-msm-report-gpu-memory.patch
+
+- `patches/0015-mangoapp-present-on-show.patch`
+  source: armada
+  Present the first HUD frame before notifying Gamescope, even over a paused game. Subsequent draws still wait for game frames.

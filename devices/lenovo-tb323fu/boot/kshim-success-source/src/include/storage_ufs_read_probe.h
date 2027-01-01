@@ -61,6 +61,7 @@ struct kshim_ufs_read_report {
     uint32_t hcs, is, doorbell, last_scsi_status, last_sense_key, ocs;
     uint8_t response_prefix[16];
     uint32_t debug_valid;
+    uint32_t gpt_table_crc; /* Wuji comparison against both stock arrays. */
     /* Link evidence around cleanup, for a stage that fails before the host's
      * own link record can be read back. link_before_release is copied after
      * the last transfer and before kshim_ufs_release, so it retains the FSM

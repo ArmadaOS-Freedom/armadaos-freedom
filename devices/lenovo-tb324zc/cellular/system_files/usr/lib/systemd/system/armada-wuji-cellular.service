@@ -1,0 +1,17 @@
+[Unit]
+Description=Start TB324ZC modem and IPA
+ConditionFirmware=device-tree-compatible(lenovo,wuji)
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@4080000/compatible
+Requires=armada-wuji-rmtfs.service armada-wuji-tqftp.service
+After=armada-wuji-rmtfs.service armada-wuji-tqftp.service
+Before=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/armada/wuji-cellular start
+TimeoutStartSec=200s
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

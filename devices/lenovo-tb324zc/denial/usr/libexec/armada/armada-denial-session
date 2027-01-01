@@ -1,0 +1,317 @@
+#!/usr/bin/python3
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+
+DT = Path(os.environ.get("ARMADA_DT_ROOT", "/sys/firmware/devicetree/base"))
+PANEL = DT / "soc@0/display-subsystem@9800000/dsi@9ac0000/panel@0/compatible"
+LAUNCHER = os.environ.get("ARMADA_DENIAL_LAUNCHER", "/usr/bin/armada-denial-wuji-session")
+ENTRY = Path(os.environ.get("ARMADA_DENIAL_ENTRY", "/usr/local/share/wayland-sessions/armada-denial-mobile.desktop"))
+LOGINCTL = os.environ.get("ARMADA_DENIAL_LOGINCTL", "/usr/bin/loginctl")
+SYSTEMCTL = os.environ.get("ARMADA_DENIAL_SYSTEMCTL", "/usr/bin/systemctl")
+STEAMOSCTL = os.environ.get("ARMADA_STEAMOSCTL", "/usr/bin/steamosctl")
+STEAM_LANGUAGE = os.environ.get("ARMADA_DENIAL_STEAM_LANGUAGE", "/usr/lib/armada/plasma-locale.py")
+OUTPUT_CONFIG = "/usr/share/armada/denial/outputs.conf"
+WUJI_COMPOSITOR = os.environ.get("ARMADA_DENIAL_COMPOSITOR", "/usr/libexec/armada/deniald")
+GAME_SWITCH_TTL = 90
+
+
+def compatible(path, name):
+    try:
+        return name in path.read_bytes().split(b"\0")
+    except OSError:
+        return False
+
+
+def supported():
+    return (os.access(LAUNCHER, os.X_OK) and os.access(WUJI_COMPOSITOR, os.X_OK)
+            and compatible(DT / "compatible", b"lenovo,wuji")
+            and compatible(PANEL, b"lenovo,wuji-rm693a0-dvt2"))
+
+
+def available():
+    return supported() and ENTRY.is_file()
+
+
+def switch(*args):
+    return subprocess.run([STEAMOSCTL, *args], check=False, timeout=15).returncode
+
+
+def desktop_session():
+    try:
+        return subprocess.check_output(
+            [LOGINCTL, "show-session", os.environ.get("XDG_SESSION_ID", "self"),
+             "--property=Service", "--value"], text=True, timeout=5
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def unlocked_local_session(session, desktop):
+    output = subprocess.check_output(
+        [LOGINCTL, 'show-session', session, '-p', 'Id', '-p', 'Service', '-p', 'User',
+         '-p', 'Active', '-p', 'Remote', '-p', 'Seat', '-p', 'Desktop', '-p', 'LockedHint'],
+        text=True, timeout=3
+    )
+    fields = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+    if session == 'self':
+        # A compositor restart keeps the login. Never borrow a different seat's state.
+        sid = os.environ.get('XDG_SESSION_ID')
+        if not sid or fields.get('Id') != sid or fields.get('Service') not in ('sddm', 'sddm-autologin'):
+            return False
+    return all(fields.get(key) == value for key, value in {
+        'User': str(os.getuid()), 'Active': 'yes', 'Remote': 'no', 'Seat': 'seat0',
+        'Desktop': desktop, 'LockedHint': 'no',
+    }.items())
+
+
+def local_unlocked_game(pid, proc=Path('/proc')):
+    # The manager can outlive many logins. Check the D-Bus sender, not the
+    # manager's stale XDG_SESSION_ID or just whoever happens to own seat0.
+    if not available() or not pid.isdecimal() or int(pid) <= 0:
+        return False
+    caller = proc / pid
+    if caller.stat().st_uid != os.getuid():
+        return False
+    session = subprocess.check_output(
+        [LOGINCTL, 'show-seat', 'seat0', '-p', 'ActiveSession', '--value'], text=True, timeout=3
+    ).strip()
+    if not session:
+        return False
+    # Steam runs in the user manager's Gamescope unit, not session-N.scope.
+    # A terminal attached directly to the local login can also use the selector.
+    group = subprocess.check_output(
+        [SYSTEMCTL, '--user', 'show', 'gamescope-session-plus@steam.service',
+         '-p', 'ControlGroup', '--value'], text=True, timeout=3
+    ).strip()
+    groups = (caller / 'cgroup').read_text().splitlines()
+    if not group.endswith('/gamescope-session-plus@steam.service'):
+        return False
+    scope = f'/user.slice/user-{os.getuid()}.slice/session-{session}.scope'
+    if f'0::{group}' not in groups and f'0::{scope}' not in groups:
+        return False
+    return unlocked_local_session(session, 'gamescope')
+
+
+def game_switch_marker():
+    return Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-game-switch"
+
+
+def start_locked(service):
+    # The switch marker is valid once and stays in the user's runtime directory.
+    marker = game_switch_marker()
+    try:
+        stamp = marker.read_text(encoding="ascii")
+        marker.unlink()
+        age = time.clock_gettime(time.CLOCK_BOOTTIME) - float(stamp)
+        switched = 0 <= age <= GAME_SWITCH_TTL
+    except (OSError, ValueError):
+        switched = False
+    return service != "sddm" and not (service == "sddm-autologin" and switched)
+
+
+def clear_old_display():
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if display:
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(1)
+            try:
+                probe.connect(str(runtime / display))
+            except (FileNotFoundError, ConnectionRefusedError):
+                os.environ.pop("WAYLAND_DISPLAY")
+            else:
+                raise RuntimeError("a Wayland compositor is still running")
+    # An old socket name in the user manager is otherwise restored by Denial
+    # on exit. Gamescope treats that value as a request to run nested.
+    subprocess.run([SYSTEMCTL, "--user", "unset-environment", "WAYLAND_DISPLAY"],
+                   check=True, timeout=5)
+
+
+def set_default_messages_locale():
+    # Denial's Flutter embedder reads the POSIX message locale, not LANGUAGE.
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        locale = os.environ.get(key, "").strip().lower()
+        if locale not in ("", "c", "posix") and not locale.startswith("c."):
+            return
+    try:
+        language = subprocess.check_output([sys.executable, STEAM_LANGUAGE],
+                                           text=True, timeout=3).strip()
+    except (OSError, subprocess.SubprocessError):
+        return
+    if language in ("zh_CN", "zh_TW"):
+        # The upstream catalog has one Chinese translation (Simplified).
+        os.environ["LC_MESSAGES"] = "zh_CN.UTF-8"
+
+
+def manager_environment():
+    try:
+        raw = subprocess.check_output([SYSTEMCTL, '--user', 'show-environment', '-o', 'json'],
+                                      text=True, timeout=3)
+        return json.loads(raw)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def release_environment(before):
+    # Denial may restore its activation variables after the user unit has
+    # stopped. Wait for the launcher, then match only values this session set.
+    if before is None:
+        return
+    current = manager_environment()
+    if not current:
+        return
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    owned = {'DENIAL_SOCKET': str(runtime / 'denial/control.sock'),
+             'DENIAL_SHELL_PROFILE': 'mobile', 'QT_QPA_PLATFORMTHEME': 'xdgdesktopportal',
+             'XCURSOR_THEME': 'Denial-Sentinel'}
+    path = current.get('XCURSOR_PATH', '')
+    if path.split(':')[0] == str(runtime / 'denial/xcursor-themes'):
+        owned.update(XCURSOR_PATH=path, XCURSOR_THEME_CORE='1')
+    wayland = current.get('WAYLAND_DISPLAY', '')
+    if wayland.startswith('wayland-') and wayland[8:].isdigit():
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(0.3)
+            try:
+                sock.connect(str(runtime / wayland))
+            except (FileNotFoundError, ConnectionRefusedError):
+                owned['WAYLAND_DISPLAY'] = wayland
+            except OSError:
+                pass
+    changed = [k for k, v in owned.items() if current.get(k) == v and before.get(k) != v]
+    if not changed:
+        return
+    try:
+        subprocess.run([SYSTEMCTL, '--user', 'unset-environment',
+                        *(f'{k}={owned[k]}' for k in changed)], check=True, timeout=3)
+        restore = [f'{k}={before[k]}' for k in changed if k in before]
+        if restore:
+            subprocess.run([SYSTEMCTL, '--user', 'set-environment', *restore], check=True, timeout=3)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f'armada-denial-session: handoff cleanup: {error}', file=sys.stderr)
+
+
+def run_compositor(lock, locked):
+    if not available():
+        raise RuntimeError("Denial Mobile requires the native Wuji DVT2 panel")
+    clear_old_display()
+    set_default_messages_locale()
+    os.environ["DENIAL_SHELL_PROFILE"] = "mobile"
+    # On Wuji the lock screen's foreground can disappear from the physical
+    # display when Denial splits the scene across hardware planes.
+    os.environ["DENIAL_PLANES"] = "off"
+    # The Wuji compositor can rotate the primary plane with overlays disabled.
+    os.environ["DENIAL_COMPOSITOR_BINARY"] = WUJI_COMPOSITOR
+    os.environ["DENIAL_WUJI_DPU_ROTATION"] = "1"
+    os.environ.setdefault("DENIAL_SYSTEM_OUTPUT_CONFIG", OUTPUT_CONFIG)
+    # Denial reads the first settings.json on the XDG search path. Keep
+    # administrator settings ahead of the board defaults.
+    config_dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    os.environ["XDG_CONFIG_DIRS"] = f"{config_dirs}:/usr/share/armada/denial/xdg"
+    command = [LAUNCHER]
+    if locked:
+        command.append("--start-locked")
+
+    before = manager_environment()
+    child = subprocess.Popen(command)
+    interrupted = False
+
+    def stop(_signum, _frame):
+        nonlocal interrupted
+        if not interrupted:
+            interrupted = True
+            if child.poll() is None:
+                child.terminate()
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, stop)
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+    status = child.wait()
+    release_environment(before)
+    return status, interrupted
+
+
+def launch(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 2
+    service = desktop_session()
+    try:
+        status, interrupted = run_compositor(lock, start_locked(service))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"armada-denial-session: {error}", file=sys.stderr)
+        status, interrupted = 2, False
+    if interrupted:
+        return 0
+    # SDDM relogs after a session ends. Change only the next session, not the
+    # saved preference. Status 1 suppresses relogin if SteamOS Manager failed.
+    if status or service == "sddm-autologin":
+        target = ("switch-to-desktop-mode", "armada-plasma-mobile.desktop") if status else ("switch-to-game-mode",)
+        try:
+            if switch(*target) != 0:
+                return 1
+        except (OSError, subprocess.SubprocessError):
+            return 1
+    if status < 0:
+        return 128 - status
+    return 2 if status == 1 else status
+
+
+def return_to_game(lock):
+    # The launcher and this application run as the same logged-in user.
+    # A successful SteamOS switch sets SDDM's next session before we exit.
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        return 2
+    pidfd = os.pidfd_open(int(lock.read()))
+    try:
+        status = switch("switch-to-game-mode")
+        if status == 0:
+            try:
+                signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        return status
+    finally:
+        os.close(pidfd)
+
+
+def main(args):
+    if args == ["--supported"]:
+        return 0 if supported() else 1
+    if args == ["--available"]:
+        return 0 if available() else 1
+    try:
+        if args == ['--check-restart']:
+            return 0 if available() and unlocked_local_session('self', 'Denial') else 1
+        if len(args) == 2 and args[0] == '--check-game-source':
+            return 0 if local_unlocked_game(args[1]) else 1
+        if args not in ([], ['--return-to-game-mode']):
+            return 2
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "armada-denial-session.lock"
+        if args:
+            with path.open("r+") as lock:
+                return return_to_game(lock)
+        with path.open("a+") as lock:
+            return launch(lock)
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        print(f"armada-denial-session: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

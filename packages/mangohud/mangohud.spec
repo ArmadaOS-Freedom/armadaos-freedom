@@ -35,6 +35,7 @@ Patch11:        0011-battery-percent-prefer-capacity.patch
 Patch12:        0012-msm-hide-unavailable-power-voltage.patch
 Patch13:        0013-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch
 Patch14:        0014-msm-report-gpu-memory.patch
+Patch15:        0015-mangoapp-present-on-show.patch
 
 BuildRequires:  vulkan-headers
 BuildRequires:  appstream

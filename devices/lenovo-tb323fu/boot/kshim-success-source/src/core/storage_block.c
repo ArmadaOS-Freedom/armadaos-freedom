@@ -96,19 +96,27 @@ static void canonical_uuid(uint8_t *dst, const uint8_t *src)
 static int find_partition(const struct kshim_blockdev *d,
                           const uint8_t *name, size_t name_len,
                           struct kshim_partition *out,
-                          void *scratch, size_t scratch_bytes)
+                          void *scratch, size_t scratch_bytes, bool secondary,
+                          struct kshim_gpt_identity *identity)
 {
     uint8_t *block = scratch;
     if (!device_valid(d) || !out || !block || !name ||
         scratch_bytes < KSHIM_STORAGE_SCRATCH_BYTES) return KSHIM_STORAGE_ARG;
     if (d->block_count < 6) return KSHIM_STORAGE_RANGE;
-    int rc = kshim_block_read(d, 1, 1, block);
+    const uint64_t this_header = secondary ? d->block_count - 1 : 1;
+    const uint64_t other_header = secondary ? 1 : d->block_count - 1;
+    int rc = kshim_block_read(d, this_header, 1, block);
     if (rc) return rc;
     if (!same(block, (const uint8_t *)"EFI PART", 8) ||
         get32(block + 8) != 0x00010000 || get32(block + 20))
         return KSHIM_STORAGE_FORMAT;
     uint32_t header_bytes = get32(block + 12);
     if (header_bytes < 92 || header_bytes > d->block_size) return KSHIM_STORAGE_FORMAT;
+    struct kshim_gpt_identity candidate = {0};
+    if (identity) {
+        candidate.header_crc = kshim_crc32(block, d->block_size);
+        canonical_uuid(candidate.disk_uuid, block + 56);
+    }
     uint32_t stored_crc = get32(block + 16);
     for (unsigned i = 16; i < 20; ++i) block[i] = 0;
     if (kshim_crc32(block, header_bytes) != stored_crc) return KSHIM_STORAGE_CRC;
@@ -116,16 +124,21 @@ static int find_partition(const struct kshim_blockdev *d,
     uint64_t table_lba = get64(block + 72);
     uint32_t count = get32(block + 80), entry_bytes = get32(block + 84);
     uint32_t table_crc = get32(block + 88);
-    if (get64(block + 24) != 1 || get64(block + 32) != d->block_count - 1 ||
+    if (get64(block + 24) != this_header || get64(block + 32) != other_header ||
         zero(block + 56, 16) || !count || count > 256 ||
         entry_bytes < 128 || entry_bytes > 4096 || (entry_bytes & (entry_bytes - 1)))
         return KSHIM_STORAGE_FORMAT;
     uint64_t table_bytes = (uint64_t)count * entry_bytes;
     uint64_t blocks = (table_bytes + d->block_size - 1) / d->block_size;
     if (first < 2 || first > last || last >= d->block_count - 1 ||
-        table_lba < 2 || table_lba >= first || blocks > first - table_lba ||
         blocks >= d->block_count - 1 || last >= d->block_count - 1 - blocks)
         return KSHIM_STORAGE_RANGE;
+    if (secondary) {
+        if (table_lba <= last || table_lba >= this_header || blocks > this_header - table_lba)
+            return KSHIM_STORAGE_RANGE;
+    } else if (table_lba < 2 || table_lba >= first || blocks > first - table_lba) {
+        return KSHIM_STORAGE_RANGE;
+    }
     /* Each prior occupied partition uses 16 bytes in caller scratch, so
      * overlap validation needs neither allocation nor a large stack frame. */
     uint8_t *ranges = block + 4096;
@@ -162,6 +175,10 @@ static int find_partition(const struct kshim_blockdev *d,
     if (~crc != table_crc) return KSHIM_STORAGE_CRC;
     if (!matches) return KSHIM_STORAGE_NOT_FOUND;
     *out = found;
+    if (identity) {
+        candidate.entries_crc = table_crc;
+        *identity = candidate;
+    }
     return KSHIM_STORAGE_OK;
 }
 int kshim_gpt_find_backup(const struct kshim_blockdev *d,
@@ -169,12 +186,23 @@ int kshim_gpt_find_backup(const struct kshim_blockdev *d,
                           void *scratch, size_t scratch_bytes)
 {
     static const uint8_t name[] = "ARMADA_BACKUP";
-    return find_partition(d, name, sizeof(name) - 1, out, scratch, scratch_bytes);
+    return find_partition(d, name, sizeof(name) - 1, out, scratch,
+                          scratch_bytes, false, NULL);
 }
 int kshim_gpt_find_linux_boot(const struct kshim_blockdev *d,
                               struct kshim_partition *out,
                               void *scratch, size_t scratch_bytes)
 {
     static const uint8_t name[] = "ARMADA_BOOT";
-    return find_partition(d, name, sizeof(name) - 1, out, scratch, scratch_bytes);
+    return find_partition(d, name, sizeof(name) - 1, out, scratch,
+                          scratch_bytes, false, NULL);
+}
+
+int kshim_gpt_find_userdata(const struct kshim_blockdev *d, bool secondary,
+                           struct kshim_partition *out, struct kshim_gpt_identity *identity,
+                           void *scratch, size_t scratch_bytes)
+{
+    static const uint8_t name[] = "userdata";
+    return find_partition(d, name, sizeof(name) - 1, out, scratch,
+                          scratch_bytes, secondary, identity);
 }

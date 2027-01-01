@@ -27,6 +27,8 @@
  *   - DEVICE_BOARD_TB323FU: exact "lenovo,tb323fu" or exact "lenovo,baldur".
  *   - DEVICE_BOARD_TB710FU: exact "lenovo,tb710fu" (the Linux reference), or
  *     the strict stock fingerprint described below.
+ *   - DEVICE_BOARD_TB324ZC: exact "lenovo,wuji" + "qcom,kaanapali", or
+ *     the stock Canoe, GT9976N and referenced Wuji panel combination.
  *   - "qcom,canoep" alone is a SoC marker, not a board identity.
  * Conflicting board evidence leave the board UNKNOWN; unrelated
  * devices that share a SoC keep the board UNKNOWN.
@@ -79,6 +81,14 @@ enum device_board {
     DEVICE_BOARD_TB322FC,
     DEVICE_BOARD_TB323FU,
     DEVICE_BOARD_TB710FU,
+    DEVICE_BOARD_TB324ZC,
+};
+
+enum device_wuji_panel {
+    DEVICE_WUJI_PANEL_UNKNOWN = 0,
+    DEVICE_WUJI_PANEL_NT36523,
+    DEVICE_WUJI_PANEL_RM693A0,
+    DEVICE_WUJI_PANEL_RM693A0_DVT2,
 };
 
 /*
@@ -87,10 +97,10 @@ enum device_board {
  * the same id the signed boot manifest carries).  Keep in sync with disk_boot
  * in system_files/usr/lib/armada/updates/models.py.
  */
-static inline bool device_board_has_disk_boot(enum device_board board)
+static inline bool device_board_has_disk_boot(uint32_t board)
 {
     return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
-           board == DEVICE_BOARD_TB710FU;
+           board == DEVICE_BOARD_TB710FU || board == DEVICE_BOARD_TB324ZC;
 }
 
 enum device_soc {
@@ -103,6 +113,8 @@ enum device_soc {
 struct device_info {
     enum device_board board;
     enum device_soc soc;
+    /* The firmware DT default reference. The physical panel may differ. */
+    enum device_wuji_panel wuji_default_panel;
     char model[128];
     bool model_known;
     bool model_truncated;
@@ -113,6 +125,9 @@ struct device_info {
     uint64_t dt_reported_ram_bytes;
     bool ram_known;
 };
+
+/* Check the exact stock Wuji UFS register windows and stream before MMIO. */
+bool device_wuji_storage_matches(const void *validated_fdt);
 
 /* Populate info from validated_fdt. validated_fdt must have passed
  * dt_validate(); info is caller-owned and fully overwritten. */

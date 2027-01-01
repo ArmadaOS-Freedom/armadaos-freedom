@@ -1,0 +1,9 @@
+[[device]]
+dt.compatible = "lenovo,wuji"
+device        = "lenovo-tb324zc"
+variant       = "TB324ZC"
+friendly_name = "Lenovo Legion Y700 Wuji"
+
+[battery_charge_limit]
+method = "power_supply_switch_with_thresholds"
+suggested_minimum_limit = 55

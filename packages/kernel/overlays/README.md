@@ -1,7 +1,8 @@
 # Kernel overlays
 
-Board support that should not touch the shared kernel lives here, one directory
-per board. Nothing in this directory is used by the default build.
+The package entry point (`../build.sh`) selects `wuji-dvt2` and
+`wuji-dvt2-cellular` for the shared kernel. The low-level script below has
+no implicit overlays; pass the desired list when building it directly.
 
 ```sh
 KERNEL_OVERLAYS="<name> [<name>...]" bash scripts/build-kernel.sh
@@ -17,8 +18,9 @@ For each named overlay, `scripts/build-kernel.sh` adds, after the shared
 | `<name>/dts/*.mk` | Kbuild lines appended once to the qcom Makefile: `dtb-$(CONFIG_ARCH_QCOM) += x.dtb` and composite `x-dtbs := base.dtb y.dtbo`, which Kbuild merges with fdtoverlay; every `dtb-… += x.dtb` target is staged under `dtb/qcom/` |
 | `<name>/config/*.config` | merged after `config/armada-kernel.config.overrides`, in name order; a later fragment overrides an earlier one, and only each symbol's last request is checked for surviving `=y` |
 
-An overlay should set its own `CONFIG_LOCALVERSION`, so its kernel release and
-module directory cannot be mistaken for the default build's.
+All boards in the shared package use the same `-freedom` release suffix and
+module directory. The separate Infinity variant overrides `CONFIG_LOCALVERSION`
+with `-freedom-infinity`.
 
 `FAST=1` reuses a source tree only when it was patched for the same overlay
 list (recorded in `linux-<version>.overlays` next to the tree); otherwise the

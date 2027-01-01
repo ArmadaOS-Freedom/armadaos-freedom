@@ -1,5 +1,9 @@
 **/node_modules
 **/__pycache__
+# Only the pinned Wuji compositor RPM belongs in the image context.
+denial-inputs/*
+!denial-inputs/.gitignore
+!denial-inputs/armada-denial-wuji-0.7.14-2.aarch64.rpm
 decky/freedom-control/decky/armada-control/dist
 decky/armada-store/dist
 decky/armada-emulation/dist
@@ -11,3 +15,7 @@ decky/*/py_modules/armada_apps
 # Package sources build in packages/Containerfile with packages/ as their own
 # context. The image build consumes only their published images.
 packages
+# The optional Android build reads only top-level RPM bundles.
+build-inputs/*
+!build-inputs/.gitignore
+!build-inputs/*.tar

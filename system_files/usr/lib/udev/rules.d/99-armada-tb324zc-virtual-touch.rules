@@ -1,0 +1,11 @@
+# The native-axis Goodix bridge has no SPI parent. Keep the desktop matrix
+# and let Gamescope undo it before applying the internal output orientation.
+ACTION!="add|change", GOTO="armada_tb324zc_virtual_touch_end"
+SUBSYSTEM!="input", GOTO="armada_tb324zc_virtual_touch_end"
+KERNEL!="event*", GOTO="armada_tb324zc_virtual_touch_end"
+DEVPATH!="/devices/virtual/input/input*/event*", GOTO="armada_tb324zc_virtual_touch_end"
+ATTRS{name}!="Armada Wuji GT9976N", GOTO="armada_tb324zc_virtual_touch_end"
+ATTRS{id/bustype}!="0006", GOTO="armada_tb324zc_virtual_touch_end"
+ATTRS{phys}!="armada/wuji-dvt2/native", GOTO="armada_tb324zc_virtual_touch_end"
+PROGRAM=="/usr/bin/grep -azFxq lenovo,wuji /sys/firmware/devicetree/base/compatible", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1", ENV{GAMESCOPE_TOUCH_CALIBRATION}="right"
+LABEL="armada_tb324zc_virtual_touch_end"

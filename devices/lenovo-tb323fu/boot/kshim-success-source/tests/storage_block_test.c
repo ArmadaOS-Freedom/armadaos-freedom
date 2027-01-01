@@ -147,8 +147,39 @@ static void test_linux_boot(unsigned bs) {
     assert(kshim_gpt_find_linux_boot(&dev,&p,scratch,8192)==0);
     assert(writes==0);
 }
+static void test_wuji_gpt_copies(void) {
+    fixture(4096);
+    entry_name(entry(1), "userdata");
+    reseal();
+    unsigned char *secondary = disk + 1023u * dev.block_size;
+    unsigned char *secondary_entries = disk + 1019u * dev.block_size;
+    memcpy(secondary, disk + dev.block_size, dev.block_size);
+    memcpy(secondary_entries, entry(0), dev.block_size);
+    le64(secondary + 24, 1023);
+    le64(secondary + 32, 1);
+    le64(secondary + 72, 1019);
+    le32(secondary + 16, 0);
+    le32(secondary + 16, fixture_crc(secondary, 92));
+    struct kshim_partition a, b;
+    struct kshim_gpt_identity ia, ib;
+    assert(kshim_gpt_find_userdata(&dev, false, &a, &ia, scratch, sizeof(scratch)) == 0);
+    assert(kshim_gpt_find_userdata(&dev, true, &b, &ib, scratch, sizeof(scratch)) == 0);
+    assert(a.first_lba == 300 && b.first_lba == 300 && a.last_lba == 799 && b.last_lba == 799);
+    assert(memcmp(a.uuid, b.uuid, sizeof(a.uuid)) == 0);
+    assert(ia.entries_crc == ib.entries_crc && ia.entries_crc == fixture_crc(entry(0), 512));
+    assert(ia.header_crc != ib.header_crc && ib.header_crc == fixture_crc(secondary, 4096));
+    assert(memcmp(ia.disk_uuid, ib.disk_uuid, sizeof(ia.disk_uuid)) == 0);
+    secondary_entries[127] ^= 1;
+    assert(kshim_gpt_find_userdata(&dev, true, &b, &ib, scratch, sizeof(scratch)) == KSHIM_STORAGE_CRC);
+    le64(secondary + 72, 900);
+    le32(secondary + 16, 0);
+    le32(secondary + 16, fixture_crc(secondary, 92));
+    assert(kshim_gpt_find_userdata(&dev, true, &b, &ib, scratch, sizeof(scratch)) == KSHIM_STORAGE_RANGE);
+    assert(writes == 0);
+}
 int main(void) {
     assert(fixture_crc((const unsigned char *)"123456789",9)==0xcbf43926u);
+    test_wuji_gpt_copies();
     test_boundaries(); test_gpt(512); test_gpt(4096);
     test_linux_boot(512); test_linux_boot(4096);
     assert(kshim_crc32("123456789",9)==0xcbf43926u);

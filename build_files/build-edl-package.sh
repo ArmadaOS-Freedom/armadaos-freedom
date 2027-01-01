@@ -20,19 +20,18 @@ readonly GUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 # passed to the descriptor builder as an explicit install model. Keep this
 # list in sync with the capability table in
 # system_files/usr/lib/armada/updates/models.py (AUTHORIZED_MODELS).
-readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU"
+readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU TB324ZC"
 # Models whose installed systems have the physical dual-slot backend the
 # offline upgrade drives. The descriptor carries one package-level operations
 # list: upgrade is advertised when at least one selected model is in this set
-# and every selected profile is a shipped contract model. Every shipped model
-# currently has the backend; a selected custom model still installs, but makes
-# the whole package install-only. Keep this list in sync with the
+# and every selected profile is a shipped contract model. Wuji is install-only;
+# a custom model makes the whole package install-only. Keep this list in sync with the
 # offline_upgrade flags in models.py (OFFLINE_UPGRADE_MODELS).
 readonly OFFLINE_UPGRADE_MODELS="TB322FC TB323FU TB710FU"
 # Models that update only through ARMADA_BOOT (disk_boot without mirrored_boot in models.py): any bundle that
 # carries them, install-only included, needs the signed disk boot (ARMADA_BOOT_FILES=1); without it the
 # installed system could never take an update.
-readonly ARMADA_BOOT_ONLY_MODELS="TB710FU"
+readonly ARMADA_BOOT_ONLY_MODELS="TB710FU TB324ZC"
 
 die() {
     printf 'error: %s\n' "$*" >&2
@@ -599,6 +598,14 @@ if [[ "${ARMADA_BOOT_FILES:-}" == "1" ]] && ((upgrade_enabled || armada_boot_onl
     cosign_path="$(realpath "$cosign_path")"
     disk_signer_mounts+=(-v "${cosign_path}:/run/armada-cosign:ro")
     disk_signer_mounts+=(-e COSIGN_PRIVATE_KEY -e COSIGN_PASSWORD)
+    if [[ -n "${WUJI_TEST_BOOT_PUBLIC_KEY:-}" ]]; then
+        (( "${#selected_models[@]}" == 1 )) && [[ "${selected_models[0]}" == TB324ZC ]] \
+            || die "Wuji test key requires a Wuji-only package"
+        wuji_key="$(realpath -e -- "$WUJI_TEST_BOOT_PUBLIC_KEY")"
+        [[ -f "$wuji_key" ]] || die "Wuji test boot public key is not a file"
+        disk_signer_mounts+=(-v "$wuji_key:/run/wuji-test-boot.pub:ro")
+        disk_signer_mounts+=(-e WUJI_TEST_BOOT_PUBLIC_KEY=/run/wuji-test-boot.pub)
+    fi
     producer_args+=(--disk-boot-cosign /run/armada-cosign)
 fi
 
@@ -678,6 +685,11 @@ if ((upgrade_enabled)); then
     descriptor_args+=(--offline-upgrade)
     if ((${#disk_signer_mounts[@]})); then
         descriptor_args+=(--minimum-installer-version 0.9.19 --minimum-updater-version 0.8.2)
+        # The default CI recipe builds all profiles. Check the signed seed in
+        # the same read-only tools container that verifies the archive and parts.
+        if ((${#model_ids[@]} == 0)) && [[ $devices_config == "$source_dir/build_files/edl-devices.json" ]]; then
+            descriptor_args+=(--verify-universal-boot "$source_commit" "$manifest_digest")
+        fi
     fi
 else
     for model_id in "${install_only_models[@]}"; do

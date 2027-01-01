@@ -108,6 +108,11 @@ COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
 RUN npm test && npm run build
+WORKDIR /build/armada-mobile
+COPY decky/armada-mobile/package.json decky/armada-mobile/package-lock.json ./
+RUN npm ci
+COPY decky/armada-mobile/ ./
+RUN npm run build
 WORKDIR /build/armada-emulation
 COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
 RUN npm ci
@@ -171,7 +176,11 @@ COPY system_files/etc/pki/containers/armadaos-freedom.pub /runtime-source/system
 COPY build_files/update_ab_inspect.c build_files/update_ufs_boot.c build_files/update_ufs_boot.h /runtime-source/build_files/
 COPY devices/lenovo-tb323fu/boot/kshim-success-source /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source
 
-RUN bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
+RUN --mount=type=secret,id=wuji_disk_public_key \
+    if [ -f /run/secrets/wuji_disk_public_key ]; then \
+        export WUJI_TEST_BOOT_PUBLIC_KEY=/run/secrets/wuji_disk_public_key; \
+    fi; \
+    bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
 
 RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         -fPIC -fvisibility=hidden -shared -Wl,-z,relro,-z,now \
@@ -182,11 +191,21 @@ RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_block.c \
         -o /runtime-build/libarmada-update-ab.so
 
+# Fedora 44 package builder, pinned as in packages/toolchain.env. Build the
+# matching ModemManager daemon and library without changing unrelated packages.
+FROM registry.fedoraproject.org/fedora@sha256:0c6072366ebf8ea1c8c0f3a118aad3e9a9247d3065d499e54d62968f69351966 AS wuji-modemmanager
+COPY devices/lenovo-tb324zc/cellular/modemmanager/ /input/
+RUN bash /input/build.sh
+
 FROM scratch AS ctx
 COPY build_files /build_files/
+COPY --from=wuji-modemmanager /output/ /wuji-rpms/
+COPY devices/lenovo-tb324zc/firmware/ /devices/lenovo-tb324zc/firmware/
+COPY devices/lenovo-tb324zc/cellular/system_files/ /wuji-cellular/
 COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
+COPY devices/lenovo-tb324zc/denial /denial-wuji/
 COPY --from=update-boot-tool / /system_files/
 COPY --from=update-runtime /runtime-build/libarmada-update-ab.so /system_files/usr/libexec/armada/libarmada-update-ab.so
 COPY --chmod=0755 system_files/usr/bin/armada-reboot-edl /system_files/usr/bin/armada-reboot-edl
@@ -231,14 +250,20 @@ COPY decky/freedom-control/system_files/usr/lib/armada/devices/lenovo-tb323fu.co
 COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.conf /system_files/usr/share/armada/power-profiles-SM8850.conf
 
 FROM ${BASE_IMAGE} AS armada-rootfs
+ARG WUJI_AUDIO_FIRMWARE_SHA256
 ARG ARMADA_VERSION=unknown
+ARG ARMADA_DROIDLOOM=0
+ARG ARMADA_DROIDLOOM_RPMS
+ARG ARMADA_DROIDLOOM_RPMS_SHA256
 LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
 # CI sets the published labels through the chunkah config; this one is for
 # local builds, so build-edl-package-local can pass the image's revision on.
 ARG ARMADA_REVISION=unknown
 LABEL org.opencontainers.image.revision="${ARMADA_REVISION}"
+ARG ARMADA_DENIAL_MOBILE=1
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,source=denial-inputs,target=/packages/denial,ro \
     --mount=type=bind,from=steam-bootstrap,source=/steam-bootstrap,target=/packages/steam-bootstrap \
     --mount=type=bind,from=fex,source=/rpms,target=/packages/fex \
     --mount=type=bind,from=mesa,source=/rpms,target=/packages/mesa \
@@ -270,10 +295,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=iio-sensor-proxy,source=/rpms,target=/packages/iio-sensor-proxy \
     --mount=type=bind,from=pipewire,source=/rpms,target=/packages/pipewire \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-mobile/dist,target=/packages/decky-mobile-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
+    --mount=type=secret,id=wuji_touch_decoder \
+    --mount=type=secret,id=wuji_audio_firmware \
     --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
+    --mount=type=bind,source=build-inputs,target=/packages/droidloom,ro \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     mkdir -p /usr/lib/armada && \
@@ -283,12 +312,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 RUN bootc container lint
 
 FROM ${CHUNKAH_IMAGE} AS chunkah
+# Only the packager needs the RPM v4/v6 query adapter, not the installed OS.
+COPY --chmod=0755 build_files/chunkah-rpm /usr/local/bin/rpm
 ARG CHUNKAH_CONFIG_STR
 RUN --mount=from=armada-rootfs,target=/chunkah,ro \
     /bin/bash -o pipefail -c ' \
         set -e; \
         start=${SECONDS}; \
-        chunkah build --verbose --compressed --compression-level 6 \
+        PATH="/usr/local/bin:$PATH" chunkah build --verbose --compressed --compression-level 6 \
             --arch arm64 --max-layers 128 --source-date-epoch 0 \
             --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \

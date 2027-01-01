@@ -701,6 +701,32 @@ class WrapperArgumentTests(unittest.TestCase):
                 self.assertEqual([], install_only)
             return producer, descriptor
 
+    def test_universal_recipe_checks_signed_wuji_boot_before_emitting_descriptor(self):
+        with build_fixture(full_build=True) as fixture:
+            config = fixture.source / 'build_files/edl-devices.json'
+            data = json.loads(config.read_bytes())
+            del data['profiles'][THIRD_MODEL]
+            config.write_text(json.dumps(data), encoding='utf-8')
+            result = run_wrapper(fixture, base_arguments(fixture))
+            self.assertEqual(0, result.returncode, _diagnostics(result))
+            descriptor, = [argv for argv in read_docker_log(fixture)
+                           if _invoked(argv, 'make-universal-update-descriptor.py')]
+            start = descriptor.index('--verify-universal-boot')
+            self.assertEqual([SOURCE_COMMIT, MANIFEST_DIGEST], descriptor[start + 1:start + 3])
+            self.assertNotIn('COSIGN_PRIVATE_KEY', descriptor)
+        _, subset = self._run_full_build(('TB322FC', 'TB324ZC'))
+        self.assertNotIn('--verify-universal-boot', subset)
+        with build_fixture(full_build=True) as fixture:
+            data = json.loads(REAL_DEVICES_CONFIG.read_bytes())
+            del data['profiles']['TB324ZC']
+            custom = fixture.source / 'custom.json'
+            custom.write_text(json.dumps(data), encoding='utf-8')
+            result = run_wrapper(fixture, base_arguments(fixture) + ['--devices-config', str(custom)])
+            self.assertEqual(0, result.returncode, _diagnostics(result))
+            descriptor, = [argv for argv in read_docker_log(fixture)
+                           if _invoked(argv, 'make-universal-update-descriptor.py')]
+            self.assertNotIn('--verify-universal-boot', descriptor)
+
     def test_y700_alone_builds_an_upgrade_package(self):
         producer, descriptor = self._run_full_build(("TB322FC",))
         self.assertIn("--offline-upgrade", producer)

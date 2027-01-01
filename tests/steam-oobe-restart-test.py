@@ -26,8 +26,6 @@ FIXUPS_REL = pathlib.Path("system_files/usr/libexec/armada/armada-fixups")
 TIMEOUT = 5
 FIXUP_ORDER = (
     "fix_desktop_ownership",
-    "fix_proton_11_tool_id",
-    "strip_compat_wildcard",
     "migrate_sddm_autologin",
     "sync_steam_oobe",
 )

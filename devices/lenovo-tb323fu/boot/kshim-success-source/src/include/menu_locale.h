@@ -271,6 +271,7 @@ typedef enum kshim_menu_text_id {
     /* TB710FU names: appended so every earlier text id keeps its value. */
     KSHIM_TEXT_DEVICE_TB710FU_NAME,
     KSHIM_TEXT_BOARD_TB710FU_NAME,
+    KSHIM_TEXT_BOARD_TB324ZC_NAME,
     /* Pending next-boot row and boot-log row; appended so every earlier text
      * id keeps its value. The FMT ids carry exactly one %s each. */
     KSHIM_TEXT_SETTINGS_NEXT_BOOT_FMT,

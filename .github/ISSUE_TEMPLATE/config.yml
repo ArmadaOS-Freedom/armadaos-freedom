@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: "使用求助与交流 / Discussions"
+    url: https://github.com/ArmadaOS-Freedom/armadaos-freedom/discussions
+    about: "提问、讨论想法或展示成果。Ask questions, explore ideas or share your work."
+  - name: "贡献指南 / Contributing"
+    url: https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md
+    about: "作者署名、脱敏、评审和测试。Authorship, redaction, review and testing."
   - name: "项目文档 / Documentation"
     url: https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/README.zh-CN.md
     about: "设备支持与安装说明。Supported devices and setup."

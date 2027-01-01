@@ -583,7 +583,7 @@ check("device-env SM8750 prime", odin3.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env SM8750 irq unrestricted", odin3.get("ARMADA_IRQ_CORES") == "''")
 check("device-env non-SM8250 Proton defaults",
       odin3.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton-experimental-arm64:proton_11-arm64:proton-cachyos-11.0-arm64")
+      "proton-experimental-arm64:proton_11-arm64")
 gen4 = run_device_env("Lenovo Legion Y700 Gen4")
 check("device-env Gen4 big", gen4.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env Gen4 prime", gen4.get("ARMADA_PRIME_CORES") == "6-7")
@@ -658,7 +658,7 @@ check("device-env Pocket DS enables sync suspend",
 pocket5 = run_device_env("Retroid Pocket 5")
 check("device-env SM8250 Proton defaults",
       pocket5.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton-cachyos-11.0-arm64")
+      "proton-experimental-arm64:proton_11-arm64")
 mangmi = run_device_env("MANGMI Air Y Pro")
 check("device-env MANGMI profile",
       mangmi.get("ARMADA_DEVICE_ID") == "mangmi-air-y-pro" and

@@ -1,0 +1,16 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md) · [Contributing](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md)
+
+        先讨论方向。形成明确方案后请关联功能建议 Issue。示例请先脱敏。
+        Explore the idea here. Link a feature issue once the proposal is concrete. Redact private details in examples.
+  - type: textarea
+    attributes:
+      label: 使用场景 / Use case
+      description: 谁遇到了什么限制？Who runs into which limitation?
+  - type: textarea
+    attributes:
+      label: 可选方案 / Options
+      description: 有哪些取舍或待讨论的问题？What trade-offs or open questions should we discuss?
