@@ -342,6 +342,9 @@ KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_msm_telemetry_pm.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_clx.py"
 if board_enabled tb323fu; then
     KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_sm8850_lutdma.py"
+    if [[ "${KERNEL_VERSION}" == 7.4 ]]; then
+        KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_psci.py"
+    fi
 fi
 python3 "${REPO_ROOT}/tests/test_aw882xx_gpio.py"
 python3 "${REPO_ROOT}/tests/test_infinity_package.py"

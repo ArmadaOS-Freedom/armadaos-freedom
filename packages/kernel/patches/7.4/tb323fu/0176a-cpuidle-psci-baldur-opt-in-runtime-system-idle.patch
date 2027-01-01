@@ -5,8 +5,8 @@ Require the cluster gate to be closed at probe so the runtime experiment
 can request the AOSS holds before opening the cluster gate.
 
 Set the flag before registering the domain. The read-only parameter avoids
-changing genpd flags while other CPUs use the domain. The PREEMPT_RT
-restriction and system suspend path still use the existing flags.
+changing genpd flags while other CPUs use the domain. Domains eligible for runtime
+idle retain the Linux 7.4 unknown initial power state.
 
 Link: https://github.com/bobsixsixsix-boop/legion-y700-gen5/blob/39ac88f88dd395faebe05d7f27caf4d3b9d99f3b/linux/kernel-y14/patches/1043-cpuidle-psci-domain-allow_system_off.patch
 ---
@@ -25,13 +25,11 @@ diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/drivers/cpuidle/cpuidle-psc
  static bool psci_pd_is_cluster(struct generic_pm_domain *pd)
  {
  	struct gpd_link *link;
-@@ -93,7 +98,8 @@
- 		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP | GENPD_FLAG_POWER_UNKNOWN;
- 		pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
+@@ -93,5 +98,6 @@
+ 		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP;
  		if (of_machine_is_compatible("lenovo,baldur") &&
--		    of_node_name_eq(np, "power-domain-system"))
+-		    of_node_name_eq(np, "power-domain-system")) {
 +		    of_node_name_eq(np, "power-domain-system") &&
-+		    (!allow_system_off || READ_ONCE(allow_cluster_off)))
++		    (!allow_system_off || READ_ONCE(allow_cluster_off))) {
  			pd->flags |= GENPD_FLAG_RPM_ALWAYS_ON;
- 	} else {
- 		pd->flags |= GENPD_FLAG_ALWAYS_ON;
+ 		} else {

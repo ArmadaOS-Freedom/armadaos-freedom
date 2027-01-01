@@ -19,7 +19,8 @@ Signed-off-by.
   1894 for CPU6-7. Keep the native SCMI performance domains.
 - cpuidle-psci-domain: on lenovo,baldur keep the system power domain
   always on in runtime idle (GENPD_FLAG_RPM_ALWAYS_ON), so its
-  domain-idle-state is entered only in system suspend.
+  domain-idle-state is entered only in system suspend. Register it
+  powered on so genpd can publish the RPMh supplier on Linux 7.4.
 - cpuidle-psci-domain: add allow_cluster_off (default Y).  When it is
   N, cluster domains return -EBUSY for their idle states in runtime
   idle; system suspend still uses them.
@@ -177,13 +178,25 @@ diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/drivers/cpuidle/cpuidle-psc
  	if (!state->data)
  		return 0;
  
-@@ -70,6 +92,9 @@
+@@ -69,6 +91,12 @@
+ 	if (use_osi) {
  		pd->power_off = psci_pd_power_off;
- 		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP | GENPD_FLAG_POWER_UNKNOWN;
- 		pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
+-		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP | GENPD_FLAG_POWER_UNKNOWN;
+-		pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
++		pd->flags |= GENPD_FLAG_ACTIVE_WAKEUP;
 +		if (of_machine_is_compatible("lenovo,baldur") &&
-+		    of_node_name_eq(np, "power-domain-system"))
++		    of_node_name_eq(np, "power-domain-system")) {
 +			pd->flags |= GENPD_FLAG_RPM_ALWAYS_ON;
++		} else {
++			pd->flags |= GENPD_FLAG_POWER_UNKNOWN;
++			pd->state_idx = pd->state_count ? pd->state_count - 1 : 0;
++		}
  	} else {
  		pd->flags |= GENPD_FLAG_ALWAYS_ON;
- 	}
+@@ -78,5 +106,5 @@
+ 	pd_gov = pd->states ? &pm_domain_cpu_gov : NULL;
+ 
+-	ret = pm_genpd_init(pd, pd_gov, use_osi);
++	ret = pm_genpd_init(pd, pd_gov, pd->flags & GENPD_FLAG_POWER_UNKNOWN);
+ 	if (ret)
+ 		goto free_pd_prov;
