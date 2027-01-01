@@ -154,6 +154,7 @@
 0234-drm-msm-dpu-qseed-v11-reflected-fetch.patch
 7.4/common/0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
+7.4/common/0753-ASoC-qdsp6-retry-interrupted-graph-restores.patch
 0258-power-supply-battmgr-elden-charge-protection-switch.patch
 7.4/common/0259-drm-msm-baldur-enable-a840-clx.patch
 0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch

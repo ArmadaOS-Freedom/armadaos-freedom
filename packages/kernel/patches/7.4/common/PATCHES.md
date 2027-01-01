@@ -141,3 +141,6 @@ The package catalogue covers unchanged patches from the shared directory.
 - `patches/7.4/common/0531a-ASoC-serialize-resume-with-unbind.patch`
   source: ArmadaOS Freedom
   upstream: local
+- `patches/7.4/common/0753-ASoC-qdsp6-retry-interrupted-graph-restores.patch`
+  source: ArmadaOS Freedom
+  upstream: local
