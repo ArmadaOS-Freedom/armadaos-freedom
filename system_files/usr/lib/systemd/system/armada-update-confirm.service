@@ -3,7 +3,7 @@
 Description=Armada Linux update trial confirmation
 ConditionPathExists=|/sys/firmware/devicetree/base/chosen/armada,update-transaction
 ConditionPathExists=|/sys/firmware/devicetree/base/chosen/armada,boot-source
-After=local-fs.target dbus.service systemd-logind.service
+After=local-fs.target dbus.service systemd-logind.service armada-decky-sync.service
 StartLimitIntervalSec=10min
 StartLimitBurst=10
 

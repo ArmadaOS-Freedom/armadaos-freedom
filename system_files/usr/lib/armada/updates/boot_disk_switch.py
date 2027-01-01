@@ -776,6 +776,12 @@ def recover_pending(root, initial, *, trusted_key):
     _verified_generation(
         boot, pending["expected"], pending["model"], pending["currentDeployment"], trusted_key)
     boot_disk_selector.ensure_root_binding(root, pending["currentDeployment"], create=False)
+    # Recovery runs at startup, before the updater prepares writable mounts.
+    if Path(root) == Path("/sysroot"):
+        try:
+            deployment_store._make_mounts_writable((boot,))
+        except deployment_store.DeploymentError as exc:
+            raise BootDiskSwitchError(str(exc)) from exc
     if active == pending["target"]:
         try:
             _checkpoint_boot(boot, dry_run=True)

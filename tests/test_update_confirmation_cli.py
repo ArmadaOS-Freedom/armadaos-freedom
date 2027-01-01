@@ -20,9 +20,9 @@ sys.path.insert(0, str(ROOT / "system_files/usr/lib/armada"))
 from updates import trial_confirmation as tc
 
 
-def _unit_directives(key: str) -> list[str]:
+def _unit_directives(key: str, unit: Path = SERVICE_UNIT) -> list[str]:
     values = []
-    for raw in SERVICE_UNIT.read_text(encoding="utf-8").splitlines():
+    for raw in unit.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if line.startswith(key + "="):
             values.append(line.split("=", 1)[1])
@@ -166,6 +166,12 @@ class ConfirmationCliTest(unittest.TestCase):
 
 class ConfirmationServicePolicyTest(unittest.TestCase):
     """The unit must not hold graphical.target while Wayland logs in late."""
+
+    def test_decky_sync_runs_between_recovery_and_confirmation(self) -> None:
+        recovery = SERVICE_UNIT.with_name("armada-linux-recovery.service")
+        sync = "armada-decky-sync.service"
+        self.assertIn(sync, " ".join(_unit_directives("Before", recovery)).split())
+        self.assertIn(sync, " ".join(_unit_directives("After")).split())
 
     def test_nonblocking_exec_unit_keeps_bounded_restart_policy(self) -> None:
         self.assertEqual(_unit_directives("Type"), ["exec"])

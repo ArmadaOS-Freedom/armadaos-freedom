@@ -229,12 +229,19 @@ def _candidate_sockets(uid: int) -> tuple[Path, list[Path]]:
             continue
         if not _SOCKET_NAME_RE.match(name):
             continue
-        matched_name = True
         candidate = runtime_dir / name
         try:
             cst = os.lstat(candidate)
         except OSError:
+            matched_name = True
             continue
+        # Gamescope publishes its statistics link and lock before Wayland starts.
+        if cst.st_uid == uid and (
+            (name == "gamescope-stats" and stat.S_ISLNK(cst.st_mode))
+            or (name == "gamescope-stats.lck" and stat.S_ISREG(cst.st_mode))
+        ):
+            continue
+        matched_name = True
         if stat.S_ISLNK(cst.st_mode) or not stat.S_ISSOCK(cst.st_mode):
             continue
         if cst.st_uid != uid:

@@ -335,6 +335,30 @@ class BootContextTests(unittest.TestCase):
             with self.assertRaises(BootContextError):
                 read_boot_context(booted, witness_path, nul_path)
 
+    def test_disk_checkpoint_uses_the_live_board_identity(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dt = Path(tmpdir)
+            chosen = dt / "chosen"
+            chosen.mkdir()
+            source = chosen / "armada,boot-source"
+            source.write_bytes(b"armada_boot\0")
+            cmdline = dt / "cmdline"
+            binding = f"default/{COMMIT_CSUM}.5"
+            cmdline.write_text(f"armada.deployment={binding} ostree=/ostree/armada/{COMMIT_CSUM}.5")
+            booted = make_booted(stateroot="default", serial=5)
+            for compatible, expected in (
+                (b"lenovo,baldur\0lenovo,tb323fu\0qcom,kaanapali\0", "TB323FU"),
+                (b"lenovo,elden\0qcom,sm8750\0", "TB322FC"),
+                (b"lenovo,baldur\0lenovo,elden\0", None),
+                (b"unknown\0", None),
+            ):
+                with self.subTest(compatible=compatible):
+                    (dt / "compatible").write_bytes(compatible)
+                    context = read_boot_context(
+                        booted, chosen / "absent", cmdline, boot_source_path=source)
+                    self.assertEqual(context.get("model"), expected)
+                    self.assertEqual(context["deployment"], binding)
+
     def test_armada_boot_reads_disk_evidence_without_witness(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)

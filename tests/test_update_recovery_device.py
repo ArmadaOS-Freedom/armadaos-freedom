@@ -85,6 +85,44 @@ class TestUpdateRecoveryDevice(unittest.TestCase):
         (res_edl, _, _) = self._locate(require_edl=True)
         self.assertEqual(res_edl, (self.dev.resolve(), PART_UUID, 1, 0))
 
+    def _fabl(self):
+        (self.dt / 'compatible').write_bytes(b'lenovo,baldur\0qcom,kaanapali\0')
+        (self.chosen / 'kshim,settings-v1').unlink()
+        (self.chosen / 'armada,fabl-version').write_bytes(struct.pack('>I', 1))
+        (self.chosen / 'armada,boot-source').write_bytes(b'armada_boot\0')
+        (self.chosen / 'armada,root-medium').write_bytes(b'internal\0')
+        (self.chosen / 'armada,boot-stage').write_bytes(b'os\0')
+
+    def test_fabl_disk_boot_needs_no_kshim_settings(self):
+        self._fabl()
+        result, _, _ = self._locate(require_edl=False)
+        self.assertEqual(result, (self.dev.resolve(), PART_UUID, 2, 0))
+        with self.assertRaises(FileNotFoundError):
+            self._locate(require_edl=True)
+
+    def test_fabl_keeps_ufs_checks(self):
+        self._fabl()
+        (self.node / 'size').write_text('1234\n')
+        with self.assertRaisesRegex(RecoveryLayoutError, '2GiB'):
+            self._locate(require_edl=False)
+
+    def test_fabl_does_not_infer_launcher_from_missing_settings(self):
+        self._fabl()
+        for name, bad in [('armada,fabl-version', struct.pack('>I', 2)),
+                          ('armada,boot-source', b'other\0'),
+                          ('armada,root-medium', b'sd\0'),
+                          ('armada,boot-stage', b'installer\0')]:
+            with self.subTest(name=name):
+                path = self.chosen / name
+                original = path.read_bytes()
+                path.write_bytes(bad)
+                with self.assertRaises((FileNotFoundError, RecoveryLayoutError)):
+                    self._locate(require_edl=False)
+                path.write_bytes(original)
+        (self.chosen / 'armada,fabl-version').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self._locate(require_edl=False)
+
     def test_locate_tb710fu_ufshc_controller(self):
         # SM8650 (TB710FU) names its UFS host `<addr>.ufshc` in sysfs, not `<addr>.ufs` (issue #227).
         (self.dt / 'compatible').write_bytes(b'lenovo,tb710fu\0qcom,sm8650\0')

@@ -6,6 +6,8 @@ import stat
 import struct
 from pathlib import Path
 
+from .models import COMPATIBLE_MODELS
+
 WITNESS_PATH = Path('/sys/firmware/devicetree/base/chosen/armada,boot-witness')
 # kShim evidence sources: 1 firmware bootargs, 2 firmware initrd bootconfig.
 WITNESS_SOURCES = (1, 2)
@@ -215,11 +217,21 @@ def read_boot_context(booted, witness_path=WITNESS_PATH, cmdline_path=CMDLINE_PA
     if '\x00' in cmdline:
         raise BootContextError('cmdline contains a NUL byte')
     try:
-        return decode_boot_context(witness, cmdline, booted, boot_source=boot_source)
+        context = decode_boot_context(witness, cmdline, booted, boot_source=boot_source)
     except BootContextError:
         raise
     except (ValueError, struct.error) as error:
         raise BootContextError(f'invalid boot evidence: {error}') from error
+    if boot_source == 'armada_boot':
+        # Read-only trial queries need the live model to match the activation record.
+        try:
+            compatible = _read_regular(Path(boot_source_path).parent.parent / 'compatible', 4096)
+        except (BootContextError, OSError):
+            return context
+        models = {COMPATIBLE_MODELS[t] for t in compatible.split(b'\0') if t in COMPATIBLE_MODELS}
+        if len(models) == 1:
+            context['model'] = models.pop()
+    return context
 
 
 def read_boot_slot(witness_path=WITNESS_PATH):

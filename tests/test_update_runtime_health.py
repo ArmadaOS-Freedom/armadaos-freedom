@@ -223,6 +223,27 @@ class RuntimeHealthTests(unittest.TestCase):
                 for endpoint in bound:
                     endpoint.close()
 
+    def test_gamescope_stats_appear_before_the_wayland_socket(self):
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / str(uid)
+            runtime.mkdir(mode=0o700)
+            (runtime / "gamescope-stats.lck").touch()
+            (runtime / "gamescope-stats").symlink_to("stats")
+            with mock.patch.object(runtime_health, "RUNTIME_USERS_ROOT", root):
+                with self.assertRaises(runtime_health.RuntimeNotReady):
+                    runtime_health._candidate_sockets(uid)
+                bad = runtime / "gamescope-0"
+                bad.touch()
+                with self.assertRaises(runtime_health.RuntimeHealthError) as error:
+                    runtime_health._candidate_sockets(uid)
+                self.assertNotIsInstance(error.exception, runtime_health.RuntimeNotReady)
+                bad.unlink()
+                with socket.socket(socket.AF_UNIX) as endpoint:
+                    endpoint.bind(str(bad))
+                    self.assertEqual(runtime_health._candidate_sockets(uid), (runtime, [bad]))
+
     def test_lock_sidecars_are_ignored_before_candidate_matching(self):
         uid = os.getuid()
         with tempfile.TemporaryDirectory() as tmp:

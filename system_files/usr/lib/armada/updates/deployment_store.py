@@ -76,80 +76,54 @@ def _new_sysroot(Gio, OSTree, root):
     return OSTree.Sysroot.new(Gio.File.new_for_path(str(root)))
 
 
-def _initialize_writable_sysroot(sysroot, root):
-    """Bring /sysroot writable for a live canonical root, then initialize.
-
-    For a live canonical ``Path('/sysroot')`` only: probe writability of
-    ``root`` and ``root/ostree/repo``; if either is read-only, enter a
-    private mount namespace (``os.unshare(CLONE_NEWNS)``) and make the
-    whole tree rprivate before remounting the offending bind mounts rw.
-    Remounts are bind-only (``-o remount,bind,rw``), scoped to the two
-    known targets, and never fall back to a global or device remount.
-
-    For any other root the existing initializer is used unchanged and no
-    namespace or remount work is performed.
-
-    Raises ``DeploymentError`` if preparation or initialization fails.
-    """
+def _make_mounts_writable(targets):
+    """Remount only the requested read-only mounts in a private namespace."""
     try:
-        canonical = Path("/sysroot")
+        if not any(os.statvfs(str(t)).f_flag & os.ST_RDONLY for t in targets):
+            return
         try:
-            is_live = Path(root).resolve() == canonical.resolve()
-        except OSError:
-            is_live = False
-
-        targets = ()
-        if is_live:
-            targets = [root, root / "ostree" / "repo"]
-            boot = Path("/boot")
-            if not boot.is_symlink() and boot.is_mount():
-                targets.append(boot)
-            targets = tuple(targets)
-            needs_ns = any(
-                os.statvfs(str(t)).f_flag & os.ST_RDONLY for t in targets
+            os.unshare(os.CLONE_NEWNS)
+        except (OSError, AttributeError) as exc:
+            raise DeploymentError(f"sysroot unshare(CLONE_NEWNS) failed: {exc}") from exc
+        subprocess.run(
+            ["/usr/bin/mount", "-n", "--make-rprivate", "/"],
+            check=True, capture_output=True, text=True,
+        )
+        for target in targets:
+            if not os.statvfs(str(target)).f_flag & os.ST_RDONLY:
+                continue
+            subprocess.run(
+                ["/usr/bin/mount", "-n", "-o", "remount,bind,rw", str(target)],
+                check=True, capture_output=True, text=True,
             )
-            if needs_ns:
-                try:
-                    os.unshare(os.CLONE_NEWNS)
-                except (OSError, AttributeError) as exc:
-                    raise DeploymentError(
-                        f"sysroot unshare(CLONE_NEWNS) failed: {exc}"
-                    ) from exc
-                subprocess.run(
-                    ["/usr/bin/mount", "-n", "--make-rprivate", "/"],
-                    check=True,
-                    capture_output=True,
-                    text=True,
+            if os.statvfs(str(target)).f_flag & os.ST_RDONLY:
+                raise DeploymentError(
+                    f"sysroot bind remount rw claimed success but target still ro: {target}"
                 )
-                for t in targets:
-                    if os.statvfs(str(t)).f_flag & os.ST_RDONLY:
-                        subprocess.run(
-                            [
-                                "/usr/bin/mount",
-                                "-n",
-                                "-o",
-                                "remount,bind,rw",
-                                str(t),
-                            ],
-                            check=True,
-                            capture_output=True,
-                            text=True,
-                        )
-                        if os.statvfs(str(t)).f_flag & os.ST_RDONLY:
-                            raise DeploymentError(
-                                f"sysroot bind remount rw claimed success "
-                                f"but target still ro: {t}"
-                            )
-
-        if not sysroot.initialize_with_mount_namespace(None):
-            raise DeploymentError("sysroot initialize_with_mount_namespace failed")
-    except DeploymentError:
-        raise
     except subprocess.CalledProcessError as exc:
         stderr = (exc.stderr or "").strip() or "<empty stderr>"
         raise DeploymentError(
             f"sysroot mount command failed ({exc.cmd[0]} ...): {stderr}"
         ) from exc
+    except (OSError, AttributeError) as exc:
+        raise DeploymentError(f"sysroot prepare failed: {exc}") from exc
+
+
+def _initialize_writable_sysroot(sysroot, root):
+    """Prepare the live sysroot mounts before initializing OSTree."""
+    try:
+        try:
+            is_live = Path(root).resolve() == Path("/sysroot").resolve()
+        except OSError:
+            is_live = False
+        if is_live:
+            targets = [root, root / "ostree" / "repo"]
+            boot = Path("/boot")
+            if not boot.is_symlink() and boot.is_mount():
+                targets.append(boot)
+            _make_mounts_writable(targets)
+        if not sysroot.initialize_with_mount_namespace(None):
+            raise DeploymentError("sysroot initialize_with_mount_namespace failed")
     except (OSError, AttributeError) as exc:
         raise DeploymentError(f"sysroot prepare failed: {exc}") from exc
 

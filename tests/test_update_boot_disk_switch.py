@@ -512,6 +512,40 @@ class UpdateBootDiskSwitchTests(unittest.TestCase):
             (self.boot / "armada" / "finished-switch.json").exists())
         self.assertFalse((self.boot / "armada" / "pending-switch.json").exists())
 
+    def test_recovery_on_read_only_boot_uses_a_private_mount(self):
+        boot_disk_switch.activate(self.root, self.initial, self._make_plan(),
+                                  trusted_key=self.trusted_key, receipt=self._make_receipt())
+        events = []
+        readonly = mock.Mock(f_flag=os.ST_RDONLY)
+
+        def mount(argv, **kwargs):
+            events.append(argv)
+            if argv[-2:] == ["remount,bind,rw", str(self.boot)]:
+                readonly.f_flag = 0
+
+        activate = boot_disk_selector.activate_generation
+
+        def switch(*args):
+            if readonly.f_flag:
+                raise OSError(30, "Read-only file system")
+            return activate(*args)
+
+        with (mock.patch.object(boot_disk_selector, "ensure_root_binding"),
+              mock.patch.object(boot_disk_selector, "activate_generation", side_effect=switch),
+              mock.patch.object(os, "statvfs", return_value=readonly),
+              mock.patch.object(os, "CLONE_NEWNS", 0x20000, create=True),
+              mock.patch.object(os, "unshare", side_effect=events.append, create=True),
+              mock.patch.object(subprocess, "run", side_effect=mount)):
+            self.assertTrue(boot_disk_switch.recover_pending(
+                Path("/sysroot"), self.initial, trusted_key=self.trusted_key))
+        self.assertEqual(events, [
+            0x20000,
+            ["/usr/bin/mount", "-n", "--make-rprivate", "/"],
+            ["/usr/bin/mount", "-n", "-o", "remount,bind,rw", str(self.boot)],
+        ])
+        self.assertEqual(self._read_selector(), _OLD_GEN)
+        self.assertIsNone(self._read_pending())
+
     def test_recover_pending_broken_new_boot_restores_old(self):
         """A broken new boot recovers to the exact old generation without promoting."""
         plan = self._make_plan()
