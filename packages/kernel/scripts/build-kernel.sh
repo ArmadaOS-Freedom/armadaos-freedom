@@ -15,6 +15,8 @@ PATCHES_DIR="${REPO_ROOT}/patches"
 DTS_DIR="${REPO_ROOT}/dts"
 KCONFIG_OVERRIDES="${REPO_ROOT}/config/armada-kernel.config.overrides"
 KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
+# Match the whitespace accepted by the overlay loop in all feature checks.
+KERNEL_OVERLAYS="${KERNEL_OVERLAYS//[[:space:]]/ }"
 wuji_74=0
 if [[ "${KERNEL_VERSION}" == 7.4 && " ${KERNEL_OVERLAYS} " == *" wuji-dvt2 "* ]]; then
     wuji_74=1
@@ -81,7 +83,7 @@ for overlay in ${KERNEL_OVERLAYS}; do
     OVERLAY_DIRS+=("${REPO_ROOT}/overlays/${overlay}")
 done
 
-if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2 "* ]] &&
    [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
     WUJI_STOCK_DTB="${WUJI_STOCK_DTB:-${REPO_ROOT}/overlays/wuji-dvt2/rm693a0-dvt2.dtb}"
     : "${WUJI_AW88480_SOURCE:?Set WUJI_AW88480_SOURCE to the Awinic V2.0.13 source ZIP}"
