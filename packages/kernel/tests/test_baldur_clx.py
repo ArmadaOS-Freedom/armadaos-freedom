@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the CLX policy in the actual patched MSM driver functions."""
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -28,6 +29,8 @@ class BaldurClxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tree = Path(os.environ["KERNEL_TREE"]) / "drivers/gpu/drm/msm"
+        makefile = Path(os.environ["KERNEL_TREE"]) / "Makefile"
+        cls.legacy = re.search(r"^PATCHLEVEL\s*=\s*2$", makefile.read_text(), re.M) is not None
         cls.msm = (tree / "msm_drv.c").read_text()
         cls.hfi = (tree / "adreno/a6xx_hfi.c").read_text()
         cls.gmu = (tree / "adreno/a6xx_gmu.c").read_text()
@@ -96,7 +99,7 @@ static int a6xx_hfi_send_msg(struct a6xx_gmu *gmu, int id, void *msg, size_t siz
             (self.hfi, "static int a6xx_hfi_enable_iff_pclx("),
             (self.hfi, "static int a6xx_hfi_enable_clx("),
         ))
-        cases = r"""
+        cases = ("\n#define LEGACY_CLX 1\n" if self.legacy else "") + r"""
 int main(void)
 {
     struct a6xx_hfi_clx_table_v2_cmd clx = { .version = 2 };
@@ -106,10 +109,28 @@ int main(void)
     struct adreno_info adreno = { .a6xx = &info };
     struct a6xx_gpu gpu = { .base.info = &adreno };
 
+#ifdef LEGACY_CLX
     board = "lenovo,elden";
     assert(a6xx_hfi_enable_clx(&gpu.gmu) == 0 && sends == 0 && !gpu.gmu.baldur_clx_attempted);
     board = "qcom,kaanapali";
     assert(a6xx_hfi_enable_clx(&gpu.gmu) == 0 && sends == 0 && !gpu.gmu.baldur_clx_attempted);
+#else
+    /* Outside Baldur, the GPU catalogue controls CLX and optional IFF/PCLX. */
+    board = "lenovo,elden";
+    info.clx_tbl = NULL;
+    assert(a6xx_hfi_enable_clx(&gpu.gmu) == 0 && sends == 0 && !gpu.gmu.baldur_clx_attempted);
+    board = "qcom,kaanapali";
+    info.clx_tbl = &clx;
+    info.limits_tbl = NULL;
+    assert(a6xx_hfi_enable_clx(&gpu.gmu) == 0 && sends == 2 && !gpu.gmu.baldur_clx_attempted);
+    info.limits_tbl = &limits;
+    sends = 0;
+    assert(a6xx_hfi_enable_clx(&gpu.gmu) == 0 && sends == 4 && !gpu.gmu.baldur_clx_attempted);
+    sends = 0;
+    fail_at = 2;
+    assert(a6xx_hfi_enable_clx(&gpu.gmu) == -EIO && sends == 2 && !gpu.gmu.baldur_clx_attempted);
+#endif
+
     board = "lenovo,baldur";
     for (fail_at = 1; fail_at <= 4; fail_at++) {
         sends = 0;
