@@ -138,3 +138,6 @@ The package catalogue covers unchanged patches from the shared directory.
   source: https://github.com/armada-os/armada/blob/744e7d371d7cdf95b7bce5fab5bf2410ca75eb63/packages/kernel/patches/7.4/common/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
   upstream: local
   notes: Handles the controller's AUTO_ENUM_FAILED interrupt, which mainline logs as "SWR unknown interrupt value: 2048", by restarting the hardware enumeration as the vendor driver does (v2.0 and later controllers only, where the bit has that meaning; at most five restarts per runtime resume). A safety net for devices that still lose sync; before 0090 it brought the KONKR Pocket FIT's WCD9395 RX device back after resumes where it would otherwise have stayed unattached.
+- `patches/7.4/common/0531a-ASoC-serialize-resume-with-unbind.patch`
+  source: ArmadaOS Freedom
+  upstream: local
