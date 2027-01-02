@@ -35,6 +35,17 @@ export SYSTEM_PATH="${PATH}"
 export SYSTEM_LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}"
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
 
+# Use Vulkan for CEF in Gamescope sessions. WebHelper can lose its first
+# swapchain with Gamescope WSI, causing Chromium to restart the GPU process.
+# Scope the WSI workaround to WebHelper so games retain presentation support.
+cef_env=/usr/lib/armada/steam-cef-env.bash
+if [[ ${ENABLE_GAMESCOPE_WSI:-} == 1 && ! -v BASH_ENV &&
+      ! -v ANGLE_DEFAULT_PLATFORM && ! -v DISABLE_GAMESCOPE_WSI &&
+      -r "$cef_env" && -r "$steam_arm_dir/steamwebhelper.sh" ]]; then
+    export BASH_ENV="$cef_env"
+    steam_args+=(-cef-use-vulkan)
+fi
+
 # prune the Proton 11 registration earlier releases wrote; the internal-name
 # match keeps user-created tool dirs safe
 proton11_reg="${steam_root}/compatibilitytools.d/proton-11-arm64"
