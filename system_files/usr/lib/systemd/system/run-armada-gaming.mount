@@ -1,0 +1,8 @@
+[Unit]
+Description=Expose image gaming components outside the Steam runtime's private /usr
+
+[Mount]
+What=/usr/share/armada/gaming
+Where=/run/armada/gaming
+Type=none
+Options=bind,ro

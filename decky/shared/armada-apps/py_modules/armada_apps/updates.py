@@ -176,8 +176,15 @@ def known(current=None):
                 if have and latest and latest > have:
                     updates[app_id] = {"latest": catalog.version_label(app, tag)}
                 continue
+            newer = catalog.bundled_update_is_newer(kind, app_id, tag, info.get("version"))
+            if newer is not None:
+                if newer:
+                    updates[app_id] = {"latest": catalog.version_label(app, tag), "date": stamps.get(key) or ""}
+                continue
             record = (state.get(RELEASE_BUCKETS[kind]) or {}).get(app_id) or {}
-            have, latest = record.get("stamp") or "", stamps.get(key) or ""
+            # Older images and other components still use the release receipt.
+            have = info.get("date") if kind in catalog.COMPONENT_TYPES else record.get("stamp")
+            latest = stamps.get(key) or ""
             if not (have and latest):
                 # A mutable tag like "nightly" never changes, so the release
                 # date is the only signal; fall back for pre-stamp records.

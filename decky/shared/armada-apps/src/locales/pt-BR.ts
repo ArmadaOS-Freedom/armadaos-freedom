@@ -38,6 +38,7 @@ export const ptBR = {
   "notifications.addedToSteam": "Adicionado à Steam",
   "notifications.removedFromSteam": "Removido da Steam",
   "notifications.restartSteamToUse": "Instalado. Reinicie a Steam para usar",
+  "notifications.restartSteamAfterRestore": "Versão do sistema restaurada. Feche a Steam por completo e abra-a novamente para usar.",
   "notifications.configurationReset": "Configuração restaurada, a anterior foi mantida como .bak",
   "notifications.couldNotAdd": "Não foi possível adicionar",
   "jobs.queued": "Na fila",

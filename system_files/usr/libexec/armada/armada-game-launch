@@ -264,11 +264,15 @@ def apply_turnip(settings):
 
 
 def turnip_manifests(driver):
-    if not driver.startswith(armada_turnip.USER_PREFIX):
+    if driver == armada_turnip.ARMADA_EXPERIMENTAL:
+        name = "." + driver  # Cannot collide with a named home driver.
+        library = armada_turnip.experimental_library(pathlib.Path.home())
+    elif driver.startswith(armada_turnip.USER_PREFIX):
+        name = driver[len(armada_turnip.USER_PREFIX):]
+        library = armada_turnip.user_library(pathlib.Path.home(), name)
+    else:
         return armada_turnip.system_manifests(driver)
     # Driver zips ship a relative-path manifest or none, so the manifest is written here.
-    name = driver[len(armada_turnip.USER_PREFIX):]
-    library = armada_turnip.user_library(pathlib.Path.home(), name)
     if not library:
         return None
     manifest_dir = cache_dir("armada-turnip")

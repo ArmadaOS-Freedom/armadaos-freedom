@@ -26,15 +26,19 @@ class Job:
         self.cancel = threading.Event()
         self.app = app
         self.batch = False
+        self.restart_steam = False
 
     def snapshot(self):
-        return {
+        result = {
             "appId": self.app_id,
             "action": self.action,
             "phase": self.phase,
             "percent": self.percent,
             "error": self.error,
         }
+        if self.restart_steam:
+            result["restartSteam"] = True
+        return result
 
 
 def start(app_id, action):
@@ -341,7 +345,7 @@ def _execute_uninstall(job, install, kind, app=None):
         installers.remove_decky_plugin(record)
         records.clear_plugin(job.app_id)
     elif kind in catalog.COMPONENT_TYPES:
-        installers.remove_component(kind, job.app_id)
+        job.restart_steam = bool(installers.remove_component(kind, job.app_id))
         records.clear_component(job.app_id)
     else:
         raise RuntimeError("Unknown install type: " + str(kind))

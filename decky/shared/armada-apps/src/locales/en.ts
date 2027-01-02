@@ -36,6 +36,7 @@ export const en = {
   "notifications.addedToSteam": "Added to Steam",
   "notifications.removedFromSteam": "Removed from Steam",
   "notifications.restartSteamToUse": "Installed. Restart Steam to use it",
+  "notifications.restartSteamAfterRestore": "Image version restored. Fully exit and reopen Steam to use it.",
   "notifications.configurationReset": "Configuration reset, previous kept as .bak",
   "notifications.couldNotAdd": "Could not add",
   "jobs.queued": "Queued",

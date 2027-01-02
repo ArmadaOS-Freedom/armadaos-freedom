@@ -37,6 +37,7 @@ set -euo pipefail
 log="${FAKE_STEAM_LOG_DIR:?FAKE_STEAM_LOG_DIR is required}"
 root="${STEAM_ROOT:?STEAM_ROOT is required}"
 
+printf '%s\n' "${PRESSURE_VESSEL_FILESYSTEMS_RO-}" > "$log/filesystems-ro"
 : >"$log/argv"
 for arg in "$@"; do
     printf '%s\0' "$arg" >>"$log/argv"
@@ -59,7 +60,7 @@ FAKE_STEAM
 }
 
 run_launcher() {
-    env -u GAMESCOPE_WAYLAND_DISPLAY -u XDG_RUNTIME_DIR \
+    env -u GAMESCOPE_WAYLAND_DISPLAY -u XDG_RUNTIME_DIR -u PRESSURE_VESSEL_FILESYSTEMS_RO \
         STEAM_ROOT="$STEAM_ROOT" \
         FAKE_STEAM_LOG_DIR="$LOG_DIR" \
         "$LAUNCHER" "$@"
@@ -117,6 +118,9 @@ assert_marker_bytes "$STEAM_ROOT/package/beta" "$STABLE_CHANNEL" "case 1: instal
 assert_state "$LOG_DIR/stamp-state" present "case 1: migration stamp seen by Steam"
 assert_present "$STEAM_ROOT/$STAMP" "case 1: migration stamp was not created"
 assert_argv "case 1" "${args[@]}"
+# The client can start before the gaming mount becomes available; future
+# pressure-vessel launches must still know about that fixed directory.
+assert_state "$LOG_DIR/filesystems-ro" /run/armada/gaming:/var/lib/armada-gaming "bundle export before mount recovery"
 
 # 2. Stable marker bytes survive and the migration is still marked.
 new_case case2

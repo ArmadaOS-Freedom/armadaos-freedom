@@ -38,6 +38,7 @@ export const zhCN = {
   "notifications.addedToSteam": "已添加到 Steam",
   "notifications.removedFromSteam": "已从 Steam 移除",
   "notifications.restartSteamToUse": "已安装，重启 Steam 后可用",
+  "notifications.restartSteamAfterRestore": "已恢复内置版，请完全退出并重新打开 Steam 后使用。",
   "notifications.configurationReset": "配置已重置，原配置已备份为 .bak",
   "notifications.couldNotAdd": "无法添加",
   "jobs.queued": "等待中",
