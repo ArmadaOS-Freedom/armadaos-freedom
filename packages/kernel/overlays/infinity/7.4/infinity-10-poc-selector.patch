@@ -394,7 +394,7 @@ diff --git a/kernel/sched/poc_selector.c b/kernel/sched/poc_selector.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/poc_selector.c
-@@ -0,0 +1,2036 @@
+@@ -0,0 +1,2028 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Piece-Of-Cake (POC) CPU Selector
@@ -1828,26 +1828,18 @@ new file mode 100644
 + */
 +
 +#if defined(CONFIG_SYSCTL) || defined(CONFIG_SCHED_CLASS_EXT)
-+/*
-+ * poc_resync_idle_state - Resync POC idle bitmaps after re-enable
-+ *
-+ * When POC is re-enabled after a period of being disabled,
-+ * the idle bitmaps may be stale.  Walk all online CPUs and push
-+ * the current idle state into poc_idle_cpus_mask (and poc_idle_cores_mask
-+ * on non-consecutive SMT).
-+ *
-+ * Must be called AFTER static_branch_enable() so that concurrent
-+ * idle transitions are also updating the flags.
-+ * Caller must hold cpus_read_lock().
-+ */
++static void poc_resync_idle_cpu(void *unused)
++{
++	int cpu = smp_processor_id();
++
++	WRITE_ONCE(cpu_rq(cpu)->poc_idle_committed, 0);
++	__set_cpu_idle_state_poc(cpu, idle_cpu(cpu) && !need_resched());
++}
++
++/* Serialize sampling with local idle exit while the CPU set is stable. */
 +static void poc_resync_idle_state(void)
 +{
-+	int cpu;
-+
-+	for_each_online_cpu(cpu) {
-+		WRITE_ONCE(cpu_rq(cpu)->poc_idle_committed, 0);
-+		__set_cpu_idle_state_poc(cpu, idle_cpu(cpu));
-+	}
++	on_each_cpu(poc_resync_idle_cpu, NULL, 1);
 +}
 +
 +/*

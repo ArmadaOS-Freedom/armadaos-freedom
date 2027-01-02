@@ -38,7 +38,6 @@
 0255-clk-qcom-gcc-sm8750-retain-usb-power-domains.patch
 0256-power-supply-battmgr-elden-ibus-total.patch
 0257-power-supply-battmgr-elden-usb-input-power.patch
-0258-power-supply-battmgr-elden-charge-protection-switch.patch
 7.4/tb322fc/0263-remoteproc-qcom-manage-sm8750-soccp.patch
 7.4/tb322fc/0264-arm64-dts-qcom-describe-sm8750-soccp.patch
 7.4/tb322fc/0265-pci-qcom-release-elden-suspend-floor-in-soccp-d3.patch

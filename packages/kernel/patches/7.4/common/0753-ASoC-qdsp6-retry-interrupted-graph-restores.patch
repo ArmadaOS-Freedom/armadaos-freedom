@@ -1,0 +1,350 @@
+From: danyi <mydanyi@qq.com>
+Subject: [PATCH] ASoC: qdsp6: recover interrupted graph and port restores
+
+Retry playback sources before their sink and make a failed idle port
+eligible for DPCM prepare again. Capture still opens its port first.
+When a failed STOP outlives its owner, let a surviving handle confirm
+the STOP under the shared graph lock before attempting a new START.
+---
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+--- a/sound/soc/qcom/qdsp6/q6apm.h
++++ b/sound/soc/qcom/qdsp6/q6apm.h
+@@ -97,6 +97,7 @@
+ 	/* Serialize graph START and STOP. */
+ 	struct mutex start_stop_lock;
+ 	bool start_uncertain;
++	struct q6apm_graph *stop_owner;
+ 	int start_count;
+ 	/* Cached Graph data */
+ 	void *graph;
+@@ -122,6 +123,8 @@
+ 	struct audioreach_graph *ar_graph;
+ 	struct audioreach_graph_info *info;
+ };
++
++int q6apm_dai_restore_playback(struct snd_soc_pcm_runtime *be);
+ 
+ /* Graph Operations */
+ struct q6apm_graph *q6apm_graph_open(struct device *dev, q6apm_cb cb,
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -889,6 +889,11 @@
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+ 
++	mutex_lock(&ar_graph->start_stop_lock);
++	if (ar_graph->stop_owner == graph)
++		ar_graph->stop_owner = NULL;
++	mutex_unlock(&ar_graph->start_stop_lock);
++
+ 	graph->ar_graph = NULL;
+ 	kref_put(&ar_graph->refcount, q6apm_put_audioreach_graph);
+ 	gpr_free_port(graph->port);
+@@ -911,8 +916,15 @@
+ 
+ 	mutex_lock(&ar_graph->start_stop_lock);
+ 	if (ar_graph->start_uncertain && ar_graph->start_count) {
+-		ret = -EIO;
+-		goto unlock;
++		/* A live owner retries its own STOP. Otherwise reconcile it here. */
++		if (ar_graph->stop_owner) {
++			ret = -EIO;
++			goto unlock;
++		}
++		ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
++		if (ret)
++			goto unlock;
++		ar_graph->start_count--;
+ 	}
+ 
+ 	if (ar_graph->start_count == 0) {
+@@ -950,7 +962,13 @@
+ 		goto unlock;
+ 	}
+ 
++	if (ar_graph->stop_owner && ar_graph->stop_owner != graph) {
++		ret = -EIO;
++		goto unlock;
++	}
++
+ 	ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
++	ar_graph->stop_owner = ret ? graph : NULL;
+ 	if (!ret) {
+ 		ar_graph->start_count--;
+ 		ar_graph->start_uncertain = false;
+diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
+--- a/sound/soc/qcom/qdsp6/q6apm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
+@@ -427,6 +427,26 @@
+ 	return 0;
+ }
+ 
++static int q6apm_dai_reopen(struct snd_soc_component *component,
++			    struct snd_pcm_substream *ss)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(ss);
++	struct q6apm_dai_rtd *prtd = ss->runtime->private_data;
++	struct q6apm_graph *graph;
++
++	if (!prtd || prtd->graph)
++		return 0;
++
++	graph = q6apm_graph_open(component->dev, event_handler, prtd,
++				 snd_soc_rtd_to_cpu(rtd, 0)->driver->id, ss->stream);
++	if (IS_ERR(graph)) {
++		dev_err(component->dev, "Failed to reopen graph (%ld)\n", PTR_ERR(graph));
++		return PTR_ERR(graph);
++	}
++	prtd->graph = graph;
++	return 0;
++}
++
+ static int q6apm_dai_prepare(struct snd_soc_component *component,
+ 			     struct snd_pcm_substream *substream)
+ {
+@@ -447,20 +467,10 @@
+ 	if (!pdata)
+ 		return -EINVAL;
+ 
+-	/* A capture graph must reopen after its port, which DPCM prepares first */
+-	if (prtd && !prtd->graph && substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
+-		struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+-		struct q6apm_graph *graph;
+-
+-		graph = q6apm_graph_open(dev, event_handler, prtd,
+-					 snd_soc_rtd_to_cpu(rtd, 0)->driver->id,
+-					 substream->stream);
+-		if (IS_ERR(graph)) {
+-			dev_err(dev, "Failed to reopen graph (%ld)\n", PTR_ERR(graph));
+-			return PTR_ERR(graph);
+-		}
+-		prtd->graph = graph;
+-	}
++	/* Capture follows its port. A shared playback port may already be up. */
++	ret = q6apm_dai_reopen(component, substream);
++	if (ret)
++		return ret;
+ 
+ 	if (!prtd || !prtd->graph) {
+ 		dev_err(dev, "%s: private data null or audio client freed\n", __func__);
+@@ -1333,7 +1343,6 @@
+ 	struct snd_soc_pcm_runtime *rtd;
+ 	struct snd_pcm_substream *ss;
+ 	struct snd_soc_component *c;
+-	struct q6apm_graph *graph;
+ 	int i, dir;
+ 
+ 	if (!component->card)
+@@ -1355,19 +1364,10 @@
+ 					prtd = ss->runtime->private_data;
+ 					if (!prtd)
+ 						continue;
+-					if (release && prtd->graph) {
++					if (release && prtd->graph)
+ 						q6apm_dai_release_graph(prtd, dir);
+-					} else if (!release && !prtd->graph &&
+-						   dir == SNDRV_PCM_STREAM_PLAYBACK) {
+-						graph = q6apm_graph_open(component->dev, event_handler, prtd,
+-									 snd_soc_rtd_to_cpu(rtd, 0)->driver->id,
+-									 dir);
+-						if (IS_ERR(graph))
+-							dev_err(component->dev, "Failed to reopen graph (%ld)\n",
+-								PTR_ERR(graph));
+-						else
+-							prtd->graph = graph;
+-					}
++					else if (!release && dir == SNDRV_PCM_STREAM_PLAYBACK)
++						q6apm_dai_reopen(component, ss);
+ 				}
+ 			}
+ 		}
+@@ -1411,6 +1411,37 @@
+ 	.remove_order   = SND_SOC_COMP_ORDER_EARLY,
+ };
+ 
++/* A playback sink may be shared by several PCM sources. */
++int q6apm_dai_restore_playback(struct snd_soc_pcm_runtime *be)
++{
++	struct snd_soc_dpcm *link;
++	const int stream = SNDRV_PCM_STREAM_PLAYBACK;
++
++	snd_soc_dpcm_mutex_assert_held(be);
++	for_each_dpcm_fe(be, stream, link) {
++		struct snd_soc_pcm_runtime *fe = link->fe;
++		struct snd_soc_component *component;
++		struct snd_pcm_substream *ss;
++		int i, ret;
++
++		if (link->state == SND_SOC_DPCM_LINK_STATE_FREE || !fe->pcm || fe->compr)
++			continue;
++		for_each_rtd_components(fe, i, component) {
++			if (component->driver != &q6apm_fe_dai_component)
++				continue;
++			for (ss = snd_soc_dpcm_get_substream(fe, stream); ss; ss = ss->next) {
++				if (!ss->runtime)
++					continue;
++				ret = q6apm_dai_reopen(component, ss);
++				if (ret)
++					return ret;
++			}
++		}
++	}
++	return 0;
++}
++EXPORT_SYMBOL_GPL(q6apm_dai_restore_playback);
++
+ static int q6apm_dai_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+--- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
++++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+@@ -31,7 +31,7 @@
+ 	struct q6apm_graph *graph[APM_PORT_MAX];
+ 	bool is_port_started[APM_PORT_MAX];
+ 	bool stop_failed[APM_PORT_MAX];
+-	bool is_prepared[APM_PORT_MAX];
++	struct snd_soc_pcm_runtime *prepared[APM_PORT_MAX];
+ 	bool is_restored[APM_PORT_MAX];
+ 	struct audioreach_module_config module_config[APM_PORT_MAX];
+ 	struct q6apm_dai_priv_data priv[APM_PORT_MAX];
+@@ -205,7 +205,7 @@
+ 		dai_data->graph[dai->id] = NULL;
+ 	}
+ 	dai_data->stop_failed[dai->id] = false;
+-	dai_data->is_prepared[dai->id] = false;
++	dai_data->prepared[dai->id] = NULL;
+ 	dai_data->is_restored[dai->id] = false;
+ }
+ 
+@@ -302,11 +302,30 @@
+ 	return 0;
+ }
+ 
++static int q6apm_lpass_dai_open_port(struct device *dev, struct q6apm_lpass_dai_data *data,
++				      int id, struct snd_soc_pcm_runtime *be, int stream)
++{
++	struct q6apm_graph *graph;
++	int ret;
++
++	/* A failed playback source must be retried before its port. */
++	if (stream == SNDRV_PCM_STREAM_PLAYBACK && be->dai_link->no_pcm) {
++		ret = q6apm_dai_restore_playback(be);
++		if (ret)
++			return ret;
++	}
++
++	graph = q6apm_graph_open(dev, NULL, dev, id, stream);
++	if (IS_ERR(graph))
++		return PTR_ERR(graph);
++	data->graph[id] = graph;
++	return 0;
++}
++
+ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+ {
+ 	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(dai->dev);
+-	struct q6apm_graph *graph;
+-	int graph_id = dai->id;
++	struct snd_soc_pcm_runtime *be = snd_soc_substream_to_rtd(substream);
+ 	int rc;
+ 
+ 	/* Stopping a just-restored port drops BCLK while codecs may be starting */
+@@ -322,28 +341,20 @@
+ 			return rc;
+ 		dai_data->is_port_started[dai->id] = false;
+ 	}
+-	dai_data->is_prepared[dai->id] = false;
+-
+-	/**
+-	 * It is recommend to load DSP with source graph first and then sink
+-	 * graph, so sequence for playback and capture will be different.
+-	 * Capture may also have been released by system suspend.
+-	 */
+-	if (dai_data->graph[dai->id] == NULL) {
+-		graph = q6apm_graph_open(dai->dev, NULL, dai->dev, graph_id, substream->stream);
+-		if (IS_ERR(graph)) {
+-			dev_err(dai->dev, "Failed to open graph (%d)\n", graph_id);
+-			rc = PTR_ERR(graph);
++	dai_data->prepared[dai->id] = NULL;
++
++	if (!dai_data->graph[dai->id]) {
++		rc = q6apm_lpass_dai_open_port(dai->dev, dai_data, dai->id, be,
++					       substream->stream);
++		if (rc)
+ 			return rc;
+-		}
+-		dai_data->graph[graph_id] = graph;
+ 	}
+ 
+ 	rc = q6apm_lpass_dai_configure(dai->dev, dai_data, dai->id, substream->stream);
+ 	if (rc)
+ 		goto err;
+ 
+-	dai_data->is_prepared[dai->id] = true;
++	dai_data->prepared[dai->id] = be;
+ 	return 0;
+ err:
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+@@ -547,34 +558,39 @@
+ 	return 0;
+ }
+ 
+-/* DPCM skips re-preparing a BE that was prepared but not running */
+ static int q6apm_lpass_dai_resume(struct snd_soc_component *component)
+ {
+-	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(component->dev);
+ 	struct device *dev = component->dev;
+-	struct q6apm_graph *graph;
+-	int i, stream;
+-
++	struct q6apm_lpass_dai_data *data = dev_get_drvdata(dev);
++	int i;
++
++	snd_soc_dpcm_mutex_lock(component->card);
+ 	for (i = 0; i < APM_PORT_MAX; i++) {
+-		if (!dai_data->is_prepared[i])
++		struct snd_soc_pcm_runtime *be = data->prepared[i];
++		int stream, ret;
++
++		if (!be || data->graph[i])
+ 			continue;
+-		dai_data->is_prepared[i] = false;
+-		stream = dai_data->module_config[i].direction;
+-		graph = q6apm_graph_open(dev, NULL, dev, i, stream);
+-		if (IS_ERR(graph)) {
+-			dev_err(dev, "Failed to restore graph %d (%ld)\n", i, PTR_ERR(graph));
++
++		stream = data->module_config[i].direction;
++		ret = q6apm_lpass_dai_open_port(dev, data, i, be, stream);
++		if (!ret)
++			ret = q6apm_lpass_dai_configure(dev, data, i, stream);
++		if (ret) {
++			dev_err(dev, "Failed to restore port %d (%d)\n", i, ret);
++			if (data->graph[i]) {
++				q6apm_graph_close(data->graph[i]);
++				data->graph[i] = NULL;
++			}
++			/* DPCM otherwise skips this idle port on the next prepare. */
++			if (be->dai_link->no_pcm &&
++			    be->dpcm[stream].state == SND_SOC_DPCM_STATE_PREPARE)
++				be->dpcm[stream].state = SND_SOC_DPCM_STATE_HW_PARAMS;
+ 			continue;
+ 		}
+-		dai_data->graph[i] = graph;
+-		if (q6apm_lpass_dai_configure(dev, dai_data, i, stream)) {
+-			dev_err(dev, "Failed to restore port %d\n", i);
+-			q6apm_graph_close(graph);
+-			dai_data->graph[i] = NULL;
+-			continue;
+-		}
+-		dai_data->is_prepared[i] = true;
+-		dai_data->is_restored[i] = true;
+-	}
++		data->is_restored[i] = true;
++	}
++	snd_soc_dpcm_mutex_unlock(component->card);
+ 
+ 	return 0;
+ }

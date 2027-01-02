@@ -996,6 +996,8 @@ struct apm_cmd_shared_mem_unmap_regions {
 struct audioreach_graph {
 	pthread_mutex_t start_stop_lock;
 	bool start_uncertain;
+	struct q6apm_graph *stop_owner;
+	int refcount;
 	int start_count;
 };
 
@@ -1385,6 +1387,25 @@ static void check_start_stop_sequences(void)
 	CHECK(shared.start_count == 1);
 	CHECK(start_calls == 1);
 	CHECK(dsp_running);
+
+#ifdef CHECK_CLOSED_OWNER
+	/* A live owner keeps STOP retry rights; after close the survivor takes over. */
+	struct q6apm_graph owner = {.ar_graph = &shared};
+	struct q6apm_graph idle = {.ar_graph = &shared};
+	stops[0] = stops[1] = -ETIMEDOUT;
+	stops[2] = 0;
+	reset_graph_commands(stops, 3, starts, 1);
+	CHECK(candidate_graph_stop(&owner) == -ETIMEDOUT);
+	CHECK(q6apm_graph_close(&idle) == 0);
+	CHECK(candidate_graph_start(&graph) == -EIO);
+	CHECK(stop_calls == 1 && !start_calls);
+	CHECK(q6apm_graph_close(&owner) == 0);
+	CHECK(candidate_graph_start(&graph) == -ETIMEDOUT);
+	CHECK(stop_calls == 2 && !start_calls && shared.start_uncertain);
+	CHECK(candidate_graph_start(&graph) == 0);
+	CHECK(stop_calls == 3 && start_calls == 1 && !shared.start_uncertain);
+	CHECK(shared.start_count == 1 && dsp_running);
+#endif
 
 	/* count=0 remains a no-op. */
 	shared.start_count = 0;
@@ -3652,6 +3673,12 @@ def build_harness(extracted: dict[str, tuple[str, int]]) -> str:
         "#define q6apm_graph_stop candidate_graph_stop",
         candidate_stop,
         "#undef q6apm_graph_stop",
+        "#define kref_put(ref, release) ((void)(ref))",
+        "#define gpr_free_port(port) ((void)0)",
+        extracted.get("candidate_graph_close", ("", 0))[0],
+        "#undef gpr_free_port",
+        "#undef kref_put",
+        "#define CHECK_CLOSED_OWNER 1" if "candidate_graph_close" in extracted else "",
         candidate_send_tracked,
         candidate_trigger,
         "#define __q6apm_unmap_memory_fixed_region candidate_unmap_memory",
@@ -3995,6 +4022,10 @@ def main() -> int:
         soc_compress_text,
         baseline_text,
     )
+    if "PATCHLEVEL = 4" in (args.kernel_source_tree / "Makefile").read_text().splitlines():
+        extracted["candidate_graph_close"] = extract_function(
+            candidate_text, "int q6apm_graph_close(struct q6apm_graph *graph)"
+        )
     harness = build_harness(extracted)
 
     work = args.work.resolve()

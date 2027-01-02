@@ -38,6 +38,43 @@ class WujiDvt2Tests(unittest.TestCase):
         base = kernel / 'config/armada-kernel.config.overrides'
         self.assertIn('CONFIG_LOCALVERSION="-freedom"', base.read_text(encoding='utf-8').splitlines())
 
+    @unittest.skipUnless(shutil.which('bash'), 'requires Bash')
+    def test_default_kernel_waits_for_all_tablets(self):
+        queues = ('patches/7.4/common', 'patches/7.4/tb322fc',
+                  'patches/7.4/tb323fu', 'patches/7.4/tb710fu',
+                  'overlays/wuji-dvt2/7.4', 'overlays/wuji-dvt2-cellular/7.4')
+        shutil.copyfile(ROOT / 'packages/kernel/BASE.env', self.root / 'BASE.env')
+        for name in queues:
+            (self.root / name).mkdir(parents=True)
+        for missing in (*queues, None):
+            with self.subTest(missing=missing):
+                for name in queues:
+                    (self.root / name / 'series').write_text('' if missing == name else 'p.patch\n')
+                version = subprocess.check_output(
+                    ['bash', '-ec', 'source ./BASE.env; echo "$VERSION"'],
+                    cwd=self.root, text=True)
+                self.assertEqual(version.strip(), '7.2.6' if missing else '7.4')
+
+    @unittest.skipUnless(shutil.which('bash'), 'requires Bash')
+    def test_overlay_selection_uses_whole_tokens(self):
+        script = ROOT / 'packages/kernel/scripts/build-kernel.sh'
+        config = script.read_text().split('# ---------- Host arch')[0]
+
+        def select(overlays):
+            return subprocess.run(
+                ['bash', '-c', config + '\necho "$wuji_74 ${#OVERLAY_DIRS[@]}"', script],
+                env=dict(KERNEL_VERSION='7.4', KERNEL_OVERLAYS=overlays,
+                         KERNEL_HOST_CHECKS_ONLY='1'), capture_output=True, text=True)
+
+        for sep in (' ', '\t', '\n'):
+            with self.subTest(separator=sep):
+                result = select(sep.join(('wuji-dvt2', 'wuji-dvt2-cellular', 'infinity')))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), '1 3')
+                orphan = select('infinity' + sep + 'wuji-dvt2-cellular')
+                self.assertNotEqual(orphan.returncode, 0)
+                self.assertIn('requires the wuji-dvt2 overlay', orphan.stderr)
+
     @unittest.skipUnless(shutil.which('fdtget'), 'requires device-tree-compiler')
     def test_panel_extract_matches_stock_sequences(self):
         overlay = ROOT / 'packages/kernel/overlays/wuji-dvt2'

@@ -76,7 +76,8 @@ class KernelCatalogueTest(unittest.TestCase):
         root = self.patch_dir / "7.4"
         queues = {p.parent.name: p for p in root.glob("*/series")}
         self.assertIn("common", queues)
-        self.assertGreater(len(queues), 1)
+        if len(queues) == 1:
+            self.assertTrue((self.package / "overlays/wuji-dvt2/7.4/series").is_file())
         self.assertLessEqual(set(queues), {"common", "tb322fc", "tb323fu", "tb710fu"})
         active = set()
         for name, series in queues.items():
@@ -103,6 +104,21 @@ class KernelCatalogueTest(unittest.TestCase):
                 self.assertTrue(record["upstream"].startswith(UPSTREAM_PREFIXES), entry)
             self.assertEqual(local, files, name)
 
+    def test_wuji_74_overlay_queues_can_follow_common(self):
+        entries = [
+            self.patch_dir / entry
+            for entry in parse_series(self.patch_dir / "7.4/common/series")
+        ]
+        for name, queue in (("wuji-dvt2", "sm8850.series"),
+                            ("wuji-dvt2", "series"),
+                            ("wuji-dvt2-cellular", "series")):
+            overlay = self.package / "overlays" / name
+            series = parse_series(overlay / "7.4" / queue)
+            self.assertTrue(series, name)
+            entries.extend(overlay / entry for entry in series)
+        self.assertEqual(len(entries), len({entry.name for entry in entries}))
+        self.assertTrue(all(entry.is_file() for entry in entries))
+
     def test_linux_74_keeps_shared_hardware_fixes(self):
         # Elden and Baldur use the same AW86937 and NT36536 drivers.
         # Both also use the range-scan path with the older QCA firmware.
@@ -114,7 +130,7 @@ class KernelCatalogueTest(unittest.TestCase):
         groups = (
             tuple(f"0208{letter}-" for letter in "abcdefghijklm"),
             ("0166-input-nt36536-", "0167-input-nt36536-", "0167a-Input-nt36536-"),
-            ("0185-iio-thermal-qcom-",),
+            ("0185-iio-thermal-qcom-", "0258-power-supply-battmgr-"),
             ("0188-wifi-ath12k-", "0188a-wifi-ath12k-"),
             ("0246-clk-qcom-gdsc-",),
             ("0213-clk-qcom-branch-", "0216-phy-qcom-qmp-",

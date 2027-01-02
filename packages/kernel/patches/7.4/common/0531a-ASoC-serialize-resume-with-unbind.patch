@@ -1,0 +1,20 @@
+From: danyi <mydanyi@qq.com>
+Subject: [PATCH] ASoC: serialize deferred resume admission with card teardown
+
+Both unregister paths drain the resume worker under client_mutex.
+Take the same lock while checking the card and queueing new work.
+The worker does not acquire this lock.
+---
+diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
+--- a/sound/soc/soc-core.c
++++ b/sound/soc/soc-core.c
+@@ -656,6 +656,9 @@
+ {
+ 	struct snd_soc_card *card = dev_get_drvdata(dev);
+ 	struct snd_soc_component *component;
++
++	/* Serialize the instantiated check and enqueue with both unbind paths. */
++	guard(mutex)(&client_mutex);
+ 
+ 	/* If the card is not initialized yet there is nothing to do */
+ 	if (!snd_soc_card_is_instantiated(card))

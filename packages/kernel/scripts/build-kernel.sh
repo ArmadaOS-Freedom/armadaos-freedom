@@ -14,12 +14,19 @@ OUT_DIR="${OUT_DIR:-${REPO_ROOT}/out}"
 PATCHES_DIR="${REPO_ROOT}/patches"
 DTS_DIR="${REPO_ROOT}/dts"
 KCONFIG_OVERRIDES="${REPO_ROOT}/config/armada-kernel.config.overrides"
+KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
+# Match the whitespace accepted by the overlay loop in all feature checks.
+KERNEL_OVERLAYS="${KERNEL_OVERLAYS//[[:space:]]/ }"
+wuji_74=0
+if [[ "${KERNEL_VERSION}" == 7.4 && " ${KERNEL_OVERLAYS} " == *" wuji-dvt2 "* ]]; then
+    wuji_74=1
+fi
 
 # Use one patch queue and one configuration for all boards in the checkout.
 # Linux 7.2.6 ships every board. For a 7.4 development build, a board brings
 # its own series, device tree and config fragment.
 board_enabled() {
-    [[ "${KERNEL_VERSION}" != 7.4 || -d "${PATCHES_DIR}/7.4/$1" ]]
+    [[ "${KERNEL_VERSION}" != 7.4 || -s "${PATCHES_DIR}/7.4/$1/series" ]]
 }
 
 SERIES_FILES=("${PATCHES_DIR}/series")
@@ -47,19 +54,19 @@ for board in tb322fc tb323fu tb710fu; do
         tb710fu) BOARD_DTBS+=(sm8650-lenovo-tb710fu.dts) ;;
     esac
 done
-if [[ ${#BOARD_DTBS[@]} -eq 0 ]]; then
-    echo "ERROR: no device series available for Linux ${KERNEL_VERSION}" >&2
-    exit 1
-fi
 if (( all_boards )); then
     DTS_FILES=("${DTS_DIR}"/*.dts)
-else
+elif (( ${#BOARD_DTBS[@]} )); then
     DTS_FILES=("${BOARD_DTBS[@]/#/${DTS_DIR}/}")
+elif (( wuji_74 )); then
+    DTS_FILES=()
+else
+    echo "ERROR: no device series available for Linux ${KERNEL_VERSION}" >&2
+    exit 1
 fi
 
 # The package entry point selects the required overlays. Direct callers can
 # still patch just the shared tree for source checks.
-KERNEL_OVERLAYS="${KERNEL_OVERLAYS:-}"
 if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2-cellular "* &&
       " ${KERNEL_OVERLAYS} " != *" wuji-dvt2 "* ]]; then
     echo "ERROR: wuji-dvt2-cellular requires the wuji-dvt2 overlay" >&2
@@ -76,7 +83,7 @@ for overlay in ${KERNEL_OVERLAYS}; do
     OVERLAY_DIRS+=("${REPO_ROOT}/overlays/${overlay}")
 done
 
-if [[ " ${KERNEL_OVERLAYS} " =~ (^|[[:space:]])wuji-dvt2([[:space:]]|$) ]] &&
+if [[ " ${KERNEL_OVERLAYS} " == *" wuji-dvt2 "* ]] &&
    [[ -z "${KERNEL_HOST_CHECKS_ONLY:-}" ]]; then
     WUJI_STOCK_DTB="${WUJI_STOCK_DTB:-${REPO_ROOT}/overlays/wuji-dvt2/rm693a0-dvt2.dtb}"
     : "${WUJI_AW88480_SOURCE:?Set WUJI_AW88480_SOURCE to the Awinic V2.0.13 source ZIP}"
@@ -235,11 +242,18 @@ if [ -z "${FAST:-}" ]; then
     for ovdir in "${OVERLAY_DIRS[@]}"; do
         echo "==> Applying overlay $(basename "${ovdir}")"
         if [[ -f "${ovdir}/${KERNEL_VERSION}/series" ]]; then
-            while IFS= read -r line; do
-                line="${line%%#*}"
-                [[ -n "$line" ]] || continue
-                apply_patch_file "${ovdir}/${line}" "overlays/$(basename "${ovdir}")/${line}"
-            done < "${ovdir}/${KERNEL_VERSION}/series"
+            queues=("${ovdir}/${KERNEL_VERSION}/series")
+            # Baldur already supplies the Kaanapali fixes on a combined build.
+            if [[ ${ovdir##*/} == wuji-dvt2 ]] && ! board_enabled tb323fu; then
+                queues=("${ovdir}/7.4/sm8850.series" "${queues[@]}")
+            fi
+            for queue in "${queues[@]}"; do
+                while IFS= read -r line; do
+                    line="${line%%#*}"
+                    [[ -n "$line" ]] || continue
+                    apply_patch_file "${ovdir}/${line}" "overlays/$(basename "${ovdir}")/${line}"
+                done < "$queue"
+            done
         else
             for PATCH in "${ovdir}"/patches/*.patch; do
                 [ -e "${PATCH}" ] || continue
@@ -267,12 +281,21 @@ cp -v "${DTS_DIR}"/*.dts "${DTS_DIR}"/*.dtsi "${DTS_TARGET}/" 2>&1 | sed 's/^/  
 # dts/*.patch). Board DTS aren't in the tree at patch time, so they patch here,
 # after the copy above.
 echo "==> Applying DTS edit patches"
-for p in "${DTS_DIR}"/*.patch "${DTS_DIR}/${KERNEL_VERSION}"/*.patch; do
+dts_patches=("${DTS_DIR}"/*.patch "${DTS_DIR}/${KERNEL_VERSION}"/*.patch)
+if (( wuji_74 && ! ${#BOARD_DTBS[@]} )); then
+    dts_patches=("${DTS_DIR}/0100-sm8850-output-lut.patch")
+fi
+for p in "${dts_patches[@]}"; do
     # A version-specific edit replaces the original with the same name.
     if [[ "${p%/*}" == "${DTS_DIR}" && -f "${DTS_DIR}/${KERNEL_VERSION}/${p##*/}" ]]; then
         continue
     fi
     [ -e "${p}" ] || continue
+    # kaanapali.dtsi stays patched across FAST builds. Board files are recopied.
+    if [[ -n "${FAST:-}" && ${p##*/} == 0100-sm8850-output-lut.patch ]] &&
+       patch -p1 -d "${SRC_DIR}" -F0 --dry-run -f -R -s < "${p}" >/dev/null 2>&1; then
+        continue
+    fi
     if patch -p1 -d "${SRC_DIR}" -F0 --no-backup-if-mismatch -s < "${p}"; then
         echo "  ✓ $(basename "${p}")"
     else
@@ -366,7 +389,7 @@ python3 "${REPO_ROOT}/tests/test_q6apm_lifecycle.py" "${SRC_DIR}" \
     --work "${KERNEL_CHECK_WORK}/q6apm-lifecycle"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_msm_telemetry_pm.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_clx.py"
-if board_enabled tb323fu; then
+if board_enabled tb323fu || (( wuji_74 )); then
     KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_sm8850_lutdma.py"
 fi
 python3 "${REPO_ROOT}/tests/test_aw882xx_gpio.py"
@@ -411,7 +434,7 @@ if [ -f "${KCONFIG_OVERRIDES}" ]; then
     # overlay fragments (overlays/<name>/config/*.config) follow and win
     overlay_frags=()
     for ovdir in "${OVERLAY_DIRS[@]}"; do
-        for f in "${ovdir}"/config/*.config; do
+        for f in "${ovdir}"/config/*.config "${ovdir}/${KERNEL_VERSION}"/*.config; do
             [ -e "${f}" ] && overlay_frags+=("${f}")
         done
     done
@@ -477,27 +500,33 @@ for ov in ${KERNEL_OVERLAYS:-}; do
 done
 
 # ---------- 5. Build ----------
-echo "==> Building Image + dtbs + modules"
-make "${MAKE_ARGS[@]}" Image dtbs modules
+dtb_target=dtbs
+if (( wuji_74 && ! ${#BOARD_DTBS[@]} )); then
+    dtb_target=qcom/kaanapali-lenovo-wuji-storage-dvt2.dtb
+fi
+echo "==> Building Image + ${dtb_target} + modules"
+make "${MAKE_ARGS[@]}" Image "${dtb_target}" modules
 
-# Out-of-tree Gen5 speaker module. The symbol is a make variable only: the
-# driver's Kconfig is never merged into the kernel tree. Build from a fresh
-# per-run copy under WORK_DIR so the vendored tree on the NAS stays clean.
-AW_OOT_SRC="${REPO_ROOT}/out-of-tree/aw882xx"
-AW_OOT_BUILD="${WORK_DIR}/aw882xx-build"
-if [ ! -d "${AW_OOT_SRC}" ]; then
-    echo "ERROR: out-of-tree aw882xx source missing: ${AW_OOT_SRC}" >&2
-    exit 1
+if board_enabled tb323fu; then
+    # Out-of-tree Gen5 speaker module. The symbol is a make variable only: the
+    # driver's Kconfig is never merged into the kernel tree. Build from a fresh
+    # per-run copy under WORK_DIR so the vendored tree on the NAS stays clean.
+    AW_OOT_SRC="${REPO_ROOT}/out-of-tree/aw882xx"
+    AW_OOT_BUILD="${WORK_DIR}/aw882xx-build"
+    if [ ! -d "${AW_OOT_SRC}" ]; then
+        echo "ERROR: out-of-tree aw882xx source missing: ${AW_OOT_SRC}" >&2
+        exit 1
+    fi
+    if [ -z "${WORK_DIR}" ] || [ "${WORK_DIR}" = "/" ]; then
+        echo "ERROR: refusing to clear ${AW_OOT_BUILD}: unsafe WORK_DIR" >&2
+        exit 1
+    fi
+    rm -rf "${AW_OOT_BUILD}"
+    mkdir -p "${AW_OOT_BUILD}"
+    cp -a "${AW_OOT_SRC}/." "${AW_OOT_BUILD}/"
+    echo "==> Building out-of-tree aw882xx module"
+    make "${MAKE_ARGS[@]}" M="${AW_OOT_BUILD}" CONFIG_SND_SOC_AW882XX=m modules
 fi
-if [ -z "${WORK_DIR}" ] || [ "${WORK_DIR}" = "/" ]; then
-    echo "ERROR: refusing to clear ${AW_OOT_BUILD}: unsafe WORK_DIR" >&2
-    exit 1
-fi
-rm -rf "${AW_OOT_BUILD}"
-mkdir -p "${AW_OOT_BUILD}"
-cp -a "${AW_OOT_SRC}/." "${AW_OOT_BUILD}/"
-echo "==> Building out-of-tree aw882xx module"
-make "${MAKE_ARGS[@]}" M="${AW_OOT_BUILD}" CONFIG_SND_SOC_AW882XX=m modules
 
 # SensorProxy-to-IIO bridge for Steam's adaptive-brightness interface.
 ALS_OOT_SRC="${REPO_ROOT}/out-of-tree/als-bridge"
@@ -537,15 +566,17 @@ echo "==> Staging vmlinuz + modules + DTBs"
 cp arch/arm64/boot/Image "${STAGE}/lib/modules/${KVER}/vmlinuz"
 make "${MAKE_ARGS[@]}" INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_STRIP=1 modules_install >/dev/null
 
-echo "==> Staging out-of-tree aw882xx module to extra/aw882xx"
-make "${MAKE_ARGS[@]}" M="${AW_OOT_BUILD}" CONFIG_SND_SOC_AW882XX=m \
-    INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_DIR="extra/aw882xx" \
-    INSTALL_MOD_STRIP=1 modules_install
-installed_ko=$(find "${STAGE}/lib/modules/${KVER}/extra/aw882xx" -maxdepth 1 \
-    -name 'snd-soc-aw882xx.ko*' -print -quit || true)
-if [ -z "${installed_ko}" ]; then
-    echo "ERROR: snd-soc-aw882xx module was not installed into ${STAGE}" >&2
-    exit 1
+if board_enabled tb323fu; then
+    echo "==> Staging out-of-tree aw882xx module to extra/aw882xx"
+    make "${MAKE_ARGS[@]}" M="${AW_OOT_BUILD}" CONFIG_SND_SOC_AW882XX=m \
+        INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_DIR="extra/aw882xx" \
+        INSTALL_MOD_STRIP=1 modules_install
+    installed_ko=$(find "${STAGE}/lib/modules/${KVER}/extra/aw882xx" -maxdepth 1 \
+        -name 'snd-soc-aw882xx.ko*' -print -quit || true)
+    if [ -z "${installed_ko}" ]; then
+        echo "ERROR: snd-soc-aw882xx module was not installed into ${STAGE}" >&2
+        exit 1
+    fi
 fi
 
 echo "==> Staging out-of-tree als-bridge module to extra/als-bridge"
@@ -590,16 +621,18 @@ for ovdir in "${OVERLAY_DIRS[@]}"; do
         if [ -f "arch/arm64/boot/dts/qcom/${dtb}" ]; then
             cp "arch/arm64/boot/dts/qcom/${dtb}" "${STAGE}/lib/modules/${KVER}/dtb/qcom/"
         else
-            echo "  WARN: built overlay DTB missing: ${dtb}"
+            echo "ERROR: built overlay DTB missing: ${dtb}" >&2
+            exit 1
         fi
     done
 done
 
+built_dtbs=("${STAGE}/lib/modules/${KVER}/dtb/qcom/"*.dtb)
 cat > "${STAGE}/lib/modules/${KVER}/.armada-source" <<EOF
 Source: linux-${KERNEL_VERSION} (kernel.org stable)
 Built: armada-builder on ${HOST_ARCH}
 Patches applied: ${APPLIED:-?}
-DTBs included: ${#DTS_FILES[@]}
+DTBs included: ${#built_dtbs[@]}
 Repackaged for: armada
 EOF
 [ -z "${KERNEL_OVERLAYS}" ] || echo "Overlays: ${KERNEL_OVERLAYS}" >> "${STAGE}/lib/modules/${KVER}/.armada-source"

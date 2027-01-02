@@ -62,6 +62,43 @@ class InfinityReviewTests(unittest.TestCase):
                                  text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    @unittest.skipIf(LEGACY, "7.4 idle resynchronization")
+    def test_resync_cannot_publish_a_superseded_idle_sample(self):
+        src = (TREE / "kernel/sched/poc_selector.c").read_text()
+        body = function(src, "static void poc_resync_idle_state(")
+        callback = "static void poc_resync_idle_cpu("
+        if callback in src:
+            body = function(src, callback) + body
+        self.run_c(r"""
+static struct { int poc_idle_committed; } rq[2];
+static int here, bits[2] = { 0, 1 };
+#define cpu_rq(cpu) (&rq[cpu])
+#define WRITE_ONCE(dst, val) ((dst) = (val))
+#define for_each_online_cpu(i) for (i = 0; i < 2; i++)
+#define smp_processor_id() here
+#define need_resched() (here == 1)
+static int idle_cpu(int cpu)
+{
+    /* A remote idle sample can be superseded before publication. */
+    if (cpu != here)
+        bits[cpu] = 0;
+    return 1;
+}
+static void __set_cpu_idle_state_poc(int cpu, int state) { bits[cpu] = state; }
+static void on_each_cpu(void (*fn)(void *), void *arg, int wait)
+{
+    assert(wait);
+    for (here = 0; here < 2; ++here)
+        fn(arg);
+}
+""" + body + r"""
+int main(void)
+{
+    poc_resync_idle_state();
+    assert(bits[0] && !bits[1]);
+}
+""")
+
     @unittest.skipIf(LEGACY, "7.4 hrtick integration")
     def test_hrtick_uses_remaining_quantum(self):
         src = (TREE / "kernel/sched/fair.c").read_text()

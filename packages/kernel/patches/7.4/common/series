@@ -99,6 +99,7 @@
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 7.4/common/0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 7.4/common/0531-ASoC-core-wait-for-the-deferred-resume-before-unbinding-the-card.patch
+7.4/common/0531a-ASoC-serialize-resume-with-unbind.patch
 7.4/common/0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch
 7.4/common/0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
 7.4/common/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch
@@ -153,6 +154,8 @@
 0234-drm-msm-dpu-qseed-v11-reflected-fetch.patch
 7.4/common/0750-ASoC-qcom-harden-audioreach-teardown.patch
 0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
+7.4/common/0753-ASoC-qdsp6-retry-interrupted-graph-restores.patch
+0258-power-supply-battmgr-elden-charge-protection-switch.patch
 7.4/common/0259-drm-msm-baldur-enable-a840-clx.patch
 0259a-drm-msm-baldur-bootstrap-gmu-at-lowest-opp.patch
 0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch
