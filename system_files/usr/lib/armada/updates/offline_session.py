@@ -283,6 +283,15 @@ class OfflineSessionStore:
             result['bootSource'] = 'armada_boot'
         return result
 
+    @staticmethod
+    def _require_boot_materials(physical, package):
+        disk = physical.get('bootSource') == 'armada_boot'
+        has_capsule = physical['model'] in package.get('armadaBootCapsules', {})
+        if disk and not has_capsule:
+            raise OfflineSessionError('signed package lacks ARMADA_BOOT materials for model')
+        if has_capsule and not disk:
+            raise OfflineSessionError('this package requires an existing ARMADA_BOOT installation')
+
     def preflight(self, document, signature_b64, *, session_id=None,
                   sysroot_path=Path('/sysroot')):
         if type(document) is not bytes or not 0 < len(document) <= _DOCUMENT_MAX:
@@ -304,14 +313,13 @@ class OfflineSessionStore:
         package_contract.require_operation(
             package, physical['model'], 'offline-upgrade',
             updater_version=self.updater_version)
+        self._require_boot_materials(physical, package)
         parts, size, digest, expanded_size, _expanded_sha = \
             offline_payload._select_payload_entry(package)
         root = Path(sysroot_path)
         if not root.is_absolute() or not root.is_dir() or root.resolve(strict=True) != root:
             raise OfflineSessionError('sysroot must be an absolute existing canonical path')
         boot_source = physical.get('bootSource', _LEGACY_BOOT_SOURCE)
-        disk = boot_source == 'armada_boot'
-        has_capsule = physical['model'] in package.get('armadaBootCapsules', {})
         if boot_source == 'armada_boot':
             if physical.get('actualSlot') is not None or physical.get('inactiveSlot') is not None:
                 raise OfflineSessionError('device identity reports invalid slots')
@@ -321,10 +329,6 @@ class OfflineSessionStore:
                 raise OfflineSessionError('device identity reports invalid slots')
         else:
             raise OfflineSessionError('device identity reports unknown boot source')
-        if disk and not has_capsule:
-            raise OfflineSessionError('signed package lacks ARMADA_BOOT materials for model')
-        if has_capsule and not disk:
-            raise OfflineSessionError('this package requires an existing ARMADA_BOOT installation')
         if boot_source == 'armada_boot':
             boot_disk_switch.check_ready_readonly(root, physical)
             journal = offline_prepare._read_recovery_for_disk(
@@ -621,6 +625,7 @@ class OfflineSessionStore:
         package_contract.require_operation(
             package, physical['model'], 'offline-upgrade',
             updater_version=self.updater_version)
+        self._require_boot_materials(physical, package)
         parts, size, digest, _expanded_size, _expanded_sha = \
             offline_payload._select_payload_entry(package)
         base = self._ensure_base()

@@ -13,15 +13,8 @@ from .signature import DEFAULT_TRUSTED_KEY, SignatureError, load_signed_json
 
 # The shipped package contract.  Consumers validate against this closed set by
 # default; only the build host may explicitly add install-only model names.
-# Both model sets come from the capability table in models.py.
-#
-# OFFLINE_UPGRADE_MODELS: models whose installed systems have the physical
-# dual-slot backend the offline upgrade drives.  A package may advertise
-# offline-upgrade when at least one of its supported models is in this set and
-# every supported model is a shipped contract model; ``require_operation``
-# still rejects an upgrade request for a selected model outside this set.
-# Recovery manifests remain restricted to packages whose supported models are
-# all in this set.
+# Unknown model IDs may accompany a known offline target in a signed
+# descriptor. They never add capabilities to the local model registry.
 _OPERATIONS = frozenset(("install", "offline-upgrade", "decky-repair"))
 _ROLES = frozenset((
     "manifest", "linux-root", "linux-boot", "kernel", "initramfs", "runtime",
@@ -105,7 +98,7 @@ def _portable_path(value, field: str) -> str:
     return value
 
 
-def _manifest_paths(package: dict, files_by_path: dict) -> None:
+def _manifest_paths(package: dict, files_by_path: dict, companions: set) -> None:
     models = package["supportedModels"]
     manifests = package["modelManifests"]
     if not isinstance(manifests, dict) or set(manifests) != set(models):
@@ -113,11 +106,11 @@ def _manifest_paths(package: dict, files_by_path: dict) -> None:
     recovery = package["recoveryManifests"]
     if not isinstance(recovery, dict) or not set(recovery).issubset(models):
         raise PackageError("recoveryManifests must be an object keyed by a subset of supportedModels")
-    if recovery and not set(models) <= OFFLINE_UPGRADE_MODELS:
+    if recovery and not set(models) <= (OFFLINE_UPGRADE_MODELS | companions):
         raise PackageError(
             "recoveryManifests are restricted to packages with offline-upgrade support"
         )
-    if not set(recovery) <= OFFLINE_UPGRADE_MODELS:
+    if not set(recovery) <= (OFFLINE_UPGRADE_MODELS | companions):
         raise PackageError("recoveryManifests are restricted to the authorized models")
     model_paths = list(manifests.values())
     recovery_paths = list(recovery.values())
@@ -125,6 +118,9 @@ def _manifest_paths(package: dict, files_by_path: dict) -> None:
         for model, path in (manifests if field == "modelManifests" else recovery).items():
             if not isinstance(path, str) or path not in files_by_path:
                 raise PackageError(f"{field}.{model} must reference an indexed file")
+            if field == "modelManifests" and (path == "bundle.json" or (
+                    path.startswith("models/") and not path.startswith(f"models/{model}/"))):
+                raise PackageError(f"{field}.{model} must reference its own manifest")
             if files_by_path[path]["role"] != "manifest":
                 raise PackageError(f"{field}.{model} must reference a manifest file")
         if len(set(paths)) != len(paths):
@@ -152,8 +148,7 @@ def _decky_snapshot(value) -> None:
 def _install_models(value) -> frozenset:
     """Normalise the builder-only install-only model allowance.
 
-    Package consumers never pass this: the default empty allowance keeps the
-    shipped model list closed. A build host may name the configured, non-default
+    A build host may name the configured, non-default
     models it packaged so the builder can validate its own product; those extra
     models stay install-only, because ``_validate`` rejects them together with
     offline-upgrade or recovery manifests.
@@ -184,11 +179,11 @@ _CAPSULE_SIZES = {"board.dtb": (1, 256 * 1024), "manifest.bin": (160, 160),
                   "manifest.sig": (8, 72)}
 
 
-def _armada_boot_capsules(value, supported_models):
+def _armada_boot_capsules(value, supported_models, companions):
     if not isinstance(value, dict) or not value:
         raise PackageError("armadaBootCapsules must be a nonempty object")
     for model, capsule in value.items():
-        if model not in DISK_BOOT_MODELS or model not in supported_models:
+        if model not in (DISK_BOOT_MODELS | companions) or model not in supported_models:
             raise PackageError(f"armadaBootCapsules is not allowed for model {model!r}")
         if not isinstance(capsule, dict) or capsule.keys() != _CAPSULE_SIZES.keys():
             raise PackageError(f"invalid boot capsule file list for {model}")
@@ -224,11 +219,17 @@ def _validate(data: dict, install_models=frozenset()) -> None:
     _updater_tuple(data["minimumInstallerVersion"], "minimumInstallerVersion")
     _updater_tuple(data["minimumUpdaterVersion"], "minimumUpdaterVersion")
     extra_models = _install_models(install_models)
+    companions = set()
     for field, allowed in (
-        ("supportedModels", AUTHORIZED_MODELS | extra_models),
         ("operations", _OPERATIONS),
+        ("supportedModels", AUTHORIZED_MODELS | extra_models),
     ):
         values = data[field]
+        if (field == "supportedModels" and not extra_models
+                and "offline-upgrade" in data["operations"] and isinstance(values, list)):
+            companions = {v for v in values if isinstance(v, str)
+                          and _MODEL_ID.fullmatch(v)} - AUTHORIZED_MODELS
+            allowed = allowed | companions
         if not isinstance(values, list) or not values or any(
             type(value) is not str or value not in allowed for value in values
         ):
@@ -237,7 +238,7 @@ def _validate(data: dict, install_models=frozenset()) -> None:
             raise PackageError(f"{field} must not contain duplicates")
     supported = set(data["supportedModels"])
     if "armadaBootCapsules" in data:
-        _armada_boot_capsules(data["armadaBootCapsules"], supported)
+        _armada_boot_capsules(data["armadaBootCapsules"], supported, companions)
     if not extra_models <= supported:
         raise PackageError("install_models must be listed in supportedModels")
     if "offline-upgrade" in data["operations"]:
@@ -303,7 +304,7 @@ def _validate(data: dict, install_models=frozenset()) -> None:
     bundle = by_path.get("bundle.json")
     if bundle is None or bundle["role"] != "manifest":
         raise PackageError("bundle.json must be an indexed manifest")
-    _manifest_paths(data, by_path)
+    _manifest_paths(data, by_path, companions)
     if "offline-upgrade" in data["operations"] and any(
         by_path[path]["compression"] != "gzip"
         for path, record in by_path.items()
@@ -320,7 +321,7 @@ def validate_package(data: dict, *, install_models=()) -> dict:
 
     ``install_models`` is a builder-only allowance for the explicit, trusted
     models a host packaged from its devices configuration. Package consumers
-    omit it, so the shipped model list stays closed and the extra models remain
+    omit it. Only registered targets can be selected. Builder extras remain
     install-only.
     """
     try:
@@ -337,7 +338,7 @@ def require_operation(package: dict, model: str, operation: str, *,
                       updater_version: str | None = None) -> None:
     """Check declared operation compatibility; this is not a readiness claim."""
     validated = validate_package(package)
-    if model not in validated["supportedModels"]:
+    if model not in AUTHORIZED_MODELS or model not in validated["supportedModels"]:
         raise PackageError("model is not supported by this package")
     if operation not in validated["operations"]:
         raise PackageError("operation is not declared by this package")

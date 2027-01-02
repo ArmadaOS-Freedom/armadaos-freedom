@@ -7,6 +7,14 @@ The offline RPC `info` result and every system-update status/apply result carry
 that exact `bootPolicy` string, so clients cannot mistake this deployment for
 legacy single-slot readiness.
 
+A signed offline package may list newer models alongside a supported device.
+The updater checks all indexed manifest paths and capsule formats. Only a
+locally supported model with its own signed manifest entry can be selected.
+Both preflight and session creation check the capsule for the physical model
+against its boot source. The installer checks the actual manifest contents
+before upload because the tablet receives only the descriptor, signature
+and root payload.
+
 ## ARMADA_BOOT installations
 
 On TB322FC, TB323FU and TB710FU, each physical Android Boot image retains its
