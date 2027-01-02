@@ -121,6 +121,59 @@ async function test() {
   context.ArmadaAdaptiveBrightness.dispose();
   assert.equal(context.ArmadaAdaptiveBrightness, undefined);
   assert.equal(settings.is_adaptive_brightness_available, false);
+
+  // Elden confirms sustained changes before moving in perceptual space.
+  settings.display_adaptive_brightness_enabled = true;
+  displayBrightness.Value = 0.4;
+  assert.equal(vm.runInContext(`(${source})(true, true)`, context), true);
+  const ramp = context.ArmadaAdaptiveBrightness;
+  ramp.setBrightness(0.216);
+  tick(2900);
+  ramp.setBrightness(0.409);
+  tick(500);
+  assert.equal(displayBrightness.Value, 0.4);
+  assert.equal(timers.size, 0);
+  ramp.setBrightness(0.55);
+  tick(1200);
+  ramp.setBrightness(0.6);
+  tick(799);
+  assert.equal(displayBrightness.Value, 0.4);
+  tick(1);
+  tick();
+  assert.ok(displayBrightness.Value > 0.4 && displayBrightness.Value < 0.42);
+  function settle(target) {
+    const start = now;
+    const direction = Math.sign(target - displayBrightness.Value);
+    while (timers.size && now - start < 20000) {
+      const before = displayBrightness.Value;
+      tick();
+      assert.ok((displayBrightness.Value - before) * direction >= 0);
+    }
+    assert.equal(displayBrightness.Value, target);
+    assert.equal(timers.size, 0);
+    return now - start;
+  }
+  const up = settle(0.6) + 40;
+  ramp.setBrightness(0.4);
+  tick(2999);
+  assert.equal(displayBrightness.Value, 0.6);
+  tick(1);
+  const down = settle(0.4);
+  assert.ok(up > 700 && up < 1200);
+  assert.ok(down > 6 * up && down < 7 * up);
+  ramp.setBrightness(0.8);
+  tick(1900);
+  ramp.setBrightness(0.25);
+  tick(1500);
+  assert.equal(displayBrightness.Value, 0.4);
+  ramp.setAvailable(false);
+  assert.equal(timers.size, 0);
+  ramp.setAvailable(true);
+  ramp.setBrightness(0.7);
+  settings.display_adaptive_brightness_enabled = false;
+  await setImmediate();
+  assert.equal(timers.size, 0);
+  ramp.dispose();
 }
 
 test().catch(error => {
