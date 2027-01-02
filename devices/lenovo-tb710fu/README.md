@@ -7,7 +7,7 @@ ArmadaOS Freedom 统一内核与 kShimC 启动菜单对小新 Pad Pro GT 的适�
 | 型号 | TB710FU（小新 Pad Pro GT，3200×2000 120 Hz） |
 | SoC | Qualcomm SM8650（骁龙 8 Gen 3，`qcom,pineapple`） |
 | 设备树标识 | `lenovo,tb710fu`、`qcom,sm8650` |
-| 内核 | ArmadaOS Freedom 统一 Linux 7.2.6（默认构建），DTB `sm8650-lenovo-tb710fu.dtb` |
+| 内核 | [ArmadaOS Freedom 统一内核](../../packages/kernel/PATCHES.md)，DTB `sm8650-lenovo-tb710fu.dtb` |
 | 引导 | kShimC 菜单放在 boot_a，与原厂 Android 共存；Bootloader 未解锁 |
 | 已验证的用户空间 | ArmadaOS Freedom（用安装器装到机身存储，与 HyperOS 共存）；此前也在 SteamOS-ARM-Port 的 sm8650 镜像上验证过 |
 
