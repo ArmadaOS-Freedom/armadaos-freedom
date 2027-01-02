@@ -7,14 +7,14 @@ Subject: [PATCH 100/102] phy: qcom: qmp-combo: Keep the DP lanes of a
 UCSI reports TYPEC_STATE_USB after DP alt mode is set up for such sinks.
 Ignore it until the port leaves DP alt mode.
 
-[rebase: restrict the suppression to the Kaanapali configuration by cfg
- pointer identity; every other board keeps the original USB-only
+[rebase: restrict the suppression to the Kaanapali configuration and
+ lenovo,elden (TB322FC); every other board keeps the original USB-only
  fallback.]
 
 Signed-off-by: Victor Fuentes <victor@vlinkz.dev>
 ---
- drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
 
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 index 30da0ee55..7381d7483 100644
@@ -37,12 +37,13 @@ index 30da0ee55..7381d7483 100644
  		switch (state->mode) {
  		/* DP Only */
  		case TYPEC_DP_STATE_C:
-@@ -4451,7 +4454,14 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
+@@ -4451,7 +4454,15 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
  			new_mode = QMPPHY_MODE_USB3DP;
  			break;
  		}
 +	} else if (state->mode == TYPEC_STATE_USB && qmp->dp_active &&
-+		   cfg == &kaanapali_usb3dpphy_cfg) {
++		   (cfg == &kaanapali_usb3dpphy_cfg ||
++		    of_machine_is_compatible("lenovo,elden"))) {
 +		/* Keep the lanes of a DP sink that also does USB */
 +		return 0;
  	} else {
