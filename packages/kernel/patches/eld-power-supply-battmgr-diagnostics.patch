@@ -1,0 +1,153 @@
+Subject: [PATCH] power: supply: qcom_battmgr: expose Elden fuel-gauge diagnostics
+
+Expose the unscaled SOC and raw average-power response on Elden through
+read-only attributes. Keep the average-power units unspecified pending
+firmware validation. Add a tracepoint for received GLINK notifications
+so suspend traces can identify the notification without extra polling.
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -18,6 +18,9 @@
+ #include <linux/math.h>
+ #include <linux/math64.h>
+ #include <linux/units.h>
++
++#define CREATE_TRACE_POINTS
++#include <trace/events/qcom_battmgr.h>
+ 
+ #define BATTMGR_CHEMISTRY_LEN	4
+ #define BATTMGR_STRING_LEN	128
+@@ -342,6 +345,8 @@
+ 	int elden_ibus_error;
+ 	u32 elden_ibus_raw;
+ 	bool elden_ibus_enabled;
++	u32 capacity_raw;
++	u32 power_avg_raw;
+ 
+ 	bool service_up;
+ 	bool current_inverted;
+@@ -750,6 +755,54 @@
+ 	NULL,
+ };
+ ATTRIBUTE_GROUPS(qcom_battmgr_lenovo_battery);
++
++static ssize_t qcom_battmgr_raw_show(struct device *dev, char *buf,
++				     unsigned int property)
++{
++	struct qcom_battmgr *battmgr = power_supply_get_drvdata(dev_to_psy(dev));
++	int ret;
++
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
++	guard(mutex)(&battmgr->lock);
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, property, 0);
++	if (ret)
++		return ret < 0 ? ret : -EIO;
++
++	return sysfs_emit(buf, "%u\n", property == BATT_CAPACITY ?
++			  battmgr->capacity_raw : battmgr->power_avg_raw);
++}
++
++static ssize_t capacity_raw_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	return qcom_battmgr_raw_show(dev, buf, BATT_CAPACITY);
++}
++static DEVICE_ATTR_RO(capacity_raw);
++
++static ssize_t power_avg_raw_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	return qcom_battmgr_raw_show(dev, buf, BATT_POWER_AVG);
++}
++static DEVICE_ATTR_RO(power_avg_raw);
++
++static struct attribute *qcom_battmgr_elden_battery_attrs[] = {
++	&dev_attr_capacity_raw.attr,
++	&dev_attr_power_avg_raw.attr,
++	NULL,
++};
++
++static const struct attribute_group qcom_battmgr_elden_battery_group = {
++	.attrs = qcom_battmgr_elden_battery_attrs,
++};
++
++static const struct attribute_group *qcom_battmgr_elden_battery_groups[] = {
++	&qcom_battmgr_lenovo_battery_group,
++	&qcom_battmgr_elden_battery_group,
++	NULL,
++};
+ 
+ static int qcom_battmgr_set_charge_control(struct qcom_battmgr *battmgr,
+ 					   u32 target_soc, u32 delta_soc)
+@@ -1538,6 +1591,7 @@
+ 	}
+ 
+ 	notification = le32_to_cpu(msg->notification);
++	trace_qcom_battmgr_notification(notification);
+ 	notification &= 0xff;
+ 	switch (notification) {
+ 	case NOTIF_BAT_INFO:
+@@ -1755,7 +1809,8 @@
+ 			battmgr->info.charge_type = le32_to_cpu(resp->intval.value);
+ 			break;
+ 		case BATT_CAPACITY:
+-			battmgr->status.percent = le32_to_cpu(resp->intval.value) / 100;
++			battmgr->capacity_raw = le32_to_cpu(resp->intval.value);
++			battmgr->status.percent = battmgr->capacity_raw / 100;
+ 			break;
+ 		case BATT_SOH:
+ 			battmgr->status.soh_percent = le32_to_cpu(resp->intval.value);
+@@ -1805,6 +1860,9 @@
+ 			break;
+ 		case BATT_RESISTANCE:
+ 			battmgr->status.resistance = le32_to_cpu(resp->intval.value);
++			break;
++		case BATT_POWER_AVG:
++			battmgr->power_avg_raw = le32_to_cpu(resp->intval.value);
+ 			break;
+ 		case BATT_POWER_NOW:
+ 			battmgr->status.power_now = le32_to_cpu(resp->intval.value);
+@@ -2039,8 +2097,9 @@
+ 
+ 	psy_cfg.drv_data = battmgr;
+ 	psy_cfg.fwnode = dev_fwnode(&adev->dev);
+-	if (of_machine_is_compatible("lenovo,elden") ||
+-	    of_machine_is_compatible("lenovo,baldur") ||
++	if (of_machine_is_compatible("lenovo,elden"))
++		psy_cfg.attr_grp = qcom_battmgr_elden_battery_groups;
++	else if (of_machine_is_compatible("lenovo,baldur") ||
+ 	    of_machine_is_compatible("lenovo,tb710fu"))
+ 		psy_cfg.attr_grp = qcom_battmgr_lenovo_battery_groups;
+ 
+diff --git a/include/trace/events/qcom_battmgr.h b/include/trace/events/qcom_battmgr.h
+new file mode 100644
+--- /dev/null
++++ b/include/trace/events/qcom_battmgr.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#undef TRACE_SYSTEM
++#define TRACE_SYSTEM qcom_battmgr
++
++#if !defined(_TRACE_QCOM_BATTMGR_H) || defined(TRACE_HEADER_MULTI_READ)
++#define _TRACE_QCOM_BATTMGR_H
++
++#include <linux/tracepoint.h>
++
++TRACE_EVENT(qcom_battmgr_notification,
++	TP_PROTO(u32 notification),
++	TP_ARGS(notification),
++	TP_STRUCT__entry(
++		__field(u32, notification)
++	),
++	TP_fast_assign(
++		__entry->notification = notification;
++	),
++	TP_printk("notification=%#x", __entry->notification)
++);
++
++#endif /* _TRACE_QCOM_BATTMGR_H */
++
++#include <trace/define_trace.h>

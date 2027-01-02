@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""Measure battery discharge windows from manually collected TB323FU samples."""
+"""Measure TB323FU discharge windows or record TB322FC fuel gauge diagnostics."""
 
 import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
+import socket
 import sys
 import time
 
@@ -12,6 +13,14 @@ NS_PER_SECOND = 1_000_000_000
 MAX_GAP_NS = 15 * NS_PER_SECOND
 MAX_CLOCK_DIFFERENCE_NS = 250_000_000
 COMPATIBLES = {b"lenovo,baldur", b"lenovo,tb323fu"}
+ELDEN_FIELDS = (
+    "capacity", "capacity_raw", "charge_full", "charge_full_design",
+    "charge_counter", "charge_now", "temp", "cycle_count", "state_of_health",
+    "battery_soh", "charge_control_en", "charge_control_start_threshold",
+    "charge_control_end_threshold",
+) + tuple(f"fg{n}_{key}" for key in ("soc", "current", "voltage", "temp", "soh", "cycle_count")
+          for n in (1, 2))
+USB = "qcom-battmgr-usb"
 
 
 def read(path):
@@ -48,13 +57,18 @@ def display_state(drm):
     return None
 
 
-def sample(phase, sysfs=Path("/sys"), proc=Path("/proc")):
+def sample(phase, sysfs=Path("/sys"), proc=Path("/proc"), *, elden=False):
     compatibles = (sysfs / "firmware/devicetree/base/compatible").read_bytes().split(b"\0")
-    if not COMPATIBLES.intersection(compatibles):
+    if elden and b"lenovo,elden" not in compatibles:
+        raise ValueError("Dual gauge sampling requires a Lenovo TB322FC")
+    if not elden and not COMPATIBLES.intersection(compatibles):
         raise ValueError("Battery sampling requires a Lenovo TB323FU")
     supplies = sysfs / "class/power_supply"
     battery = supplies / "battery"
-    return {
+    if elden:
+        usb = supplies / USB / "online"
+        before = read_int(usb)
+    row = {
         "boot_id": read(proc / "sys/kernel/random/boot_id"),
         "phase": phase,
         "boottime_ns": time.clock_gettime_ns(time.CLOCK_BOOTTIME),
@@ -65,6 +79,88 @@ def sample(phase, sysfs=Path("/sys"), proc=Path("/proc")):
         "current_ua": read_int(battery / "current_now"),
         "voltage_uv": read_int(battery / "voltage_now"),
     }
+    if elden:
+        values = {name: read_int(battery / name) for name in ELDEN_FIELDS}
+        after = read_int(usb)
+        row.update(utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   gauges=values, missing=[k for k, v in values.items() if v is None],
+                   usb_online=after, usb_changed=before != after,
+                   read_ms=(time.clock_gettime_ns(time.CLOCK_BOOTTIME) - row["boottime_ns"]) / 1e6)
+        if before != after or after not in (0, 1):
+            row["external_power"] = None
+        elif after == 1:
+            row["external_power"] = True
+    return row
+
+
+def changed_event(data, row):
+    fields = dict(item.split(b"=", 1) for item in data.split(b"\0") if b"=" in item)
+    if fields.get(b"SUBSYSTEM") != b"power_supply":
+        return False
+    name = fields.get(b"POWER_SUPPLY_NAME")
+    if name == USB.encode():
+        previous = {"ONLINE": row["usb_online"]}
+    elif name == b"battery":
+        previous = {"STATUS": row["status"], "CAPACITY": row["gauges"]["capacity"],
+                    "CHARGE_FULL": row["gauges"]["charge_full"]}
+    else:
+        return False
+    for prop, value in previous.items():
+        key = b"POWER_SUPPLY_" + prop.encode()
+        if key in fields and fields[key] != str(value).encode():
+            return True
+    return False
+
+
+def watch_elden(events, emit, capture, clock):
+    # Keep the plugged-in path event driven. Bound extra reads to 15 minutes.
+    row = capture()
+    emit(row)
+    end = clock() + 900 if row["usb_online"] == 0 else None
+    due = clock() + 10
+    while True:
+        now = clock()
+        active = end is not None and now < end
+        if not active or now < due:
+            events.settimeout(min(due, end) - now if active else None)
+            try:
+                data, sender = events.recvfrom(65536)
+            except socket.timeout:
+                pass
+            else:
+                if sender[0] != 0 or not changed_event(data, row):
+                    continue
+        new = capture()
+        if new["usb_online"] != 0:
+            end = None
+        elif new["usb_online"] == 0 and (row["usb_online"] != 0 or new["usb_changed"]):
+            end = clock() + 900
+        emit(new)
+        row = new
+        due = clock() + 10
+
+
+def gauge_changes(rows):
+    changes = []
+    previous = None
+    for row in rows:
+        if "gauges" not in row:
+            previous = None
+            continue
+        gauges = row["gauges"]
+        state = {k: gauges[k] for k in ("capacity", "capacity_raw", "charge_full",
+                                         "fg1_soc", "fg2_soc", "fg1_soh", "fg2_soh",
+                                         "battery_soh", "state_of_health", "charge_control_en",
+                                         "charge_control_start_threshold", "charge_control_end_threshold")}
+        state.update(usb_online=row["usb_online"], status=row["status"],
+                     missing=row["missing"], usb_changed=row["usb_changed"])
+        key = (row["boot_id"], row["phase"], state)
+        if key != previous:
+            changes.append(dict(state, utc=row["utc"], phase=row["phase"], boot_id=row["boot_id"],
+                                current_ua=row["current_ua"], voltage_uv=row["voltage_uv"],
+                                temp=gauges["temp"], read_ms=row["read_ms"]))
+        previous = key
+    return changes
 
 
 def power_mw(row):
@@ -110,7 +206,9 @@ def summarize(rows):
         group = groups[(new["phase"], new["display"])]
         group["observed_seconds"] += seconds
         group["estimated_mwh"] += (power_mw(old) + power_mw(new)) * seconds / 7200
+    changes = gauge_changes(rows)
     return {
+        **({"gauge_changes": changes} if changes else {}),
         "scope": "Adjacent observed samples only; states between samples are unverified",
         "estimates": [{"phase": phase, "display": display, **group}
                       for (phase, display), group in groups.items()],
@@ -121,16 +219,30 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sample", metavar="PHASE", help="emit one JSON sample; without this option, summarize JSON lines from stdin")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--sample", metavar="PHASE", help="one TB323FU sample (default: summarize JSON lines from stdin)")
+    modes.add_argument("--elden-sample", metavar="PHASE", help="one TB322FC snapshot")
+    modes.add_argument("--elden-watch", metavar="PHASE", help="watch TB322FC power events until interrupted")
     args = parser.parse_args()
     try:
-        if args.sample is not None:
-            if not args.sample.strip():
+        phase = next((arg for arg in vars(args).values() if arg is not None), None)
+        if phase is not None:
+            if not phase.strip():
                 raise ValueError("sample phase must not be empty")
-            print(json.dumps(sample(args.sample)))
+            if args.elden_watch is None:
+                print(json.dumps(sample(phase, elden=args.elden_sample is not None)))
+                return
+            # Linux NETLINK_KOBJECT_UEVENT, kernel multicast group 1.
+            with socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 15) as events:
+                events.bind((0, 1))
+                watch_elden(events, lambda row: print(json.dumps(row), flush=True),
+                            lambda: sample(phase, elden=True),
+                            lambda: time.clock_gettime(time.CLOCK_BOOTTIME))
             return
         rows = [json.loads(line) for line in sys.stdin if line.strip()]
         print(json.dumps(summarize(rows), indent=2))
+    except KeyboardInterrupt:
+        return
     except (KeyError, OSError, TypeError, ValueError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
 
