@@ -32,8 +32,6 @@
 static DEFINE_MUTEX(g_aw_dsp_msg_lock);
 static DEFINE_MUTEX(g_aw_dsp_lock);
 
-#define AW_MSG_ID_ENABLE_CALI		(0x00000001)
-#define AW_MSG_ID_ENABLE_HMUTE		(0x00000002)
 #define AW_MSG_ID_F0_Q			(0x00000003)
 #define AW_MSG_ID_DIRECT_CUR_FLAG	(0x00000006)
 #define AW_MSG_ID_SPK_STATUS		(0x00000007)
@@ -50,8 +48,6 @@ static DEFINE_MUTEX(g_aw_dsp_lock);
 #define AW_MSG_ID_CALI_CFG_R		(0x10013d1A)
 #define AW_MSG_ID_RE_L			(0x10013d1B)
 #define AW_MSG_ID_RE_R			(0x10013D1C)
-#define AW_MSG_ID_NOISE_L		(0x10013D1D)
-#define AW_MSG_ID_NOISE_R		(0x10013D1E)
 #define AW_MSG_ID_F0_L			(0x10013D1F)
 #define AW_MSG_ID_F0_R			(0x10013D20)
 #define AW_MSG_ID_REAL_DATA_L		(0x10013D21)

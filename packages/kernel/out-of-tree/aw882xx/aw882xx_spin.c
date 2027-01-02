@@ -53,44 +53,47 @@ static int aw_dev_set_channal_mode(struct aw_device *aw_dev,
 static int aw_reg_write_spin(struct aw_device *aw_dev,
 				uint32_t spin_val, bool mixer_en)
 {
-	int ret;
-	struct aw_device *local_dev = NULL;
-	struct list_head *pos = NULL;
-	struct list_head *dev_list = NULL;
+	unsigned long mixers = 0;
+	struct aw_device *dev;
+	struct list_head *devices;
+	int ret, err;
 
-	ret = aw882xx_dev_get_list_head(&dev_list);
-	if (ret) {
-		aw_dev_err(aw_dev->dev, "get dev list failed");
+	guard(mutex)(&aw882xx_dev_lock);
+	if (list_empty(&aw_dev->list_node))
+		return -ENODEV;
+	ret = aw882xx_dev_get_list_head(&devices);
+	if (ret)
 		return ret;
-	}
 
-	if ((g_spin_mode == AW_REG_MIXER_SPIN_MODE) && (mixer_en)) {
-		list_for_each(pos, dev_list) {
-			local_dev = container_of(pos, struct aw_device, list_node);
-			ret = aw882xx_dsp_set_mixer_en(local_dev, AW_AUDIO_MIX_ENABLE);
+	if (g_spin_mode == AW_REG_MIXER_SPIN_MODE && mixer_en) {
+		list_for_each_entry(dev, devices, list_node) {
+			mixers |= BIT(dev->channel);
+			ret = aw882xx_dsp_set_mixer_en(dev, AW_AUDIO_MIX_ENABLE);
 			if (ret)
-				return ret;
+				goto disable;
 		}
 	}
 
 	usleep_range(AW_100000_US, AW_100000_US + 10);
 
-	list_for_each(pos, dev_list) {
-		local_dev = container_of(pos, struct aw_device, list_node);
-		ret = aw_dev_set_channal_mode(local_dev, local_dev->spin_desc, spin_val);
-		if (ret < 0) {
-			aw_dev_err(local_dev->dev, "set channal mode failed");
-			return ret;
-		}
-
-		if ((g_spin_mode == AW_REG_MIXER_SPIN_MODE) && (mixer_en)) {
-			ret = aw882xx_dsp_set_mixer_en(aw_dev, AW_AUDIO_MIX_DSIABLE);
-			if (ret)
-				return ret;
-		}
+	list_for_each_entry(dev, devices, list_node) {
+		ret = aw_dev_set_channal_mode(dev, dev->spin_desc, spin_val);
+		if (ret < 0)
+			break;
 	}
+	/* RX now has the new angle even if disabling a mixer fails. */
+	if (!ret)
+		WRITE_ONCE(g_spin_value, spin_val);
 
-	return 0;
+disable:
+	list_for_each_entry(dev, devices, list_node) {
+		if (!(mixers & BIT(dev->channel)))
+			continue;
+		err = aw882xx_dsp_set_mixer_en(dev, AW_AUDIO_MIX_DSIABLE);
+		if (!ret)
+			ret = err;
+	}
+	return ret;
 }
 
 int aw882xx_spin_set_record_val(struct aw_device *aw_dev)
@@ -127,7 +130,7 @@ int aw882xx_spin_value_get(struct aw_device *aw_dev,
 
 	if (((g_spin_mode == AW_REG_SPIN_MODE) ||
 			(g_spin_mode == AW_REG_MIXER_SPIN_MODE)) || (!pstream))
-		*spin_val = g_spin_value;
+		*spin_val = READ_ONCE(g_spin_value);
 	else if (g_spin_mode == AW_ADSP_SPIN_MODE)
 		ret = aw882xx_dsp_read_spin(spin_val);
 
@@ -154,7 +157,8 @@ int aw882xx_spin_value_set(struct aw_device *aw_dev, uint32_t spin_val, bool pst
 		else
 			aw_dev_info(aw_dev->dev, "stream no start only record spin angle");
 	}
-	g_spin_value = spin_val;
+	if (!ret && g_spin_mode == AW_ADSP_SPIN_MODE)
+		WRITE_ONCE(g_spin_value, spin_val);
 	mutex_unlock(&g_spin_lock);
 
 	return ret;

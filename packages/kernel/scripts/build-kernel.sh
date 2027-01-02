@@ -388,6 +388,8 @@ fi
 python3 "${REPO_ROOT}/tests/test_q6apm_lifecycle.py" "${SRC_DIR}" \
     --work "${KERNEL_CHECK_WORK}/q6apm-lifecycle"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_msm_telemetry_pm.py"
+python3 "${REPO_ROOT}/tests/test_aw882xx_probe.py"
+python3 "${REPO_ROOT}/tests/test_aw882xx_list.py"
 KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_baldur_clx.py"
 if board_enabled tb323fu || (( wuji_74 )); then
     KERNEL_TREE="${SRC_DIR}" python3 "${REPO_ROOT}/tests/test_sm8850_lutdma.py"

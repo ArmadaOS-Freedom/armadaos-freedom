@@ -14,6 +14,8 @@
 #ifndef __AW882XX_CALIBRATION_H__
 #define __AW882XX_CALIBRATION_H__
 
+#include <linux/workqueue.h>
+
 #define AW_CALI_READ_RE_TIMES (8)
 #define AW_CALI_READ_F0_Q_TIMES (5)
 #define AW_ERRO_CALI_VALUE (0)
@@ -145,6 +147,11 @@ enum {
 enum {
 	CALI_OPS_HMUTE = 0X0001,
 	CALI_OPS_NOISE = 0X0002,
+	CALI_OPS_DISABLE = 0X0004,
+	CALI_OPS_MANUAL = 0X0008,
+	CALI_OPS_IV = 0X0010,
+	CALI_OPS_MEASURE = 0X0020,
+	CALI_OPS_PEER_NOISE = 0X0040,
 };
 
 enum {
@@ -174,7 +181,9 @@ enum {
 };
 
 struct aw_cali_desc {
-	unsigned char status;
+	struct delayed_work restore_work;
+	unsigned char status;		/* Manual calibration or pending cleanup. */
+	struct file *manual_owner;	/* Protected by aw882xx_dev_lock until release. */
 	unsigned char mode;		/*0:NONE 1:ATTR 2:CLASS 3:MISC */
 	int32_t cali_re;		/*set cali_re*/
 	int32_t cali_f0;		/*store cali_f0*/
@@ -185,7 +194,7 @@ struct aw_cali_desc {
 
 int aw882xx_cali_init(struct aw_cali_desc *cali_desc);
 void aw882xx_cali_deinit(struct aw_cali_desc *cali_desc);
-int aw882xx_cali_svc_get_cali_status(void);
+void aw882xx_cali_detach(struct aw_device *aw_dev);
 int aw882xx_cali_read_re_from_nvram(int32_t *cali_re, int32_t ch_index);
 bool aw882xx_cali_check_result(struct aw_cali_desc *cali_desc);
 
