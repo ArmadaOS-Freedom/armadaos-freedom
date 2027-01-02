@@ -1029,6 +1029,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
   notes: Gen5 NT36523 DSC and Lenovo TB323FU CSOT panel support, imported byte-for-byte as original `patches/0020`. `0141` already supplies all slices in a packet, so no duplicate packet-support import is made.
+- `patches/0170a-drm-panel-nt36523-baldur-report-the-panel-physical-size.patch`
+  source: https://github.com/joonhoekim/tb323fu-linux/commit/6974d79716e84230e762f669df548844efe4a2c2
+  upstream: unknown
+  notes: Backports the board project's `0144` fix for the Gen5 CSOT panel. It reports 118 × 190 mm, matching Lenovo's Android device tree; modes and initialization are unchanged.
 - `patches/0171-backlight-aw99706-replay-board-registers-after-the-H.patch`
   source: https://github.com/joonhoekim/tb323fu-linux/commit/11a25bf89b65fff48112a91a0b25bc247e7736d8
   upstream: unknown
