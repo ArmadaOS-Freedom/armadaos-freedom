@@ -51,7 +51,7 @@ new file mode 100644
 index 000000000000..303ce12c25b0
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-wt0600-1k.c
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,272 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * DRM driver for wt0600 1080p single-DSI video mode panel
@@ -320,3 +320,7 @@ index 000000000000..303ce12c25b0
 +	},
 +};
 +module_mipi_dsi_driver(wt0600_1k_driver);
++
++MODULE_AUTHOR("ROCKNIX <dev@rocknix.org>");
++MODULE_DESCRIPTION("DRM driver for wt0600 1080p single-dsi video mode panel");
++MODULE_LICENSE("GPL");
