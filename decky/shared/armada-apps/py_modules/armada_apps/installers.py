@@ -675,21 +675,22 @@ COMPAT_TOOL_MANIFEST = """"compatibilitytools"
   }}
 }}
 """
-TURNIP_LIBRARY = "libvulkan_freedreno.so"
+TURNIP_LIBRARIES = ("libvulkan_freedreno.so", "libvulkan_chromavk.so")
 TURNIP_LIBRARY_LIMIT = 128 << 20
 
 
 def _turnip_payload(tree, install):
     folder = _inside(tree, install.get("path"))
-    library = os.path.join(folder, TURNIP_LIBRARY)
-    if not os.path.isfile(library) or os.path.islink(library):
-        raise RuntimeError("Release has no " + TURNIP_LIBRARY)
-    # An Android (bionic) build has the same layout but cannot load here.
-    with open(library, "rb") as fh:
-        data = fh.read(TURNIP_LIBRARY_LIMIT)
-    if not (data[:5] == b"\x7fELF\x02" and data[18:20] == b"\xb7\x00" and b"libc.so.6\0" in data):
-        raise RuntimeError("Release has no ARM64 Linux driver")
-    return folder
+    for filename in TURNIP_LIBRARIES:
+        library = os.path.join(folder, filename)
+        if not os.path.isfile(library) or os.path.islink(library):
+            continue
+        # Android (bionic) drivers use the same ELF architecture.
+        with open(library, "rb") as fh:
+            data = fh.read(TURNIP_LIBRARY_LIMIT)
+        if data[:5] == b"\x7fELF\x02" and data[18:20] == b"\xb7\x00" and b"libc.so.6\0" in data:
+            return folder
+    raise RuntimeError("Release has no ARM64 Linux Vulkan driver")
 
 
 def install_component(app_id, install, cancel, on_download, on_extract, name=None):

@@ -2,6 +2,7 @@
 # Game launch-option prefix wrapper ("armada-game-launch %command%"). Applies
 # per-game settings via FEX_APP_CONFIG, the only knob every compat tool's FEX reads
 # (the on-disk FEX config files are seen only by the system FEX, not arm64ec/wow64).
+import contextlib
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import pathlib
 import shutil
 import socket
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, "/usr/lib/armada")
@@ -247,7 +249,7 @@ def apply_turnip(settings):
     manifests = turnip_manifests(driver)
     # the override replaces driver discovery, so a broken pick would leave no driver
     if not manifests or any(os.pathsep in manifest for manifest in manifests):
-        print(f"armada-game-launch: no Turnip driver {driver!r}, using the default",
+        print(f"armada-game-launch: no Vulkan driver {driver!r}, using the default",
               file=sys.stderr)
         return
     for key in VK_DRIVER_ENV:
@@ -271,18 +273,25 @@ def turnip_manifests(driver):
     library = armada_turnip.user_library(pathlib.Path.home(), name)
     if not library:
         return None
+    # ARM64 drivers selected here also serve FEX's host Vulkan thunk. The
+    # guest loaders that open a driver directly keep using their Stable ICDs.
     manifest_dir = cache_dir("armada-turnip")
-    manifest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest = manifest_dir / f"{name}.json"
-    tmp = manifest.with_name(f".{name}.{os.getpid()}.tmp")
+    tmp = None
     try:
-        with tmp.open("w", encoding="utf-8") as f:
+        manifest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=manifest_dir, delete=False) as f:
+            tmp = pathlib.Path(f.name)
             json.dump({"file_format_version": "1.0.1",
                        "ICD": {"library_path": str(library), "api_version": "1.4.0"}}, f)
             f.write("\n")
         os.replace(tmp, manifest)
+    except OSError:
+        return None
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
     return [str(manifest), *GUEST_TURNIP_MANIFESTS]
 
 
