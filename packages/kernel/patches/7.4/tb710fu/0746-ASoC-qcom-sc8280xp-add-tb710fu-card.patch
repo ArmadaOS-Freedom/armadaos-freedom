@@ -1,0 +1,68 @@
+From: "lich.wang" <lich.wang@gmail.com>
+Date: Fri, 23 Oct 2026 06:07:21 +0000
+Subject: [PATCH] ASoC: qcom: sc8280xp: add the Lenovo TB710FU card
+
+Four Awinic AW882xx amplifiers on SECONDARY_TDM_RX_0, 4 channels of
+32 bit in an 8-slot frame.  On "lenovo,tb710fu-sndcard" the TDM BE links
+get 4ch/S32 and the CPU DAI runs DSP_B with an inverted bit clock, slots
+from dai-tdm-slot-*; nothing changes for the other cards.
+---
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -112,6 +112,7 @@
+ 	int mi2s_clk_count;
+ 	bool jack_setup;
+ 	bool mi2s_s32;
++	bool tdm_speakers;
+ };
+ 
+ static const struct sc8280xp_dai_data *
+@@ -180,6 +181,15 @@
+ 	if (!cpu_cfg.slots)
+ 		return 0;
+ 
++	/* The GT amplifiers need DSP_B with an inverted bit clock. */
++	if (data->tdm_speakers) {
++		ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP |
++					  SND_SOC_DAIFMT_DSP_B | SND_SOC_DAIFMT_IB_NF);
++		if (ret && ret != -ENOTSUPP)
++			return ret;
++		return qcom_snd_apply_dai_tdm_slots_cfg(rtd, &cpu_cfg, &codec_cfg);
++	}
++
+ 	ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP);
+ 	if (ret && ret != -ENOTSUPP)
+ 		return ret;
+@@ -376,6 +386,15 @@
+ 			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
+ 		}
+ 		break;
++	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
++		/* TB710FU: 4 channels of 32 bit, as in the vendor audio config */
++		if (data->tdm_speakers) {
++			snd_mask_none(fmt);
++			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
++			channels->min = 4;
++			channels->max = 4;
++		}
++		break;
+ 	default:
+ 		break;
+ 	}
+@@ -644,6 +663,7 @@
+ 		return dev_err_probe(dev, PTR_ERR(data->i2s_clk), "unable to get i2s clock\n");
+ 
+ 	card->driver_name = data->priv->driver_name;
++	data->tdm_speakers = of_device_is_compatible(dev->of_node, "lenovo,tb710fu-sndcard");
+ 	data->mi2s_s32 = of_property_read_bool(dev->of_node, "qcom,mi2s-s32le");
+ 	sc8280xp_add_be_ops(card);
+ 	return devm_snd_soc_register_card(dev, card);
+@@ -837,6 +857,7 @@
+ 	{ .compatible = "arduino,monza-sndcard", .data = &monza_priv_data },
+ 	{ .compatible = "ayaneo,pocket-s2-sndcard", .data = &ayaneo_ps2_priv_data },
+ 	{ .compatible = "konkr,pocket-fit-sndcard", .data = &konkr_pocket_fit_priv_data },
++	{ .compatible = "lenovo,tb710fu-sndcard", .data = &sm8650_priv_data },
+ 	{ .compatible = "qcom,eliza-sndcard", .data = &eliza_priv_data },
+ 	{ .compatible = "qcom,hawi-sndcard", .data = &hawi_priv_data },
+ 	{ .compatible = "qcom,kaanapali-sndcard", .data = &kaanapali_priv_data },

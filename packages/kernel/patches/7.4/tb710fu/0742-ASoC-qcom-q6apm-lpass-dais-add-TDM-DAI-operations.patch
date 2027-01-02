@@ -1,0 +1,32 @@
+From: "lich.wang" <lich.wang@gmail.com>
+Date: Fri, 23 Oct 2026 06:07:21 +0000
+Subject: [PATCH] ASoC: qcom: q6apm-lpass-dais: record the TDM interface index
+
+Build on the TDM slot operations from upstream commit 4d0840175893
+by Prasad Kumpatla <prasad.kumpatla@oss.qualcomm.com>. Derive the TDM
+interface from the DAI id and invalidate restored state on slot setup.
+---
+diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
+--- a/sound/soc/qcom/qdsp6/audioreach.h
++++ b/sound/soc/qcom/qdsp6/audioreach.h
+@@ -994,6 +994,7 @@
+ 	u32	channel_allocation;
+ 	u32	sd_line_mask;
+ 	int	fmt;
++	u16	tdm_intf_idx;
+ 	u32	slot_mask;
+ 	u16	nslots_per_frame;
+ 	u16	slot_width;
+diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+--- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
++++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+@@ -449,6 +449,9 @@
+ 			return -EINVAL;
+ 		}
+ 
++		dai_data->is_restored[dai->id] = false;
++		if (dai->id >= PRIMARY_TDM_RX_0 && dai->id <= QUINARY_TDM_TX_7)
++			cfg->tdm_intf_idx = (dai->id - PRIMARY_TDM_RX_0) / 16;
+ 		cfg->nslots_per_frame = slots;
+ 		cfg->slot_width = slot_width;
+ 		cfg->slot_mask = slot_mask;
